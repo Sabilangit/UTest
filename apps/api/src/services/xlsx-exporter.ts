@@ -1,0 +1,240 @@
+import ExcelJS from 'exceljs';
+import type { getStudyAnalyticsAndTables } from './report-tables.js';
+
+type ReportBundle = NonNullable<Awaited<ReturnType<typeof getStudyAnalyticsAndTables>>>;
+
+function styleHeaderRow(row: ExcelJS.Row) {
+  row.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10 };
+  row.fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FF18181B' },
+  };
+  row.alignment = { vertical: 'middle', horizontal: 'left' };
+  row.height = 22;
+}
+
+function autoFitColumns(sheet: ExcelJS.Worksheet) {
+  sheet.columns.forEach((col) => {
+    let max = 12;
+    col.eachCell?.({ includeEmpty: false }, (cell) => {
+      const len = String(cell.value ?? '').length;
+      if (len > max) max = Math.min(48, len + 3);
+    });
+    col.width = max;
+  });
+}
+
+export async function buildXlsxExport(data: ReportBundle): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'UTest';
+  wb.created = new Date();
+
+  // 1. Ringkasan & Narasi
+  const summarySheet = wb.addWorksheet('Ringkasan & Narasi');
+  summarySheet.addRow(['Studi', data.study.title]);
+  summarySheet.addRow(['URL Target', data.study.baseUrl]);
+  summarySheet.addRow(['Total Responden', data.analytics.totalSessions]);
+  summarySheet.addRow(['Selesai Penuh', data.analytics.completedCount]);
+  summarySheet.addRow(['Completion Rate (%)', data.analytics.overallCompletionRate]);
+  summarySheet.addRow(['Rata-rata SUS', data.analytics.avgSusScore ?? '—']);
+  summarySheet.addRow([]);
+  summarySheet.addRow(['Ringkasan Narasi Otomatis']);
+  const narRow = summarySheet.addRow([data.tables.narrativeSummary]);
+  narRow.alignment = { wrapText: true, vertical: 'top' };
+  summarySheet.getColumn(1).width = 24;
+  summarySheet.getColumn(2).width = 68;
+
+  // 2. Profil Responden
+  const profSheet = wb.addWorksheet('Profil Responden');
+  const profHeader = profSheet.addRow([
+    'Responden',
+    'Nama',
+    'Perangkat',
+    ...data.study.profileFields.map((f) => f.label),
+    'Status',
+  ]);
+  styleHeaderRow(profHeader);
+  for (const p of data.tables.profiles) {
+    profSheet.addRow([
+      p.participantCode,
+      p.participantName,
+      p.viewportBucket,
+      ...data.study.profileFields.map((f) => p.profile[f.id] ?? ''),
+      p.status,
+    ]);
+  }
+  autoFitColumns(profSheet);
+
+  // 3. Kuantitatif Task
+  const quantSheet = wb.addWorksheet('Kuantitatif Task');
+  const quantHeader = quantSheet.addRow([
+    'Task',
+    'Responden',
+    'Waktu (dtk)',
+    'Klik',
+    'Salah Klik',
+    'Nyasar',
+    'Rage Click',
+    'Dead Click',
+    'Sumber Petunjuk',
+    'Status',
+    'Success Rate (%)',
+  ]);
+  styleHeaderRow(quantHeader);
+  let quantCount = 0;
+  for (const t of data.tables.tasks) {
+    for (const q of t.quantitative) {
+      quantSheet.addRow([
+        `Task ${t.orderIndex} — ${t.title}`,
+        q.participantCode,
+        q.durationSec,
+        q.clickCount,
+        q.wrongClickCount,
+        q.offPathCount,
+        q.rageClickCount,
+        q.deadClickCount,
+        q.hintSource,
+        q.status,
+        q.successRatePct,
+      ]);
+      quantCount++;
+    }
+  }
+  if (quantCount > 0) {
+    const lastDataRow = 1 + quantCount;
+    const avgRow = quantSheet.addRow([
+      'Rata-rata / Total',
+      '',
+      { formula: `AVERAGE(C2:C${lastDataRow})` },
+      { formula: `AVERAGE(D2:D${lastDataRow})` },
+      { formula: `SUM(E2:E${lastDataRow})` },
+      { formula: `SUM(F2:F${lastDataRow})` },
+      { formula: `SUM(G2:G${lastDataRow})` },
+      { formula: `SUM(H2:H${lastDataRow})` },
+      '',
+      '',
+      { formula: `AVERAGE(K2:K${lastDataRow})` },
+    ]);
+    avgRow.font = { bold: true };
+  }
+  autoFitColumns(quantSheet);
+
+  // 4. Kualitatif & Task Issue
+  const qualSheet = wb.addWorksheet('Kualitatif & Task Issue');
+  const qualHeader = qualSheet.addRow([
+    'Task',
+    'Responden',
+    'Status',
+    'Petunjuk',
+    'SEQ',
+    'Feedback Responden',
+    'Auto Flags',
+    'Task Issue',
+    'Catatan Peneliti',
+  ]);
+  styleHeaderRow(qualHeader);
+  for (const t of data.tables.tasks) {
+    for (const q of t.qualitative) {
+      qualSheet.addRow([
+        `Task ${t.orderIndex} — ${t.title}`,
+        q.participantCode,
+        q.status,
+        q.hintSource,
+        q.seqScore ?? '',
+        q.feedbackText,
+        q.autoFlags.join('; '),
+        q.usabilityIssue,
+        q.researcherNote,
+      ]);
+    }
+  }
+  autoFitColumns(qualSheet);
+
+  // 5. Skor Mentah SUS
+  const rawSheet = wb.addWorksheet('Skor Mentah SUS');
+  const rawHeader = rawSheet.addRow([
+    'Responden',
+    'Q1',
+    'Q2',
+    'Q3',
+    'Q4',
+    'Q5',
+    'Q6',
+    'Q7',
+    'Q8',
+    'Q9',
+    'Q10',
+  ]);
+  styleHeaderRow(rawHeader);
+  data.tables.sus.rawTable.forEach((r) => {
+    rawSheet.addRow([r.participantCode, ...r.answers]);
+  });
+  if (data.tables.sus.rawTable.length > 0) {
+    const lastRow = 1 + data.tables.sus.rawTable.length;
+    const cols = ['B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K'];
+    const avgRow = rawSheet.addRow([
+      'Rata-rata',
+      ...cols.map((col) => ({ formula: `AVERAGE(${col}2:${col}${lastRow})` })),
+    ]);
+    avgRow.font = { bold: true };
+  }
+  autoFitColumns(rawSheet);
+
+  // 6. Perhitungan SUS
+  const calcSheet = wb.addWorksheet('Perhitungan SUS');
+  const calcHeader = calcSheet.addRow([
+    'Responden',
+    'C1',
+    'C2',
+    'C3',
+    'C4',
+    'C5',
+    'C6',
+    'C7',
+    'C8',
+    'C9',
+    'C10',
+    'Jumlah',
+    'Skor SUS',
+    'Grade',
+    'Kategori',
+  ]);
+  styleHeaderRow(calcHeader);
+  data.tables.sus.calculationTable.forEach((c, idx) => {
+    const rowNum = idx + 2;
+    calcSheet.addRow([
+      c.participantCode,
+      ...c.convertedScores,
+      { formula: `SUM(B${rowNum}:K${rowNum})` },
+      { formula: `L${rowNum}*2.5` },
+      c.grade,
+      c.acceptability,
+    ]);
+  });
+  if (data.tables.sus.calculationTable.length > 0) {
+    const lastRow = 1 + data.tables.sus.calculationTable.length;
+    const avgRow = calcSheet.addRow([
+      'Rata-rata',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      { formula: `AVERAGE(L2:L${lastRow})` },
+      { formula: `AVERAGE(M2:M${lastRow})` },
+      '',
+      '',
+    ]);
+    avgRow.font = { bold: true };
+  }
+  autoFitColumns(calcSheet);
+
+  const arrayBuffer = await wb.xlsx.writeBuffer();
+  return Buffer.from(arrayBuffer);
+}

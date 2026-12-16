@@ -1,0 +1,190 @@
+import { useState, type FormEvent } from 'react';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import type { ProfileFieldDef, StudyStatus } from '@utest/shared';
+import { apiFetch, ApiError } from '../../api/client.js';
+import { UTestLogo } from '../../components/UTestLogo.js';
+
+interface PublicStudyInfo {
+  shortCode: string;
+  title: string;
+  welcomeTitle: string;
+  welcomeMessage: string;
+  collectParticipantName: boolean;
+  profileFields: ProfileFieldDef[];
+  status: StudyStatus;
+  isQuotaReached: boolean;
+  isPreview: boolean;
+  missionCount: number;
+  enableSus: boolean;
+}
+
+export function WelcomePage() {
+  const { shortCode = '' } = useParams();
+  const [searchParams] = useSearchParams();
+  const previewToken = searchParams.get('previewToken') || undefined;
+
+  const [participantName, setParticipantName] = useState('');
+  const [profile, setProfile] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  const { data, isLoading, isError } = useQuery({
+    queryKey: ['public-study', shortCode, previewToken],
+    queryFn: () =>
+      apiFetch<{ study: PublicStudyInfo }>(
+        `/api/public/studies/${shortCode}${previewToken ? `?previewToken=${encodeURIComponent(previewToken)}` : ''}`,
+      ),
+    enabled: Boolean(shortCode),
+  });
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-zinc-50 flex items-center justify-center p-4">
+        <div className="w-full max-w-lg bg-white border border-zinc-200 rounded-lg p-6 space-y-4">
+          <div className="h-6 w-32 animate-pulse bg-zinc-200/70 rounded" />
+          <div className="h-4 w-full animate-pulse bg-zinc-200/70 rounded" />
+          <div className="h-10 w-full animate-pulse bg-zinc-200/70 rounded" />
+        </div>
+      </div>
+    );
+  }
+
+  if (isError || !data?.study) {
+    return (
+      <div className="min-h-screen bg-zinc-50 flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white border border-zinc-200 rounded-lg p-6 text-center space-y-2">
+          <h1 className="text-base font-semibold text-zinc-900">Studi Tidak Ditemukan</h1>
+          <p className="text-xs text-zinc-500">Periksa kembali tautan yang Anda buka.</p>
+        </div>
+      </div>
+    );
+  }
+
+  const study = data.study;
+  const blocked = !study.isPreview && (study.status !== 'active' || study.isQuotaReached);
+
+  const handleStart = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSubmitting(true);
+    try {
+      const res = await apiFetch<{ redirectUrl: string }>('/api/public/sessions', {
+        method: 'POST',
+        body: JSON.stringify({
+          shortCode,
+          participantName,
+          participantProfile: profile,
+          viewportW: window.innerWidth,
+          viewportH: window.innerHeight,
+          previewToken,
+        }),
+      });
+      window.location.href = res.redirectUrl;
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Gagal memulai sesi.');
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-zinc-50 flex items-center justify-center p-4">
+      <div className="w-full max-w-lg bg-white border border-zinc-200 rounded-lg overflow-hidden">
+        {study.isPreview && (
+          <div className="bg-violet-50 border-b border-violet-200 px-5 py-2 text-xs font-semibold text-violet-700">
+            MODE PREVIEW — Data uji coba tidak dicatat ke laporan
+          </div>
+        )}
+
+        <div className="p-6 space-y-5">
+          <div className="flex items-center justify-between">
+            <UTestLogo />
+            <span className="text-xs text-zinc-500 tabular-nums">
+              {study.missionCount} Task
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            <h1 className="text-lg font-semibold text-zinc-900">{study.welcomeTitle}</h1>
+            <p className="text-sm text-zinc-600 leading-relaxed">{study.welcomeMessage}</p>
+          </div>
+
+          {blocked ? (
+            <div className="bg-zinc-50 border border-zinc-200 rounded-md p-4 text-sm text-zinc-700">
+              {study.isQuotaReached
+                ? 'Kuota responden untuk studi ini sudah penuh.'
+                : 'Studi ini sedang tidak menerima responden.'}
+            </div>
+          ) : (
+            <form onSubmit={handleStart} className="space-y-4">
+              {error && (
+                <div className="px-3 py-2 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                  {error}
+                </div>
+              )}
+
+              {study.collectParticipantName && (
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">
+                    Nama / Inisial
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={participantName}
+                    onChange={(e) => setParticipantName(e.target.value)}
+                    placeholder="Contoh: Andi"
+                    className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                  />
+                </div>
+              )}
+
+              {study.profileFields.map((field) => (
+                <div key={field.id}>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1">
+                    {field.label}
+                  </label>
+                  {field.fieldType === 'select' ? (
+                    <select
+                      required={field.required}
+                      value={profile[field.id] ?? ''}
+                      onChange={(e) =>
+                        setProfile((prev) => ({ ...prev, [field.id]: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md bg-white focus:outline-none focus:border-zinc-900"
+                    >
+                      <option value="">Pilih...</option>
+                      {(field.options ?? []).map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type={field.fieldType === 'number' ? 'number' : 'text'}
+                      required={field.required}
+                      value={profile[field.id] ?? ''}
+                      onChange={(e) =>
+                        setProfile((prev) => ({ ...prev, [field.id]: e.target.value }))
+                      }
+                      className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                    />
+                  )}
+                </div>
+              ))}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full py-2.5 text-sm font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+              >
+                {submitting ? 'Memulai...' : 'Mulai Tes'}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

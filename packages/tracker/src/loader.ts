@@ -1,0 +1,109 @@
+(() => {
+  const scriptEl = document.currentScript as HTMLScriptElement | null;
+  if (!scriptEl) return;
+
+  const studyId = scriptEl.getAttribute('data-study-id') || '';
+  let apiOrigin = '';
+  try {
+    apiOrigin = new URL(scriptEl.src, window.location.href).origin;
+  } catch {
+    return;
+  }
+
+  const url = new URL(window.location.href);
+  const params = url.searchParams;
+
+  const stripParams = (keys: string[]) => {
+    let changed = false;
+    for (const k of keys) {
+      if (params.has(k)) {
+        params.delete(k);
+        changed = true;
+      }
+    }
+    if (changed) {
+      const next = url.pathname + (params.toString() ? `?${params.toString()}` : '') + url.hash;
+      try {
+        window.history.replaceState(window.history.state, '', next);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const injectScript = (file: string, extraAttrs: Record<string, string> = {}) => {
+    const s = document.createElement('script');
+    s.src = `${apiOrigin}/sdk/${file}`;
+    s.setAttribute('data-api-origin', apiOrigin);
+    if (studyId) s.setAttribute('data-study-id', studyId);
+    for (const [k, v] of Object.entries(extraAttrs)) {
+      s.setAttribute(k, v);
+    }
+    s.async = true;
+    (document.head || document.documentElement).appendChild(s);
+  };
+
+  // Priority 1: Verify installation
+  if (params.get('utest_verify') === '1') {
+    stripParams(['utest_verify']);
+    fetch(`${apiOrigin}/api/public/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ studyId }),
+    })
+      .then((res) => {
+        if (!res.ok) return;
+        const toast = document.createElement('div');
+        toast.textContent = '✓ UTest terhubung!';
+        toast.style.cssText =
+          'position:fixed;bottom:20px;right:20px;z-index:2147483647;background:#18181B;color:#FFF;padding:10px 14px;border-radius:8px;font:500 13px/1.3 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.12)';
+        document.body?.appendChild(toast);
+        setTimeout(() => toast.remove(), 4000);
+      })
+      .catch(() => {});
+    return;
+  }
+
+  // Priority 2: Visual Element Picker
+  const pickerTokenParam = params.get('utest_picker_token');
+  const isPicker = params.get('utest_picker') === '1';
+  const storedPickerToken = sessionStorage.getItem('__utest_picker_token');
+
+  if (isPicker || storedPickerToken) {
+    const token = pickerTokenParam || storedPickerToken || '';
+    if (token) {
+      sessionStorage.setItem('__utest_picker_token', token);
+    }
+    const qStudyId = params.get('utest_study_id');
+    if (qStudyId) {
+      sessionStorage.setItem('__utest_picker_study_id', qStudyId);
+    }
+    stripParams(['utest_picker', 'utest_picker_token', 'utest_study_id']);
+    injectScript('picker.js');
+    return;
+  }
+
+  // Priority 3: Participant / Preview Session
+  const sessionParam = params.get('utest_session');
+  const previewParam = params.get('utest_preview');
+  const storedSession = sessionStorage.getItem('__utest_session');
+
+  if (sessionParam || storedSession) {
+    const token = sessionParam || storedSession || '';
+    if (sessionParam) {
+      sessionStorage.setItem('__utest_session', token);
+      if (previewParam === '1') {
+        sessionStorage.setItem('__utest_preview', '1');
+      } else {
+        sessionStorage.removeItem('__utest_preview');
+      }
+      stripParams(['utest_session', 'utest_preview']);
+    }
+
+    const w = window as unknown as { __UTEST_LOADED__?: boolean };
+    if (w.__UTEST_LOADED__) return;
+    w.__UTEST_LOADED__ = true;
+
+    injectScript('runner.js');
+  }
+})();

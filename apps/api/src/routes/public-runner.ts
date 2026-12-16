@@ -1,0 +1,524 @@
+import crypto from 'node:crypto';
+import { Hono } from 'hono';
+import { and, asc, eq, sql } from 'drizzle-orm';
+import {
+  calculateSusBreakdown,
+  getViewportBucket,
+  missionHintSchema,
+  missionStateSchema,
+  pickerSelectSchema,
+  startSessionSchema,
+  submitSurveySchema,
+} from '@utest/shared';
+import { db } from '../db/index.js';
+import {
+  missionResults,
+  missions,
+  sessions,
+  studies,
+  surveyAnswers,
+  surveyQuestions,
+} from '../db/schema.js';
+import { env } from '../config/env.js';
+import { dynamicCors, parseJsonOrTextBody } from '../middleware/dynamic-cors.js';
+import { completePickerSession } from '../services/picker-store.js';
+import { apiError } from '../utils/api-error.js';
+
+export const publicRunnerRoutes = new Hono();
+
+publicRunnerRoutes.use('*', dynamicCors);
+
+async function countCompletedNonPreview(studyId: string): Promise<number> {
+  const rows = await db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(
+      and(
+        eq(sessions.studyId, studyId),
+        eq(sessions.isPreview, false),
+        eq(sessions.status, 'completed'),
+      ),
+    );
+  return rows.length;
+}
+
+publicRunnerRoutes.post('/verify', async (c) => {
+  const body = (await parseJsonOrTextBody(c)) as { studyId?: string } | null;
+  const studyId = body?.studyId;
+  if (!studyId) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'studyId wajib diisi.');
+  }
+
+  const [study] = await db.select().from(studies).where(eq(studies.id, studyId));
+  if (!study) {
+    return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
+  }
+
+  await db
+    .update(studies)
+    .set({ verifiedAt: new Date(), updatedAt: new Date() })
+    .where(eq(studies.id, study.id));
+
+  return c.json({ ok: true });
+});
+
+publicRunnerRoutes.post('/picker/select', async (c) => {
+  const body = await parseJsonOrTextBody(c);
+  const parsed = pickerSelectSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Payload picker tidak valid.');
+  }
+
+  const updated = completePickerSession(parsed.data.pickerToken, {
+    selector: parsed.data.selector,
+    pageUrl: parsed.data.pageUrl,
+    elementTag: parsed.data.elementTag,
+    elementText: parsed.data.elementText,
+  });
+
+  if (!updated) {
+    return apiError(c, 404, 'NOT_FOUND', 'Token picker tidak ditemukan atau kedaluwarsa.');
+  }
+
+  return c.json({ ok: true });
+});
+
+publicRunnerRoutes.get('/studies/:shortCode', async (c) => {
+  const { shortCode } = c.req.param();
+  const previewToken = c.req.query('previewToken');
+
+  const [study] = await db.select().from(studies).where(eq(studies.shortCode, shortCode));
+  if (!study) {
+    return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
+  }
+
+  let isPreview = false;
+  if (previewToken) {
+    const [prevSession] = await db
+      .select()
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.studyId, study.id),
+          eq(sessions.sessionToken, previewToken),
+          eq(sessions.isPreview, true),
+        ),
+      );
+    if (prevSession) isPreview = true;
+  }
+
+  const studyMissions = await db
+    .select({ id: missions.id })
+    .from(missions)
+    .where(eq(missions.studyId, study.id));
+
+  const studyQuestions = await db
+    .select()
+    .from(surveyQuestions)
+    .where(eq(surveyQuestions.studyId, study.id))
+    .orderBy(asc(surveyQuestions.orderIndex));
+
+  const completedCount = await countCompletedNonPreview(study.id);
+  const isQuotaReached =
+    !isPreview && study.maxRespondents !== null && completedCount >= study.maxRespondents;
+
+  return c.json({
+    study: {
+      shortCode: study.shortCode,
+      title: study.title,
+      welcomeTitle: study.welcomeTitle,
+      welcomeMessage: study.welcomeMessage,
+      thankYouTitle: study.thankYouTitle,
+      thankYouMessage: study.thankYouMessage,
+      collectParticipantName: study.collectParticipantName,
+      profileFields: study.profileFields,
+      status: study.status,
+      isQuotaReached,
+      isPreview,
+      missionCount: studyMissions.length,
+      enableSus: study.enableSus,
+      surveyQuestions: studyQuestions,
+    },
+  });
+});
+
+publicRunnerRoutes.post('/sessions', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = startSessionSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Data sesi responden tidak valid.', {
+      issues: parsed.error.flatten(),
+    });
+  }
+
+  const { shortCode, participantName, participantProfile, viewportW, viewportH, previewToken } =
+    parsed.data;
+
+  const [study] = await db.select().from(studies).where(eq(studies.shortCode, shortCode));
+  if (!study) {
+    return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
+  }
+
+  const studyMissions = await db
+    .select()
+    .from(missions)
+    .where(eq(missions.studyId, study.id))
+    .orderBy(asc(missions.orderIndex));
+
+  if (studyMissions.length === 0) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Studi belum memiliki task.');
+  }
+
+  const firstMission = studyMissions[0];
+  const buildRedirect = (token: string, isPreview: boolean) => {
+    const target = firstMission.startUrl.startsWith('http')
+      ? new URL(firstMission.startUrl)
+      : new URL(firstMission.startUrl, study.baseUrl);
+    target.searchParams.set('utest_session', token);
+    if (isPreview) target.searchParams.set('utest_preview', '1');
+    return target.toString();
+  };
+
+  if (previewToken) {
+    const [prevSession] = await db
+      .select()
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.studyId, study.id),
+          eq(sessions.sessionToken, previewToken),
+          eq(sessions.isPreview, true),
+        ),
+      );
+    if (!prevSession) {
+      return apiError(c, 404, 'NOT_FOUND', 'Token preview tidak valid.');
+    }
+    return c.json({
+      sessionToken: prevSession.sessionToken,
+      isPreview: true,
+      redirectUrl: buildRedirect(prevSession.sessionToken, true),
+    });
+  }
+
+  if (study.status !== 'active') {
+    return apiError(c, 403, 'STUDY_NOT_ACTIVE', 'Studi ini sedang tidak aktif.');
+  }
+
+  if (study.maxRespondents !== null) {
+    const completedCount = await countCompletedNonPreview(study.id);
+    if (completedCount >= study.maxRespondents) {
+      return apiError(c, 403, 'STUDY_QUOTA_REACHED', 'Kuota responden studi telah penuh.');
+    }
+  }
+
+  const sessionToken = crypto.randomBytes(24).toString('hex');
+  const viewportBucket = getViewportBucket(viewportW);
+  const userAgent = c.req.header('User-Agent') || '';
+
+  const createdSession = await db.transaction(async (tx) => {
+    const [maxRow] = await tx
+      .select({
+        maxSeq: sql<number>`COALESCE(MAX(${sessions.participantSeq}), 0)`,
+      })
+      .from(sessions)
+      .where(and(eq(sessions.studyId, study.id), eq(sessions.isPreview, false)));
+
+    const nextSeq = Number(maxRow?.maxSeq ?? 0) + 1;
+
+    const [inserted] = await tx
+      .insert(sessions)
+      .values({
+        studyId: study.id,
+        isPreview: false,
+        participantSeq: nextSeq,
+        participantName: participantName.trim(),
+        participantProfile,
+        sessionToken,
+        status: 'in_progress',
+        currentMissionIndex: 0,
+        viewportW,
+        viewportH,
+        viewportBucket,
+        userAgent,
+      })
+      .returning();
+
+    await tx.insert(missionResults).values({
+      sessionId: inserted.id,
+      missionId: firstMission.id,
+      status: 'in_progress',
+    });
+
+    return inserted;
+  });
+
+  return c.json(
+    {
+      sessionToken: createdSession.sessionToken,
+      isPreview: false,
+      redirectUrl: buildRedirect(createdSession.sessionToken, false),
+    },
+    201,
+  );
+});
+
+publicRunnerRoutes.get('/runner/config', async (c) => {
+  const sessionToken = c.req.query('sessionToken');
+  if (!sessionToken) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'sessionToken wajib diisi.');
+  }
+
+  const [session] = await db
+    .select()
+    .from(sessions)
+    .where(eq(sessions.sessionToken, sessionToken));
+  if (!session) {
+    return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+  }
+
+  const [study] = await db.select().from(studies).where(eq(studies.id, session.studyId));
+  if (!study) {
+    return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
+  }
+
+  const studyMissions = await db
+    .select()
+    .from(missions)
+    .where(eq(missions.studyId, study.id))
+    .orderBy(asc(missions.orderIndex));
+
+  const studyQuestions = await db
+    .select({ id: surveyQuestions.id })
+    .from(surveyQuestions)
+    .where(eq(surveyQuestions.studyId, study.id));
+
+  const appBase = env.APP_URL.replace(/\/$/, '');
+  const needsSurvey = study.enableSus || studyQuestions.length > 0;
+  const returnPath = needsSurvey
+    ? `/t/${study.shortCode}/survey?sessionToken=${encodeURIComponent(session.sessionToken)}${session.isPreview ? '&preview=1' : ''}`
+    : `/t/${study.shortCode}/thanks`;
+
+  let usedHint = false;
+  let hintSource: string = 'none';
+  const currentMission = studyMissions[session.currentMissionIndex];
+  if (!session.isPreview && currentMission) {
+    const [mr] = await db
+      .select()
+      .from(missionResults)
+      .where(
+        and(
+          eq(missionResults.sessionId, session.id),
+          eq(missionResults.missionId, currentMission.id),
+        ),
+      );
+    if (mr) {
+      usedHint = mr.usedHint;
+      hintSource = mr.hintSource;
+    }
+  }
+
+  return c.json({
+    isPreview: session.isPreview,
+    sessionToken: session.sessionToken,
+    status: session.status,
+    currentMissionIndex: session.currentMissionIndex,
+    enableClickTracking: study.enableClickTracking,
+    enableSessionReplay: study.enableSessionReplay,
+    enableSus: study.enableSus,
+    demoAccount: {
+      enabled: study.demoAccountEnabled,
+      label: study.demoAccountLabel,
+      email: study.demoAccountEmail,
+      password: study.demoAccountPassword,
+      note: study.demoAccountNote,
+    },
+    missions: studyMissions,
+    usedHint,
+    hintSource,
+    returnUrl: `${appBase}${returnPath}`,
+  });
+});
+
+publicRunnerRoutes.post('/sessions/mission-hint', async (c) => {
+  const body = await parseJsonOrTextBody(c);
+  const parsed = missionHintSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Payload hint tidak valid.');
+  }
+
+  const { sessionToken, missionId, source, timestampMs } = parsed.data;
+  const [session] = await db
+    .select()
+    .from(sessions)
+    .where(eq(sessions.sessionToken, sessionToken));
+  if (!session) {
+    return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+  }
+
+  if (session.isPreview) {
+    return c.json({ ok: true });
+  }
+
+  const hintDate = new Date(timestampMs || Date.now());
+  await db
+    .update(missionResults)
+    .set({
+      usedHint: true,
+      hintUsedAt: sql`COALESCE(${missionResults.hintUsedAt}, ${hintDate})`,
+      hintSource: sql`CASE WHEN ${missionResults.hintSource} = 'none' THEN ${source}::hint_source ELSE ${missionResults.hintSource} END`,
+    })
+    .where(
+      and(
+        eq(missionResults.sessionId, session.id),
+        eq(missionResults.missionId, missionId),
+      ),
+    );
+
+  await db
+    .update(sessions)
+    .set({ lastActivityAt: new Date() })
+    .where(eq(sessions.id, session.id));
+
+  return c.json({ ok: true });
+});
+
+publicRunnerRoutes.post('/sessions/mission-state', async (c) => {
+  const body = await parseJsonOrTextBody(c);
+  const parsed = missionStateSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Payload mission-state tidak valid.');
+  }
+
+  const d = parsed.data;
+  const [session] = await db
+    .select()
+    .from(sessions)
+    .where(eq(sessions.sessionToken, d.sessionToken));
+  if (!session) {
+    return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+  }
+
+  if (session.isPreview) {
+    return c.json({ ok: true });
+  }
+
+  const now = new Date();
+  await db
+    .update(missionResults)
+    .set({
+      status: d.status,
+      endedAt: now,
+      durationMs: d.durationMs,
+      clickCount: d.clickCount,
+      wrongClickCount: d.wrongClickCount,
+      offPathCount: d.offPathCount,
+      rageClickCount: d.rageClickCount,
+      deadClickCount: d.deadClickCount,
+      usedHint: d.usedHint,
+      hintSource: d.usedHint ? d.hintSource : 'none',
+      hintUsedAt: d.hintUsedAtMs ? new Date(d.hintUsedAtMs) : undefined,
+      seqScore: d.seqScore,
+      feedbackText: d.feedbackText,
+    })
+    .where(
+      and(
+        eq(missionResults.sessionId, session.id),
+        eq(missionResults.missionId, d.missionId),
+      ),
+    );
+
+  const studyMissions = await db
+    .select()
+    .from(missions)
+    .where(eq(missions.studyId, session.studyId))
+    .orderBy(asc(missions.orderIndex));
+
+  const nextIndex = session.currentMissionIndex + 1;
+  await db
+    .update(sessions)
+    .set({ currentMissionIndex: nextIndex, lastActivityAt: now })
+    .where(eq(sessions.id, session.id));
+
+  const nextMission = studyMissions[nextIndex];
+  if (nextMission) {
+    await db
+      .insert(missionResults)
+      .values({
+        sessionId: session.id,
+        missionId: nextMission.id,
+        status: 'in_progress',
+      })
+      .onConflictDoNothing();
+  }
+
+  return c.json({ ok: true });
+});
+
+publicRunnerRoutes.post('/sessions/:sessionToken/survey', async (c) => {
+  const { sessionToken } = c.req.param();
+  const body = await c.req.json().catch(() => null);
+  const parsed = submitSurveySchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Jawaban survei tidak valid.', {
+      issues: parsed.error.flatten(),
+    });
+  }
+
+  const [session] = await db
+    .select()
+    .from(sessions)
+    .where(eq(sessions.sessionToken, sessionToken));
+  if (!session) {
+    return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+  }
+
+  if (session.isPreview) {
+    return c.json({ ok: true, isPreview: true });
+  }
+
+  const [study] = await db.select().from(studies).where(eq(studies.id, session.studyId));
+  if (!study) {
+    return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
+  }
+
+  let susScore: number | null = null;
+  if (study.enableSus && parsed.data.susAnswers) {
+    const breakdown = calculateSusBreakdown(parsed.data.susAnswers);
+    susScore = breakdown.totalScore;
+  }
+
+  const now = new Date();
+  await db
+    .update(sessions)
+    .set({
+      susAnswers: parsed.data.susAnswers ?? null,
+      susScore,
+      status: 'completed',
+      completedAt: now,
+      lastActivityAt: now,
+    })
+    .where(eq(sessions.id, session.id));
+
+  for (const ans of parsed.data.customAnswers) {
+    await db
+      .insert(surveyAnswers)
+      .values({
+        sessionId: session.id,
+        questionId: ans.questionId,
+        answerValue: ans.answerValue,
+      })
+      .onConflictDoNothing();
+  }
+
+  if (study.maxRespondents !== null) {
+    const completedCount = await countCompletedNonPreview(study.id);
+    if (completedCount >= study.maxRespondents && study.status === 'active') {
+      await db
+        .update(studies)
+        .set({ status: 'closed', updatedAt: now })
+        .where(eq(studies.id, study.id));
+    }
+  }
+
+  return c.json({ ok: true, susScore });
+});

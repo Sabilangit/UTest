@@ -1,0 +1,19 @@
+{
+  "name": "utest",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @utest/api --filter @utest/web dev",
+    "dev:api": "pnpm --filter @utest/api dev",
+    "build": "pnpm --filter @utest/shared build && pnpm --filter @utest/tracker build && pnpm --filter @utest/web build && pnpm --filter @utest/api build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "seed:demo": "pnpm --filter @utest/api seed:demo",
+    "demo:target": "node examples/demo-target/server.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  }
+}

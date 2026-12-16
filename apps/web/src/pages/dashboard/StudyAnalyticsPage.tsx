@@ -1,0 +1,387 @@
+import { useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ArrowLeft,
+  Download,
+  FileSpreadsheet,
+  Pencil,
+  Play,
+  Printer,
+  Share2,
+  Trash2,
+} from 'lucide-react';
+import type { SusInterpretation } from '@utest/shared';
+import { apiFetch, type AuthUser } from '../../api/client.js';
+import { AppHeader } from '../../components/AppHeader.js';
+import { HeatmapCanvas } from '../../components/HeatmapCanvas.js';
+import { NarrativeCard } from '../../components/NarrativeCard.js';
+import { ShareKitModal } from '../../components/ShareKitModal.js';
+import { BuilderSkeleton } from '../../components/Skeletons.js';
+import { SusReportTables, type SusAndProfileProps } from '../../components/SusReportTables.js';
+import { TaskReportTables, type TaskTableData } from '../../components/TaskReportTables.js';
+import { useToast } from '../../components/ToastProvider.js';
+
+interface AnalyticsOverviewResponse {
+  study: {
+    id: string;
+    shortCode: string;
+    title: string;
+    baseUrl: string;
+    maxRespondents: number | null;
+    profileFields: SusAndProfileProps['profileFields'];
+  };
+  analytics: {
+    totalSessions: number;
+    completedCount: number;
+    maxRespondents: number | null;
+    overallCompletionRate: number;
+    avgTaskDurationSec: number;
+    avgSusScore: number | null;
+    susInterpretation: SusInterpretation | null;
+    narrativeSummary: string;
+    funnel: {
+      orderIndex: number;
+      title: string;
+      totalAttempts: number;
+      unassistedSuccess: number;
+      assistedSuccess: number;
+      giveUp: number;
+      dropOff: number;
+    }[];
+  };
+}
+
+interface ReportTablesResponse {
+  narrativeSummary: string;
+  profiles: SusAndProfileProps['profiles'];
+  tasks: TaskTableData[];
+  sus: SusAndProfileProps['sus'];
+}
+
+interface SessionListItem {
+  id: string;
+  participantCode: string;
+  participantName: string;
+  status: string;
+  viewportBucket: string;
+  susScore: number | null;
+  startedAt: string;
+  hasReplay: boolean;
+}
+
+export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
+  const { id: studyId = '' } = useParams();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  const [tab, setTab] = useState<'overview' | 'tasks' | 'sus' | 'heatmap' | 'replay'>('overview');
+  const [shareOpen, setShareOpen] = useState(false);
+
+  const overviewQuery = useQuery({
+    queryKey: ['analytics', studyId],
+    queryFn: () => apiFetch<AnalyticsOverviewResponse>(`/api/studies/${studyId}/analytics`),
+    enabled: Boolean(studyId),
+  });
+
+  const tablesQuery = useQuery({
+    queryKey: ['report-tables', studyId],
+    queryFn: () => apiFetch<ReportTablesResponse>(`/api/studies/${studyId}/reports/tables`),
+    enabled: Boolean(studyId),
+  });
+
+  const sessionsQuery = useQuery({
+    queryKey: ['study-sessions', studyId],
+    queryFn: () => apiFetch<{ sessions: SessionListItem[] }>(`/api/studies/${studyId}/sessions`),
+    enabled: Boolean(studyId) && tab === 'replay',
+  });
+
+  const deleteSessionMutation = useMutation({
+    mutationFn: (sessionId: string) =>
+      apiFetch(`/api/studies/${studyId}/sessions/${sessionId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['analytics', studyId] });
+      queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
+      queryClient.invalidateQueries({ queryKey: ['study-sessions', studyId] });
+      toast('Sesi responden dihapus');
+    },
+    onError: () => toast('Gagal menghapus sesi', 'error'),
+  });
+
+  if (overviewQuery.isLoading || tablesQuery.isLoading || !overviewQuery.data || !tablesQuery.data) {
+    return (
+      <div className="min-h-screen bg-zinc-50">
+        <AppHeader user={user} />
+        <BuilderSkeleton />
+      </div>
+    );
+  }
+
+  const { study, analytics } = overviewQuery.data;
+  const tables = tablesQuery.data;
+
+  return (
+    <div className="min-h-screen bg-zinc-50 pb-16">
+      <AppHeader user={user} />
+
+      <div className="bg-white border-b border-zinc-200">
+        <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <Link
+              to="/studies"
+              className="p-1.5 rounded-md border border-zinc-200 text-zinc-600 hover:bg-zinc-50"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </Link>
+            <h1 className="text-sm font-semibold text-zinc-900 truncate">{study.title}</h1>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <Link
+              to={`/studies/${studyId}/report-print`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Cetak PDF
+            </Link>
+            <a
+              href={`/api/studies/${studyId}/export.xlsx`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              Excel (.xlsx)
+            </a>
+            <a
+              href={`/api/studies/${studyId}/export.csv?type=all`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+            >
+              <Download className="w-3.5 h-3.5" />
+              CSV
+            </a>
+            <button
+              type="button"
+              onClick={() => setShareOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              Bagikan
+            </button>
+            <Link
+              to={`/studies/${studyId}/edit`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              Edit
+            </Link>
+          </div>
+        </div>
+
+        <div className="max-w-6xl mx-auto px-4 border-t border-zinc-100 flex items-center gap-2 overflow-x-auto py-2">
+          {[
+            { id: 'overview' as const, label: 'Overview' },
+            { id: 'tasks' as const, label: 'Tabel Task' },
+            { id: 'sus' as const, label: 'SUS & Profil' },
+            { id: 'heatmap' as const, label: 'Heatmap' },
+            { id: 'replay' as const, label: 'Session Replay' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer ${
+                tab === t.id
+                  ? 'bg-zinc-900 text-white'
+                  : 'bg-zinc-50 text-zinc-600 border border-zinc-200 hover:bg-zinc-100'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <main className="max-w-6xl mx-auto px-4 py-6 space-y-5">
+        {tab === 'overview' && (
+          <div className="space-y-5">
+            <NarrativeCard summary={analytics.narrativeSummary} />
+
+            {/* 4 KPI Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white border border-zinc-200 rounded-lg p-4">
+                <div className="text-xs text-zinc-500">Responden</div>
+                <div className="text-2xl font-semibold text-zinc-900 tabular-nums mt-1">
+                  {analytics.completedCount}
+                  {analytics.maxRespondents ? ` / ${analytics.maxRespondents}` : ''}
+                </div>
+              </div>
+              <div className="bg-white border border-zinc-200 rounded-lg p-4">
+                <div className="text-xs text-zinc-500">Completion Rate</div>
+                <div className="text-2xl font-semibold text-zinc-900 tabular-nums mt-1">
+                  {analytics.overallCompletionRate}%
+                </div>
+              </div>
+              <div className="bg-white border border-zinc-200 rounded-lg p-4">
+                <div className="text-xs text-zinc-500">Rata-rata Durasi Task</div>
+                <div className="text-2xl font-semibold text-zinc-900 tabular-nums mt-1">
+                  {analytics.avgTaskDurationSec} dtk
+                </div>
+              </div>
+              <div className="bg-white border border-zinc-200 rounded-lg p-4">
+                <div className="text-xs text-zinc-500">Skor SUS</div>
+                <div className="text-2xl font-semibold text-zinc-900 tabular-nums mt-1">
+                  {analytics.avgSusScore !== null ? analytics.avgSusScore.toFixed(1) : '—'}
+                </div>
+                {analytics.susInterpretation && (
+                  <div className="text-xs text-zinc-500 mt-0.5">
+                    Grade {analytics.susInterpretation.grade} •{' '}
+                    {analytics.susInterpretation.adjective}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Funnel per Task */}
+            <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-zinc-900">Funnel per Task</h2>
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-600">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-emerald-600" /> Sukses Murni
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-amber-400" /> Sukses + Petunjuk
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" /> Menyerah / Drop-off
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                {analytics.funnel.map((f) => {
+                  const tot = Math.max(1, f.totalAttempts);
+                  const uPct = (f.unassistedSuccess / tot) * 100;
+                  const aPct = (f.assistedSuccess / tot) * 100;
+                  const failPct = ((f.giveUp + f.dropOff) / tot) * 100;
+                  return (
+                    <div key={f.orderIndex} className="space-y-1">
+                      <div className="flex justify-between text-xs">
+                        <span className="font-medium text-zinc-800">
+                          Task {f.orderIndex}: {f.title}
+                        </span>
+                        <span className="text-zinc-500 tabular-nums">
+                          {f.unassistedSuccess + f.assistedSuccess}/{f.totalAttempts} selesai
+                        </span>
+                      </div>
+                      <div className="h-3 w-full bg-zinc-100 rounded-full overflow-hidden flex">
+                        <div className="bg-emerald-600" style={{ width: `${uPct}%` }} />
+                        <div className="bg-amber-400" style={{ width: `${aPct}%` }} />
+                        <div className="bg-rose-500" style={{ width: `${failPct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'tasks' && (
+          <TaskReportTables
+            studyId={studyId}
+            tasks={tables.tasks}
+            onQualitativeUpdated={() => {
+              queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
+            }}
+          />
+        )}
+
+        {tab === 'sus' && (
+          <SusReportTables
+            studyId={studyId}
+            profileFields={study.profileFields}
+            profiles={tables.profiles}
+            sus={tables.sus}
+          />
+        )}
+
+        {tab === 'heatmap' && (
+          <HeatmapCanvas
+            studyId={studyId}
+            missions={tables.tasks.map((t) => ({
+              id: t.missionId,
+              orderIndex: t.orderIndex,
+              title: t.title,
+            }))}
+          />
+        )}
+
+        {tab === 'replay' && (
+          <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
+            <div className="px-4 py-3 border-b border-zinc-200">
+              <h2 className="text-sm font-semibold text-zinc-900">Daftar Sesi Responden</h2>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left border-collapse">
+                <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
+                  <tr>
+                    <th className="px-4 py-2.5">Responden</th>
+                    <th className="px-4 py-2.5">Nama</th>
+                    <th className="px-4 py-2.5">Perangkat</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5">Skor SUS</th>
+                    <th className="px-4 py-2.5 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100 tabular-nums">
+                  {(sessionsQuery.data?.sessions ?? []).map((s) => (
+                    <tr key={s.id} className="hover:bg-zinc-50/70">
+                      <td className="px-4 py-2.5 font-semibold text-zinc-900">
+                        {s.participantCode}
+                      </td>
+                      <td className="px-4 py-2.5">{s.participantName}</td>
+                      <td className="px-4 py-2.5">{s.viewportBucket}</td>
+                      <td className="px-4 py-2.5">{s.status}</td>
+                      <td className="px-4 py-2.5">
+                        {s.susScore !== null ? s.susScore.toFixed(1) : '—'}
+                      </td>
+                      <td className="px-4 py-2.5 text-right space-x-2">
+                        <Link
+                          to={`/studies/${studyId}/sessions/${s.id}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-900 text-white hover:bg-zinc-800"
+                        >
+                          <Play className="w-3 h-3" />
+                          Putar
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Hapus sesi ${s.participantCode}?`)) {
+                              deleteSessionMutation.mutate(s.id);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-zinc-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Hapus
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </main>
+
+      <ShareKitModal
+        open={shareOpen}
+        studyTitle={study.title}
+        shareUrl={`${window.location.origin}/t/${study.shortCode}`}
+        missionCount={tables.tasks.length}
+        onClose={() => setShareOpen(false)}
+      />
+    </div>
+  );
+}

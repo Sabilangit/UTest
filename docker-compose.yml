@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: utest-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: utest
+      POSTGRES_PASSWORD: utest_dev_password
+      POSTGRES_DB: utest
+    ports:
+      - '5432:5432'
+    volumes:
+      - utest_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U utest -d utest']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  utest_pgdata:

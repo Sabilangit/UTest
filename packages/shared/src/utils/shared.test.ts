@@ -1,0 +1,147 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  calculateSusBreakdown,
+  getSusInterpretation,
+  buildAutoIssueFlags,
+  generateNarrativeSummary,
+  normalizeUrl,
+  getViewportBucket,
+} from '../index.js';
+
+describe('SUS Calculator & Interpretation', () => {
+  it('calculates SUS breakdown correctly for alternating 5 and 1 (max score 100)', () => {
+    const breakdown = calculateSusBreakdown([5, 1, 5, 1, 5, 1, 5, 1, 5, 1]);
+    assert.equal(breakdown.rawSum, 40);
+    assert.equal(breakdown.totalScore, 100);
+    assert.deepEqual(breakdown.convertedScores, [4, 4, 4, 4, 4, 4, 4, 4, 4, 4]);
+  });
+
+  it('calculates SUS breakdown correctly for all 3s (neutral score 50)', () => {
+    const breakdown = calculateSusBreakdown([3, 3, 3, 3, 3, 3, 3, 3, 3, 3]);
+    assert.equal(breakdown.rawSum, 20);
+    assert.equal(breakdown.totalScore, 50);
+  });
+
+  it('interprets SUS scores according to Bangor et al.', () => {
+    assert.deepEqual(getSusInterpretation(85), {
+      acceptability: 'Acceptable',
+      grade: 'A',
+      adjective: 'Best Imaginable',
+    });
+    assert.deepEqual(getSusInterpretation(68), {
+      acceptability: 'Marginal',
+      grade: 'B',
+      adjective: 'Good',
+    });
+    assert.deepEqual(getSusInterpretation(45), {
+      acceptability: 'Not Acceptable',
+      grade: 'D',
+      adjective: 'OK',
+    });
+  });
+});
+
+describe('buildAutoIssueFlags', () => {
+  it('generates expected flags for hint sources, friction, and low SEQ', () => {
+    const flags = buildAutoIssueFlags({
+      status: 'success',
+      usedHint: true,
+      hintSource: 'auto_strict_guard',
+      wrongClickCount: 2,
+      offPathCount: 1,
+      rageClickCount: 1,
+      deadClickCount: 2,
+      seqScore: 2,
+    });
+
+    assert.deepEqual(flags, [
+      'Auto-Hint: Salah Klik',
+      'Salah Klik (2x)',
+      'Nyasar Halaman (1x)',
+      'Rage Click (1x)',
+      'Dead Click (2x)',
+      'Skor Kemudahan Rendah',
+    ]);
+  });
+
+  it('ignores single dead click (< 2) and clean unassisted success', () => {
+    const flags = buildAutoIssueFlags({
+      status: 'success',
+      usedHint: false,
+      hintSource: 'none',
+      wrongClickCount: 0,
+      offPathCount: 0,
+      rageClickCount: 0,
+      deadClickCount: 1,
+      seqScore: 6,
+    });
+    assert.deepEqual(flags, []);
+  });
+});
+
+describe('generateNarrativeSummary', () => {
+  it('produces deterministic 3-paragraph Indonesian summary', () => {
+    const text = generateNarrativeSummary({
+      studyTitle: 'Uji Usability Toko Online Demo',
+      completedSessionCount: 4,
+      totalSessionCount: 5,
+      overallCompletionRate: 80,
+      avgSusScore: 76.5,
+      tasks: [
+        {
+          orderIndex: 1,
+          title: 'Masuk ke Akun',
+          totalAttempts: 5,
+          unassistedSuccessCount: 5,
+          assistedSuccessCount: 0,
+          giveUpCount: 0,
+          dropOffCount: 0,
+          avgDurationSec: 12.4,
+          avgSeqScore: 6.4,
+          wrongClickTotal: 0,
+          offPathTotal: 0,
+          rageClickTotal: 0,
+          deadClickTotal: 0,
+          hintUsedCount: 0,
+        },
+        {
+          orderIndex: 2,
+          title: 'Tambah Produk ke Keranjang',
+          totalAttempts: 5,
+          unassistedSuccessCount: 2,
+          assistedSuccessCount: 2,
+          giveUpCount: 1,
+          dropOffCount: 0,
+          avgDurationSec: 34.8,
+          avgSeqScore: 3.8,
+          wrongClickTotal: 3,
+          offPathTotal: 1,
+          rageClickTotal: 2,
+          deadClickTotal: 4,
+          hintUsedCount: 2,
+        },
+      ],
+    });
+
+    assert.match(text, /Dari 5 responden \(4 selesai penuh\)/);
+    assert.match(text, /Rata-rata skor SUS tercatat sebesar 76\.5 \(Acceptable, Grade B — Excellent\)/);
+    assert.match(text, /Task 1 \("Masuk ke Akun"\)/);
+    assert.match(text, /Task 2 \("Tambah Produk ke Keranjang"\)/);
+    assert.match(text, /Prioritas perbaikan awal:/);
+  });
+});
+
+describe('URL & Viewport helpers', () => {
+  it('normalizes URLs cleanly', () => {
+    assert.equal(normalizeUrl('https://example.com/products/?utm=1#top'), '/products');
+    assert.equal(normalizeUrl('/checkout/'), '/checkout');
+    assert.equal(normalizeUrl('/'), '/');
+  });
+
+  it('classifies viewport buckets accurately', () => {
+    assert.equal(getViewportBucket(375), 'mobile');
+    assert.equal(getViewportBucket(768), 'tablet');
+    assert.equal(getViewportBucket(1280), 'desktop');
+  });
+});

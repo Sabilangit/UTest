@@ -1,0 +1,8 @@
+node_modules
+dist
+.env
+*.log
+.git
+apps/api/public/sdk/*
+apps/api/public/web/*
+!apps/api/public/**/.gitkeep

@@ -1,0 +1,229 @@
+import { z } from 'zod';
+
+export const studyStatusSchema = z.enum(['draft', 'active', 'paused', 'closed']);
+
+export const missionSuccessTypeSchema = z.enum([
+  'url_exact',
+  'url_contains',
+  'url_regex',
+  'element_click',
+  'element_visible',
+  'manual',
+]);
+
+export const hintSourceSchema = z.enum([
+  'none',
+  'manual',
+  'auto_strict_guard',
+  'auto_friction',
+  'auto_off_path',
+]);
+
+export const viewportBucketSchema = z.enum(['desktop', 'tablet', 'mobile']);
+
+export const surveyQuestionTypeSchema = z.enum(['scale_5', 'multiple_choice', 'open_text']);
+
+export const profileFieldSchema = z.object({
+  id: z.string().min(1).max(64),
+  label: z.string().min(1).max(80),
+  fieldType: z.enum(['text', 'select', 'number']),
+  options: z.array(z.string().min(1).max(120)).optional(),
+  required: z.boolean(),
+});
+
+export const guardrailConfigSchema = z.object({
+  strictGuardEnabled: z.boolean().default(false),
+  strictGuardMode: z.enum(['block_list', 'allow_list']).default('block_list'),
+  blockedSelectors: z.array(z.string().min(1).max(255)).default([]),
+  allowedSelectors: z.array(z.string().min(1).max(255)).default([]),
+  strictGuardMessage: z
+    .string()
+    .max(255)
+    .default('Ups, bukan tombol ini. Coba lihat petunjuk.'),
+
+  smartFrictionEnabled: z.boolean().default(false),
+  triggerOnRageClick: z.boolean().default(true),
+  deadClickThreshold: z.number().int().min(1).max(20).default(2),
+  maxClicksBeforeHint: z.number().int().min(0).max(100).default(0),
+
+  offPathGuardEnabled: z.boolean().default(false),
+  allowedUrlPatterns: z.array(z.string().min(1).max(255)).default([]),
+});
+
+export const registerSchema = z.object({
+  email: z.string().email().max(255),
+  password: z.string().min(8).max(128),
+  name: z.string().min(1).max(120),
+});
+
+export const loginSchema = z.object({
+  email: z.string().email().max(255),
+  password: z.string().min(1).max(128),
+});
+
+export const createStudySchema = z.object({
+  title: z.string().min(1).max(200),
+  description: z.string().max(2000).optional().default(''),
+  baseUrl: z.string().url(),
+  template: z.enum(['blank', 'web_sus_3tasks']).optional().default('blank'),
+  maxRespondents: z.number().int().min(1).max(10000).nullable().optional().default(null),
+});
+
+export const updateStudySchema = z.object({
+  title: z.string().min(1).max(200).optional(),
+  description: z.string().max(2000).optional(),
+  baseUrl: z.string().url().optional(),
+  maxRespondents: z.number().int().min(1).max(10000).nullable().optional(),
+  welcomeTitle: z.string().min(1).max(200).optional(),
+  welcomeMessage: z.string().max(2000).optional(),
+  collectParticipantName: z.boolean().optional(),
+  profileFields: z.array(profileFieldSchema).max(5).optional(),
+  thankYouTitle: z.string().min(1).max(200).optional(),
+  thankYouMessage: z.string().max(2000).optional(),
+  demoAccountEnabled: z.boolean().optional(),
+  demoAccountLabel: z.string().max(120).optional(),
+  demoAccountEmail: z.string().max(255).optional(),
+  demoAccountPassword: z.string().max(255).optional(),
+  demoAccountNote: z.string().max(1000).optional(),
+  enableClickTracking: z.boolean().optional(),
+  enableSessionReplay: z.boolean().optional(),
+  enableSus: z.boolean().optional(),
+});
+
+export const updateStudyStatusSchema = z.object({
+  status: studyStatusSchema,
+});
+
+export const createMissionSchema = z.object({
+  title: z.string().min(1).max(200),
+  contextText: z.string().max(1000).optional().default(''),
+  instruction: z.string().min(1).max(2000),
+  hintText: z.string().max(1000).optional().default(''),
+  guardrailConfig: guardrailConfigSchema.optional(),
+  startUrl: z.string().min(1).max(1000),
+  successType: missionSuccessTypeSchema.optional().default('url_contains'),
+  successValue: z.string().max(1000).optional().default(''),
+  postSeqEnabled: z.boolean().optional().default(true),
+  postSeqPrompt: z.string().min(1).max(255).optional().default('Seberapa mudah tugas ini?'),
+  postTextEnabled: z.boolean().optional().default(true),
+  postTextPrompt: z.string().min(1).max(255).optional().default('Ada kendala atau saran?'),
+});
+
+export const updateMissionSchema = createMissionSchema.partial();
+
+export const reorderMissionsSchema = z.object({
+  orderedIds: z.array(z.string().uuid()).min(1),
+});
+
+export const surveyQuestionItemSchema = z.object({
+  id: z.string().uuid().optional(),
+  questionType: surveyQuestionTypeSchema,
+  prompt: z.string().min(1).max(1000),
+  options: z.array(z.string().min(1).max(200)).optional().default([]),
+  isRequired: z.boolean().optional().default(true),
+});
+
+export const syncSurveyQuestionsSchema = z.object({
+  questions: z.array(surveyQuestionItemSchema).max(20),
+});
+
+export const createPickerSessionSchema = z.object({
+  targetUrl: z.string().optional(),
+  purpose: z.enum(['success_target', 'guardrail_selector']).optional().default('success_target'),
+});
+
+export const pickerSelectSchema = z.object({
+  pickerToken: z.string().min(1).max(128),
+  selector: z.string().min(1).max(255),
+  pageUrl: z.string().min(1).max(512),
+  elementTag: z.string().max(32).optional().default(''),
+  elementText: z.string().max(120).optional().default(''),
+});
+
+export const startSessionSchema = z.object({
+  shortCode: z.string().min(1).max(16),
+  participantName: z.string().max(120).optional().default(''),
+  participantProfile: z.record(z.string(), z.string()).optional().default({}),
+  viewportW: z.number().int().min(100).max(10000).optional().default(1280),
+  viewportH: z.number().int().min(100).max(10000).optional().default(720),
+  previewToken: z.string().optional(),
+});
+
+export const submitSurveySchema = z.object({
+  susAnswers: z.array(z.number().int().min(1).max(5)).length(10).nullable().optional(),
+  customAnswers: z
+    .array(
+      z.object({
+        questionId: z.string().uuid(),
+        answerValue: z.string().max(5000),
+      }),
+    )
+    .optional()
+    .default([]),
+});
+
+export const missionHintSchema = z.object({
+  sessionToken: z.string().min(1).max(64),
+  missionId: z.string().uuid(),
+  source: hintSourceSchema.refine((v) => v !== 'none', {
+    message: 'Hint source cannot be none',
+  }),
+  timestampMs: z.number().int().nonnegative(),
+  triggerDetail: z.string().max(255).optional(),
+});
+
+export const missionStateSchema = z.object({
+  sessionToken: z.string().min(1).max(64),
+  missionId: z.string().uuid(),
+  status: z.enum(['success', 'give_up']),
+  durationMs: z.number().int().nonnegative(),
+  clickCount: z.number().int().nonnegative(),
+  wrongClickCount: z.number().int().nonnegative().optional().default(0),
+  offPathCount: z.number().int().nonnegative().optional().default(0),
+  rageClickCount: z.number().int().nonnegative().optional().default(0),
+  deadClickCount: z.number().int().nonnegative().optional().default(0),
+  usedHint: z.boolean().optional().default(false),
+  hintSource: hintSourceSchema.optional().default('none'),
+  hintUsedAtMs: z.number().int().nonnegative().nullable().optional().default(null),
+  seqScore: z.number().int().min(1).max(7).nullable().optional().default(null),
+  feedbackText: z.string().max(2000).nullable().optional().default(null),
+});
+
+export const ingestClickItemSchema = z.object({
+  missionId: z.string().uuid().nullable().optional(),
+  pageUrl: z.string().min(1).max(512),
+  viewportBucket: viewportBucketSchema,
+  xPct: z.number().min(0).max(100),
+  yPct: z.number().min(0).max(100),
+  pageX: z.number().int(),
+  pageY: z.number().int(),
+  docW: z.number().int().positive(),
+  docH: z.number().int().positive(),
+  isWrongClick: z.boolean().optional().default(false),
+  isRageClick: z.boolean().optional().default(false),
+  isDeadClick: z.boolean().optional().default(false),
+  cssSelector: z.string().max(255).optional().default(''),
+  elementTag: z.string().max(32).optional().default(''),
+  elementText: z.string().max(120).optional().default(''),
+  timestampMs: z.number().int().nonnegative(),
+});
+
+export const ingestClicksSchema = z.object({
+  sessionToken: z.string().min(1).max(64),
+  events: z.array(ingestClickItemSchema).min(1).max(100),
+});
+
+export const ingestReplaySchema = z.object({
+  sessionToken: z.string().min(1).max(64),
+  chunkIndex: z.number().int().nonnegative(),
+  payloadGzipBase64: z.string().min(1),
+  eventCount: z.number().int().positive(),
+  hasFullSnapshot: z.boolean().optional().default(false),
+  firstTimestampMs: z.number().int().nonnegative(),
+  lastTimestampMs: z.number().int().nonnegative(),
+});
+
+export const updateQualitativeSchema = z.object({
+  usabilityIssue: z.string().max(255).optional(),
+  researcherNote: z.string().max(5000).optional(),
+});

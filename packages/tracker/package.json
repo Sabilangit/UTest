@@ -1,0 +1,20 @@
+{
+  "name": "@utest/tracker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@utest/shared": "workspace:*",
+    "fflate": "^0.8.2",
+    "rrweb": "^2.0.0-alpha.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.10",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3"
+  }
+}
