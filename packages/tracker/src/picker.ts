@@ -10,13 +10,17 @@ import { generateStableSelector } from './modules/selector-gen.js';
 
   const host = document.createElement('div');
   host.id = 'utest-picker-root';
-  host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none;';
+  Object.assign(host.style, {
+    position: 'fixed',
+    inset: '0',
+    zIndex: '2147483647',
+    pointerEvents: 'none',
+  });
   document.documentElement.appendChild(host);
 
   const shadow = host.attachShadow({ mode: 'open' });
 
-  const style = document.createElement('style');
-  style.textContent = `
+  const css = `
     * { box-sizing: border-box; font-family: Inter, system-ui, -apple-system, sans-serif; }
     .toolbar {
       pointer-events: auto;
@@ -70,7 +74,15 @@ import { generateStableSelector } from './modules/selector-gen.js';
       display: none;
     }
   `;
-  shadow.appendChild(style);
+  if ('adoptedStyleSheets' in shadow && typeof CSSStyleSheet !== 'undefined') {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    shadow.adoptedStyleSheets = [sheet];
+  } else {
+    const style = document.createElement('style');
+    style.textContent = css;
+    shadow.appendChild(style);
+  }
 
   const highlight = document.createElement('div');
   highlight.className = 'highlight';
@@ -82,8 +94,8 @@ import { generateStableSelector } from './modules/selector-gen.js';
     <button class="btn active" id="mode-pick">🎯 Pilih</button>
     <button class="btn" id="mode-nav">🧭 Navigasi</button>
     <span class="sel-preview" id="sel-text">Arahkan ke elemen...</span>
-    <button class="btn primary" id="btn-send" style="display:none">Kirim ke UTest</button>
-    <button class="btn" id="btn-copy" style="display:none">Salin</button>
+    <button class="btn primary" id="btn-send">Kirim ke UTest</button>
+    <button class="btn" id="btn-copy">Salin</button>
     <button class="btn" id="btn-url">Pakai URL Ini</button>
     <button class="btn" id="btn-close">Tutup</button>
   `;
@@ -102,6 +114,8 @@ import { generateStableSelector } from './modules/selector-gen.js';
   const selText = shadow.getElementById('sel-text')!;
   const btnSend = shadow.getElementById('btn-send')!;
   const btnCopy = shadow.getElementById('btn-copy')!;
+  btnSend.style.display = 'none';
+  btnCopy.style.display = 'none';
   const btnUrl = shadow.getElementById('btn-url')!;
   const btnClose = shadow.getElementById('btn-close')!;
 

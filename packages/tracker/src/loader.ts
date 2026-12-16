@@ -55,8 +55,18 @@
         if (!res.ok) return;
         const toast = document.createElement('div');
         toast.textContent = '✓ UTest terhubung!';
-        toast.style.cssText =
-          'position:fixed;bottom:20px;right:20px;z-index:2147483647;background:#18181B;color:#FFF;padding:10px 14px;border-radius:8px;font:500 13px/1.3 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.12)';
+        Object.assign(toast.style, {
+          position: 'fixed',
+          bottom: '20px',
+          right: '20px',
+          zIndex: '2147483647',
+          background: '#18181B',
+          color: '#FFF',
+          padding: '10px 14px',
+          borderRadius: '8px',
+          font: '500 13px/1.3 system-ui,sans-serif',
+          boxShadow: '0 8px 24px rgba(0,0,0,0.12)',
+        });
         document.body?.appendChild(toast);
         setTimeout(() => toast.remove(), 4000);
       })

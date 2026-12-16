@@ -58,8 +58,7 @@ export class MissionBarUI {
   }
 
   private injectStyles() {
-    const style = document.createElement('style');
-    style.textContent = `
+    const css = `
       * { box-sizing: border-box; font-family: Inter, system-ui, -apple-system, sans-serif; }
       .wrap {
         position: fixed;
@@ -388,6 +387,11 @@ export class MissionBarUI {
         resize: vertical;
         margin-top: 6px;
       }
+      .modal-title { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+      .modal-prompt { font-size: 13px; color: #3F3F46; margin-top: 10px; }
+      .modal-prompt-text { font-size: 13px; color: #3F3F46; margin-top: 8px; }
+      .modal-actions { margin-top: 14px; display: flex; justify-content: flex-end; }
+      .footer-left { display: flex; gap: 6px; align-items: center; }
 
       @media (max-width: 639px) {
         .wrap, .wrap.left, .wrap.right {
@@ -409,7 +413,15 @@ export class MissionBarUI {
         }
       }
     `;
-    this.shadow.appendChild(style);
+    if ('adoptedStyleSheets' in this.shadow && typeof CSSStyleSheet !== 'undefined') {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(css);
+      this.shadow.adoptedStyleSheets = [sheet];
+    } else {
+      const style = document.createElement('style');
+      style.textContent = css;
+      this.shadow.appendChild(style);
+    }
   }
 
   private getContextOpen(missionId: string): boolean {
@@ -498,11 +510,11 @@ export class MissionBarUI {
       const m = this.mission;
       backdrop.innerHTML = `
         <div class="modal-card">
-          <div style="font-size:15px;font-weight:600;margin-bottom:4px;">Task ${m.orderIndex} Selesai</div>
+          <div class="modal-title">Task ${m.orderIndex} Selesai</div>
           ${
             m.postSeqEnabled
               ? `
-            <div style="font-size:13px;color:#3F3F46;margin-top:10px;">${m.postSeqPrompt}</div>
+            <div class="modal-prompt">${m.postSeqPrompt}</div>
             <div class="seq-grid">
               ${[1, 2, 3, 4, 5, 6, 7]
                 .map(
@@ -518,12 +530,12 @@ export class MissionBarUI {
           ${
             m.postTextEnabled
               ? `
-            <div style="font-size:13px;color:#3F3F46;margin-top:8px;">${m.postTextPrompt}</div>
+            <div class="modal-prompt-text">${m.postTextPrompt}</div>
             <textarea class="textarea" rows="3" id="utest-feedback-input" placeholder="Tulis singkat (opsional)..."></textarea>
           `
               : ''
           }
-          <div style="margin-top:14px;display:flex;justify-content:flex-end;">
+          <div class="modal-actions">
             <button type="button" class="btn-primary" id="utest-modal-submit">Lanjut</button>
           </div>
         </div>
@@ -672,7 +684,7 @@ export class MissionBarUI {
         }
 
         <div class="footer">
-          <div style="display:flex;gap:6px;align-items:center;">
+          <div class="footer-left">
             ${
               m.successType === 'manual'
                 ? `<button type="button" class="btn-primary" id="utest-done-btn">Selesai</button>`
