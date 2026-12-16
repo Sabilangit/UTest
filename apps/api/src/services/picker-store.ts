@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { pool } from '../db/index.js';
 
 export interface PickerSessionEntry {
   token: string;
@@ -13,49 +14,110 @@ export interface PickerSessionEntry {
   expiresAt: number;
 }
 
-const TTL_MS = 10 * 60 * 1000; // 10 minutes
-const store = new Map<string, PickerSessionEntry>();
-
-function pruneExpired() {
-  const now = Date.now();
-  for (const [key, entry] of store.entries()) {
-    if (entry.expiresAt <= now) {
-      store.delete(key);
-    }
-  }
+interface PickerRow {
+  token: string;
+  study_id: string;
+  user_id: string;
+  purpose: string;
+  status: string;
+  selector: string | null;
+  page_url: string | null;
+  element_tag: string | null;
+  element_text: string | null;
+  expires_at: Date | string;
 }
 
-export function createPickerSession(
+const TTL_MS = 10 * 60 * 1000; // 10 minutes
+let tableReady: Promise<void> | null = null;
+
+function ensurePickerTable(): Promise<void> {
+  if (!tableReady) {
+    tableReady = pool
+      .query(`
+        CREATE TABLE IF NOT EXISTS _utest_picker_sessions (
+          token TEXT PRIMARY KEY,
+          study_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          purpose TEXT NOT NULL,
+          status TEXT NOT NULL,
+          selector TEXT,
+          page_url TEXT,
+          element_tag TEXT,
+          element_text TEXT,
+          expires_at TIMESTAMPTZ NOT NULL
+        )
+      `)
+      .then(() => undefined)
+      .catch((err) => {
+        tableReady = null;
+        throw err;
+      });
+  }
+  return tableReady;
+}
+
+function rowToEntry(row: PickerRow): PickerSessionEntry {
+  return {
+    token: row.token,
+    studyId: row.study_id,
+    userId: row.user_id,
+    purpose: row.purpose as PickerSessionEntry['purpose'],
+    status: row.status as PickerSessionEntry['status'],
+    ...(row.selector !== null ? { selector: row.selector } : {}),
+    ...(row.page_url !== null ? { pageUrl: row.page_url } : {}),
+    ...(row.element_tag !== null ? { elementTag: row.element_tag } : {}),
+    ...(row.element_text !== null ? { elementText: row.element_text } : {}),
+    expiresAt: new Date(row.expires_at).getTime(),
+  };
+}
+
+async function pruneExpired(): Promise<void> {
+  await pool.query('DELETE FROM _utest_picker_sessions WHERE expires_at <= NOW()');
+}
+
+export async function createPickerSession(
   studyId: string,
   userId: string,
   purpose: 'success_target' | 'guardrail_selector' = 'success_target',
-): PickerSessionEntry {
-  pruneExpired();
+): Promise<PickerSessionEntry> {
+  await ensurePickerTable();
+  await pruneExpired();
+
   const token = crypto.randomBytes(24).toString('hex');
-  const entry: PickerSessionEntry = {
+  const expiresAt = new Date(Date.now() + TTL_MS);
+
+  await pool.query(
+    `INSERT INTO _utest_picker_sessions (token, study_id, user_id, purpose, status, expires_at)
+     VALUES ($1, $2, $3, $4, 'pending', $5)`,
+    [token, studyId, userId, purpose, expiresAt],
+  );
+
+  return {
     token,
     studyId,
     userId,
     purpose,
     status: 'pending',
-    expiresAt: Date.now() + TTL_MS,
+    expiresAt: expiresAt.getTime(),
   };
-  store.set(token, entry);
-  return entry;
 }
 
-export function getPickerSession(token: string): PickerSessionEntry | null {
-  pruneExpired();
-  const entry = store.get(token);
-  if (!entry) return null;
-  if (entry.expiresAt <= Date.now()) {
-    store.delete(token);
-    return null;
-  }
-  return entry;
+export async function getPickerSession(token: string): Promise<PickerSessionEntry | null> {
+  await ensurePickerTable();
+  await pruneExpired();
+
+  const result = await pool.query<PickerRow>(
+    `SELECT token, study_id, user_id, purpose, status, selector, page_url, element_tag, element_text, expires_at
+     FROM _utest_picker_sessions
+     WHERE token = $1 AND expires_at > NOW()`,
+    [token],
+  );
+
+  const row = result.rows[0];
+  return row ? rowToEntry(row) : null;
 }
 
-export function completePickerSession(
+export async function completePickerSession(
   token: string,
   data: {
     selector: string;
@@ -63,14 +125,21 @@ export function completePickerSession(
     elementTag: string;
     elementText: string;
   },
-): PickerSessionEntry | null {
-  const entry = getPickerSession(token);
-  if (!entry) return null;
-  entry.status = 'picked';
-  entry.selector = data.selector;
-  entry.pageUrl = data.pageUrl;
-  entry.elementTag = data.elementTag;
-  entry.elementText = data.elementText;
-  store.set(token, entry);
-  return entry;
+): Promise<PickerSessionEntry | null> {
+  await ensurePickerTable();
+
+  const result = await pool.query<PickerRow>(
+    `UPDATE _utest_picker_sessions
+     SET status = 'picked',
+         selector = $2,
+         page_url = $3,
+         element_tag = $4,
+         element_text = $5
+     WHERE token = $1 AND expires_at > NOW()
+     RETURNING token, study_id, user_id, purpose, status, selector, page_url, element_tag, element_text, expires_at`,
+    [token, data.selector, data.pageUrl, data.elementTag, data.elementText],
+  );
+
+  const row = result.rows[0];
+  return row ? rowToEntry(row) : null;
 }

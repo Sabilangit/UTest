@@ -384,7 +384,7 @@ studyRoutes.post('/:studyId/picker-session', async (c) => {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Konfigurasi picker tidak valid.');
   }
 
-  const entry = createPickerSession(study.id, user.sub, parsed.data.purpose);
+  const entry = await createPickerSession(study.id, user.sub, parsed.data.purpose);
   const rawTarget = parsed.data.targetUrl?.trim() || study.baseUrl;
   const resolvedUrl = rawTarget.startsWith('http')
     ? new URL(rawTarget)
@@ -405,7 +405,7 @@ studyRoutes.get('/:studyId/picker-session/:pickerToken', async (c) => {
   const { error, study } = await getOwnedStudy(c, studyId, user.sub);
   if (error || !study) return error;
 
-  const entry = getPickerSession(pickerToken);
+  const entry = await getPickerSession(pickerToken);
   if (!entry || entry.studyId !== study.id) {
     return apiError(c, 404, 'NOT_FOUND', 'Sesi picker tidak ditemukan atau sudah kedaluwarsa.');
   }

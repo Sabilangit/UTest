@@ -2,17 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
-import { Hono } from 'hono';
+import { app } from './app.js';
 import { env } from './config/env.js';
-import { checkDbConnection } from './db/index.js';
-import { authRoutes } from './routes/auth.js';
-import { studyRoutes } from './routes/studies.js';
-import { missionRoutes } from './routes/missions.js';
-import { publicRunnerRoutes } from './routes/public-runner.js';
-import { ingestRoutes } from './routes/ingest.js';
-import { analyticsRoutes } from './routes/analytics.js';
-import { exportRoutes } from './routes/export.js';
-import { apiError } from './utils/api-error.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const sdkDir = path.resolve(__dirname, '../public/sdk');
@@ -30,21 +21,6 @@ const MIME_TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
 };
 
-const app = new Hono();
-
-app.onError((err, c) => {
-  console.error('Unhandled API error:', err);
-  return apiError(c, 500, 'INTERNAL_ERROR', 'Terjadi kesalahan pada server.');
-});
-
-app.get('/api/health', async (c) => {
-  const dbOk = await checkDbConnection();
-  if (!dbOk) {
-    return c.json({ ok: false, db: 'disconnected' }, 503);
-  }
-  return c.json({ ok: true, db: 'connected' });
-});
-
 app.get('/sdk/:file', (c) => {
   const file = c.req.param('file');
   if (!['tracker.js', 'runner.js', 'picker.js'].includes(file)) {
@@ -61,14 +37,6 @@ app.get('/sdk/:file', (c) => {
     'Cache-Control': 'public, max-age=300',
   });
 });
-
-app.route('/api/auth', authRoutes);
-app.route('/api/studies', studyRoutes);
-app.route('/api/studies', missionRoutes);
-app.route('/api/studies', analyticsRoutes);
-app.route('/api/studies', exportRoutes);
-app.route('/api/public', publicRunnerRoutes);
-app.route('/api/public/ingest', ingestRoutes);
 
 // Static serving React SPA (production single-container)
 app.get('*', (c) => {
@@ -106,4 +74,5 @@ console.log(`UTest API server starting on port ${env.PORT}...`);
 serve({
   fetch: app.fetch,
   port: env.PORT,
+  hostname: '0.0.0.0',
 });

@@ -69,7 +69,7 @@ publicRunnerRoutes.post('/picker/select', async (c) => {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Payload picker tidak valid.');
   }
 
-  const updated = completePickerSession(parsed.data.pickerToken, {
+  const updated = await completePickerSession(parsed.data.pickerToken, {
     selector: parsed.data.selector,
     pageUrl: parsed.data.pageUrl,
     elementTag: parsed.data.elementTag,
