@@ -1015,12 +1015,24 @@ export class MissionBarUI {
     this.render();
   }
 
-  triggerSpotlight(targetValue: string, mode: 'selector' | 'text', labelText?: string): boolean {
+  triggerSpotlight(
+    targetValue: string,
+    mode: 'selector' | 'text' | 'click_text' | 'url',
+    labelText?: string,
+    silentOnMiss = false,
+  ): boolean {
     const found = this.spotlight.show(targetValue, mode, labelText);
+    if (!found && silentOnMiss) return false;
     this.spotlightTriggered = found;
     this.spotlightError = found ? '' : 'Elemen belum tampil di halaman ini';
     this.render();
     return found;
+  }
+
+  reportSpotlightMiss() {
+    this.spotlightTriggered = false;
+    this.spotlightError = 'Elemen belum tampil di halaman ini';
+    this.render();
   }
 
   private canShowVisualHint(m: RunnerMission, cfg: MissionGuardrailConfig): boolean {
@@ -1030,7 +1042,9 @@ export class MissionBarUI {
       (m.successType === 'element_click' ||
         m.successType === 'element_visible' ||
         m.successType === 'click_text' ||
-        m.successType === 'text_visible') &&
+        m.successType === 'text_visible' ||
+        m.successType === 'url_contains' ||
+        m.successType === 'url_exact') &&
       m.successValue.trim()
     ) {
       return true;
@@ -1043,7 +1057,8 @@ export class MissionBarUI {
           cp.type === 'element_visible' ||
           cp.type === 'input_filled' ||
           cp.type === 'click_text' ||
-          cp.type === 'text_visible'),
+          cp.type === 'text_visible' ||
+          cp.type === 'url_contains'),
     );
   }
 

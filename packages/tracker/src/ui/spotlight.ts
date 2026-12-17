@@ -1,5 +1,10 @@
 import { splitTargetAlternatives } from '@utest/shared';
-import { findElementByText, isElementVisible } from '../modules/element-watcher.js';
+import {
+  findClickableElementByText,
+  findElementByText,
+  findNavElementForUrl,
+  isElementVisible,
+} from '../modules/element-watcher.js';
 import { nativeAddListener, nativeRemoveListener } from '../modules/native-dom.js';
 
 export class SpotlightOverlay {
@@ -71,7 +76,11 @@ export class SpotlightOverlay {
     }
   }
 
-  show(targetValue: string, mode: 'selector' | 'text', labelText?: string): boolean {
+  show(
+    targetValue: string,
+    mode: 'selector' | 'text' | 'click_text' | 'url',
+    labelText?: string,
+  ): boolean {
     this.hide();
     const clean = targetValue.trim();
     if (!clean) return false;
@@ -93,6 +102,10 @@ export class SpotlightOverlay {
           // ignore invalid selector alt
         }
       }
+    } else if (mode === 'click_text') {
+      el = findClickableElementByText(clean);
+    } else if (mode === 'url') {
+      el = findNavElementForUrl(clean);
     } else {
       el = findElementByText(clean);
     }

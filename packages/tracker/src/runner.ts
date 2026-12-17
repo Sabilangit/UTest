@@ -742,30 +742,37 @@ async function fetchWithRetry(
           nextCp.type === 'element_visible' ||
           nextCp.type === 'input_filled'
         ) {
-          if (ui.triggerSpotlight(nextCp.value, 'selector', cpLabel)) return true;
-        } else if (nextCp.type === 'click_text' || nextCp.type === 'text_visible') {
-          if (ui.triggerSpotlight(nextCp.value, 'text', cpLabel)) return true;
+          if (ui.triggerSpotlight(nextCp.value, 'selector', cpLabel, true)) return true;
+        } else if (nextCp.type === 'click_text') {
+          if (ui.triggerSpotlight(nextCp.value, 'click_text', cpLabel, true)) return true;
+        } else if (nextCp.type === 'url_contains') {
+          if (ui.triggerSpotlight(nextCp.value, 'url', cpLabel, true)) return true;
         }
       }
 
       const customSel = cfg.visualHintSelector.trim();
-      if (customSel) {
-        return ui.triggerSpotlight(customSel, 'selector', fallbackLabel);
+      if (customSel && ui.triggerSpotlight(customSel, 'selector', fallbackLabel, true)) {
+        return true;
       }
-      if (
-        (activeMission.successType === 'element_click' ||
-          activeMission.successType === 'element_visible') &&
-        activeMission.successValue.trim()
-      ) {
-        return ui.triggerSpotlight(activeMission.successValue, 'selector', fallbackLabel);
+
+      const successVal = activeMission.successValue.trim();
+      if (successVal) {
+        if (
+          activeMission.successType === 'element_click' ||
+          activeMission.successType === 'element_visible'
+        ) {
+          if (ui.triggerSpotlight(successVal, 'selector', fallbackLabel, true)) return true;
+        } else if (activeMission.successType === 'click_text') {
+          if (ui.triggerSpotlight(successVal, 'click_text', fallbackLabel, true)) return true;
+        } else if (
+          activeMission.successType === 'url_contains' ||
+          activeMission.successType === 'url_exact'
+        ) {
+          if (ui.triggerSpotlight(successVal, 'url', fallbackLabel, true)) return true;
+        }
       }
-      if (
-        (activeMission.successType === 'click_text' ||
-          activeMission.successType === 'text_visible') &&
-        activeMission.successValue.trim()
-      ) {
-        return ui.triggerSpotlight(activeMission.successValue, 'text', fallbackLabel);
-      }
+
+      ui.reportSpotlightMiss();
       return false;
     },
     onRestartSinglePreview: () => {

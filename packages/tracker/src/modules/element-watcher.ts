@@ -63,28 +63,107 @@ export function isVisibleTextMatch(needle: string): boolean {
   return findElementByText(needle) !== null;
 }
 
+function getElementActionText(el: Element): string {
+  return (
+    getRenderedText(el) ||
+    el.getAttribute('aria-label')?.trim().toLowerCase() ||
+    (el as HTMLInputElement).value?.trim().toLowerCase() ||
+    ''
+  );
+}
+
+/**
+ * Finds the best visible interactive element matching any `|`-separated label.
+ */
+export function findClickableElementByText(rawNeedle: string): Element | null {
+  const alts = splitTargetAlternatives(rawNeedle).map((s) => s.toLowerCase());
+  if (alts.length === 0 || !document.body) return null;
+
+  const candidates = document.querySelectorAll(CLICK_TEXT_ANCESTOR);
+  let best: Element | null = null;
+  let bestScore = -1;
+  let bestLen = Number.POSITIVE_INFINITY;
+
+  for (const el of Array.from(candidates)) {
+    if (isInsideUtestHost(el) || !isElementVisible(el)) continue;
+    const text = getElementActionText(el);
+    if (!text || text.length > 300 || !alts.some((a) => text.includes(a))) continue;
+
+    let score = 0;
+    if (el.closest('dialog[open], [role="dialog"], [role="menu"]')) score += 4;
+    if (alts.some((a) => text === a)) score += 2;
+
+    if (score > bestScore || (score === bestScore && text.length < bestLen)) {
+      best = el;
+      bestScore = score;
+      bestLen = text.length;
+    }
+  }
+  return best;
+}
+
+/**
+ * Finds a visible link or unselected tab matching a route/hash checkpoint target.
+ */
+export function findNavElementForUrl(rawTarget: string): Element | null {
+  const needles = splitTargetAlternatives(rawTarget);
+  if (needles.length === 0 || !document.body) return null;
+
+  const findVisible = (selector: string): Element | null => {
+    try {
+      const matches = document.querySelectorAll(selector);
+      return (
+        Array.from(matches).find((el) => !isInsideUtestHost(el) && isElementVisible(el)) ?? null
+      );
+    } catch {
+      return null;
+    }
+  };
+
+  for (const needle of needles) {
+    if (needle.startsWith('#')) {
+      const slug = needle.slice(1).toLowerCase();
+      const hashLink = findVisible(`a[href$="${needle}"]:not([aria-current="page"])`);
+      if (hashLink) return hashLink;
+
+      const byTabId =
+        findVisible(`#tab-${slug}[aria-selected="false"]`) ??
+        findVisible(`[id$="-${slug}"][role="tab"][aria-selected="false"]`);
+      if (byTabId) return byTabId;
+
+      const tabs = document.querySelectorAll('[role="tab"][aria-selected="false"], button.tab[aria-selected="false"]');
+      const byTabText = Array.from(tabs).find(
+        (el) => !isInsideUtestHost(el) && isElementVisible(el) && getRenderedText(el).includes(slug),
+      );
+      if (byTabText) return byTabText;
+    } else if (needle.startsWith('/')) {
+      const links = Array.from(document.querySelectorAll('a[href]')).filter(
+        (el) =>
+          !isInsideUtestHost(el) &&
+          isElementVisible(el) &&
+          el.getAttribute('aria-current') !== 'page',
+      );
+      const exact = links.find((el) => el.getAttribute('href') === needle);
+      if (exact) return exact;
+      const partial = links.find((el) => (el.getAttribute('href') ?? '').includes(needle));
+      if (partial) return partial;
+    }
+  }
+  return null;
+}
+
 export function matchesClickText(target: Element, rawNeedle: string): boolean {
   const alts = splitTargetAlternatives(rawNeedle).map((s) => s.toLowerCase());
   if (alts.length === 0 || isInsideUtestHost(target)) return false;
 
   const interactive = target.closest(CLICK_TEXT_ANCESTOR);
   if (interactive) {
-    const text = (
-      getRenderedText(interactive) ||
-      interactive.getAttribute('aria-label')?.trim().toLowerCase() ||
-      (interactive as HTMLInputElement).value?.trim().toLowerCase() ||
-      ''
-    );
+    const text = getElementActionText(interactive);
     return text.length > 0 && text.length <= 300 && alts.some((a) => text.includes(a));
   }
 
   if (target.children.length > 3) return false;
-  const text = (
-    getRenderedText(target) ||
-    target.getAttribute('aria-label')?.trim().toLowerCase() ||
-    (target as HTMLInputElement).value?.trim().toLowerCase() ||
-    ''
-  );
+  const text = getElementActionText(target);
   return text.length > 0 && text.length <= 160 && alts.some((a) => text.includes(a));
 }
 
