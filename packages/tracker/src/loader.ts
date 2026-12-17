@@ -45,11 +45,12 @@
 
   // Priority 1: Verify installation
   if (params.get('utest_verify') === '1') {
-    stripParams(['utest_verify']);
+    const verifyStudyId = params.get('utest_study_id') || studyId;
+    stripParams(['utest_verify', 'utest_study_id']);
     fetch(`${apiOrigin}/api/public/verify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ studyId }),
+      body: JSON.stringify({ studyId: verifyStudyId }),
     })
       .then((res) => {
         if (!res.ok) return;

@@ -55,6 +55,7 @@ export function SnippetTabs({
   const handleVerify = () => {
     const url = new URL(baseUrl);
     url.searchParams.set('utest_verify', '1');
+    url.searchParams.set('utest_study_id', studyId);
     window.open(url.toString(), '_blank', 'noopener');
     setPolling(true);
     toast('Menunggu ping verifikasi dari web target...', 'info');

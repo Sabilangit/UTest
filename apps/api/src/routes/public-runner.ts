@@ -43,11 +43,13 @@ async function countCompletedNonPreview(studyId: string): Promise<number> {
   return rows.length;
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 publicRunnerRoutes.post('/verify', async (c) => {
   const body = (await parseJsonOrTextBody(c)) as { studyId?: string } | null;
   const studyId = body?.studyId;
-  if (!studyId) {
-    return apiError(c, 400, 'VALIDATION_ERROR', 'studyId wajib diisi.');
+  if (!studyId || !UUID_REGEX.test(studyId)) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'studyId wajib berupa UUID yang valid.');
   }
 
   const [study] = await db.select().from(studies).where(eq(studies.id, studyId));
