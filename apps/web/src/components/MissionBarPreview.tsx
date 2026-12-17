@@ -1,20 +1,32 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
+  formatCompactInstruction,
+  getNextDockCorner,
   normalizeGuardrailConfig,
-  parseCopyableTokens,
+  parseDockCorner,
+  parseRichInstruction,
+  type DockCorner,
   type MissionGuardrailConfig,
   type MissionSuccessType,
+  type MobileDockEdge,
+  type RichInlineToken,
 } from '@utest/shared';
 import {
+  ArrowDown,
   ArrowDownLeft,
   ArrowDownRight,
+  ArrowUp,
+  ArrowUpLeft,
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
   Crosshair,
+  GripVertical,
   KeyRound,
   Lightbulb,
+  Minus,
   Monitor,
   Smartphone,
 } from 'lucide-react';
@@ -37,6 +49,33 @@ interface MissionBarPreviewProps {
   onCopyDemo?: (label: string) => void;
 }
 
+function renderPreviewInline(tokens: RichInlineToken[], keyPrefix: string, onCopy: (v: string) => void) {
+  return tokens.map((tok, idx) => {
+    if (tok.type === 'text') return <span key={`${keyPrefix}-${idx}`}>{tok.value}</span>;
+    if (tok.type === 'bold') {
+      return (
+        <strong key={`${keyPrefix}-${idx}`} className="font-semibold text-zinc-950">
+          {tok.value}
+        </strong>
+      );
+    }
+    return (
+      <button
+        key={`${keyPrefix}-${idx}`}
+        type="button"
+        onClick={() => {
+          navigator.clipboard?.writeText(tok.value);
+          onCopy(tok.value);
+        }}
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-zinc-100 border border-zinc-300 font-mono text-[11px] text-zinc-900 hover:bg-zinc-200 cursor-pointer"
+      >
+        {tok.value}
+        <Copy className="w-2.5 h-2.5 text-zinc-500" />
+      </button>
+    );
+  });
+}
+
 function RichPreviewText({
   text,
   onCopy,
@@ -44,29 +83,60 @@ function RichPreviewText({
   text: string;
   onCopy: (value: string) => void;
 }) {
-  const tokens = parseCopyableTokens(text);
-  return (
-    <>
-      {tokens.map((tok, idx) =>
-        tok.type === 'text' ? (
-          <span key={idx}>{tok.value}</span>
-        ) : (
-          <button
-            key={idx}
-            type="button"
-            onClick={() => {
-              navigator.clipboard?.writeText(tok.value);
-              onCopy(tok.value);
-            }}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-zinc-100 border border-zinc-300 font-mono text-[11px] text-zinc-900 hover:bg-zinc-200 cursor-pointer"
-          >
-            {tok.value}
-            <Copy className="w-2.5 h-2.5 text-zinc-500" />
-          </button>
-        ),
-      )}
-    </>
-  );
+  const blocks = parseRichInstruction(text);
+  if (blocks.length === 0) return null;
+  const nodes: ReactNode[] = [];
+  let i = 0;
+  while (i < blocks.length) {
+    const b = blocks[i];
+    if (b.kind === 'paragraph') {
+      nodes.push(
+        <div key={`pv-p-${i}`} className={nodes.length > 0 ? 'mt-1' : undefined}>
+          {renderPreviewInline(b.tokens, `pv-p${i}`, onCopy)}
+        </div>,
+      );
+      i += 1;
+      continue;
+    }
+    const isOrdered = Boolean(b.marker);
+    const items: ReactNode[] = [];
+    while (i < blocks.length && blocks[i].kind === 'bullet' && Boolean(blocks[i].marker) === isOrdered) {
+      items.push(
+        <li key={`pv-li-${i}`}>{renderPreviewInline(blocks[i].tokens, `pv-b${i}`, onCopy)}</li>,
+      );
+      i += 1;
+    }
+    nodes.push(
+      isOrdered ? (
+        <ol key={`pv-ol-${i}`} className="list-decimal pl-4 mt-1 space-y-0.5">
+          {items}
+        </ol>
+      ) : (
+        <ul key={`pv-ul-${i}`} className="list-disc pl-4 mt-1 space-y-0.5">
+          {items}
+        </ul>
+      ),
+    );
+  }
+  return <>{nodes}</>;
+}
+
+function getPreviewCornerMeta(corner: DockCorner): {
+  badge: string;
+  nextLabel: string;
+  Icon: typeof ArrowDownLeft;
+} {
+  switch (corner) {
+    case 'bottom-left':
+      return { badge: 'Kiri Bawah', nextLabel: 'Pindah ke kiri bawah', Icon: ArrowDownLeft };
+    case 'top-left':
+      return { badge: 'Kiri Atas', nextLabel: 'Pindah ke kiri atas', Icon: ArrowUpLeft };
+    case 'top-right':
+      return { badge: 'Kanan Atas', nextLabel: 'Pindah ke kanan atas', Icon: ArrowUpRight };
+    case 'bottom-right':
+    default:
+      return { badge: 'Kanan Bawah', nextLabel: 'Pindah ke kanan bawah', Icon: ArrowDownRight };
+  }
 }
 
 export function MissionBarPreview({
@@ -89,12 +159,33 @@ export function MissionBarPreview({
   const [ctxOpen, setCtxOpen] = useState(true);
   const [hintOpen, setHintOpen] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
+  const [minimized, setMinimized] = useState(false);
   const [copiedField, setCopiedField] = useState<'email' | 'pass' | null>(null);
-  const [corner, setCorner] = useState<'bottom-right' | 'bottom-left'>('bottom-right');
+  const [corner, setCorner] = useState<DockCorner>(() => parseDockCorner(null));
+  const [mobileDock, setMobileDock] = useState<MobileDockEdge>('top');
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
 
   const cfg = normalizeGuardrailConfig(guardrailConfig);
   const showHintButton = hintText.trim() !== '' || cfg.visualHintEnabled;
+  const compactInstr =
+    formatCompactInstruction(instruction) || title || 'Tulis instruksi tugas untuk responden...';
+  const currentCornerMeta = getPreviewCornerMeta(corner);
+  const nextCorner = getNextDockCorner(corner);
+  const nextCornerMeta = getPreviewCornerMeta(nextCorner);
+  const NextCornerIcon = nextCornerMeta.Icon;
+  const nearTop =
+    device === 'mobile'
+      ? mobileDock === 'top'
+      : corner === 'top-left' || corner === 'top-right';
+
+  const desktopAlignClass =
+    corner === 'bottom-right'
+      ? 'items-end justify-end'
+      : corner === 'bottom-left'
+        ? 'items-end justify-start'
+        : corner === 'top-left'
+          ? 'items-start justify-start'
+          : 'items-start justify-end';
 
   const handleCopy = (field: 'email' | 'pass', value: string, msg: string) => {
     navigator.clipboard?.writeText(value);
@@ -152,9 +243,16 @@ export function MissionBarPreview({
           </div>
           {device === 'desktop' && (
             <span className="text-[11px] tabular-nums hidden sm:inline">
-              {corner === 'bottom-right' ? 'Kanan' : 'Kiri'}
+              {currentCornerMeta.badge}
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => setMinimized((v) => !v)}
+            className="px-1.5 py-0.5 rounded border border-zinc-200 bg-white text-[10.5px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+          >
+            {minimized ? 'Mode Penuh' : 'Mode Ringkas'}
+          </button>
         </div>
       </div>
 
@@ -172,22 +270,95 @@ export function MissionBarPreview({
 
       {/* Dot-Grid Stage */}
       <div
-        className={`utest-dot-grid flex ${
+        className={`utest-dot-grid flex min-h-[240px] ${
           device === 'mobile'
-            ? 'justify-center pt-6 px-3 pb-0'
-            : `p-4 pt-6 ${corner === 'bottom-right' ? 'justify-end' : 'justify-start'}`
+            ? mobileDock === 'top'
+              ? 'items-start justify-center pt-0 px-3 pb-6'
+              : 'items-end justify-center pt-6 px-3 pb-0'
+            : `p-4 ${desktopAlignClass}`
         }`}
       >
+        {minimized ? (
+          <div
+            className={`bg-white border border-zinc-300 text-zinc-900 rounded-full shadow-sm pl-2.5 pr-1.5 py-1.5 flex items-center gap-1.5 min-h-[40px] ${
+              device === 'mobile' ? 'w-full max-w-[320px] my-2' : 'max-w-[360px] w-full'
+            }`}
+          >
+            <GripVertical className="w-3.5 h-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => setMinimized(false)}
+              title={compactInstr}
+              className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+            >
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-900 text-white tabular-nums shrink-0">
+                Task {orderIndex}/{Math.max(1, totalMissions)}
+              </span>
+              <span className="text-xs font-medium text-zinc-900 truncate">{compactInstr}</span>
+            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              {showHintButton && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMinimized(false);
+                    setHintOpen(true);
+                  }}
+                  title="Petunjuk"
+                  aria-label="Buka petunjuk"
+                  className={`w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer ${
+                    hintOpen
+                      ? 'bg-amber-50 border-amber-300 text-amber-800'
+                      : 'bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+                  }`}
+                >
+                  <Lightbulb className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {device === 'mobile' && (
+                <button
+                  type="button"
+                  onClick={() => setMobileDock((d) => (d === 'bottom' ? 'top' : 'bottom'))}
+                  title={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
+                  aria-label={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
+                  className="w-7 h-7 rounded-full border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 flex items-center justify-center cursor-pointer"
+                >
+                  {mobileDock === 'bottom' ? (
+                    <ArrowUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ArrowDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setMinimized(false)}
+                title="Buka detail tugas"
+                aria-label="Buka detail tugas"
+                className="w-7 h-7 rounded-full border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 flex items-center justify-center cursor-pointer"
+              >
+                {nearTop ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+        ) : (
         <div
           className={`w-full bg-white border border-zinc-200 text-zinc-900 shadow-sm overflow-hidden ${
             device === 'mobile'
-              ? 'max-w-[320px] rounded-t-xl border-b-0'
+              ? mobileDock === 'top'
+                ? 'max-w-[320px] rounded-b-xl border-t-0'
+                : 'max-w-[320px] rounded-t-xl border-b-0'
               : 'max-w-[360px] rounded-lg'
           }`}
         >
           {/* Header */}
-          <div className="px-3.5 py-2.5 border-b border-zinc-200 flex items-center justify-between bg-white">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="px-3.5 py-2.5 border-b border-zinc-200 flex items-center justify-between gap-2 bg-white">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <GripVertical className="w-3.5 h-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
               <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-zinc-900 text-white tabular-nums shrink-0">
                 Task {orderIndex}/{Math.max(1, totalMissions)}
               </span>
@@ -195,25 +366,42 @@ export function MissionBarPreview({
                 {title || 'Judul Task'}
               </span>
             </div>
-            {device === 'desktop' && (
-              <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
+              {device === 'desktop' ? (
                 <button
                   type="button"
-                  onClick={() =>
-                    setCorner((c) => (c === 'bottom-right' ? 'bottom-left' : 'bottom-right'))
-                  }
-                  title="Pindah sudut"
-                  aria-label="Pindah sudut"
-                  className="p-1 rounded hover:bg-zinc-100 text-zinc-500 cursor-pointer"
+                  onClick={() => setCorner(nextCorner)}
+                  title={nextCornerMeta.nextLabel}
+                  aria-label={nextCornerMeta.nextLabel}
+                  className="p-1 rounded border border-zinc-200 hover:bg-zinc-50 text-zinc-500 cursor-pointer"
                 >
-                  {corner === 'bottom-right' ? (
-                    <ArrowDownLeft className="w-3.5 h-3.5" />
+                  <NextCornerIcon className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setMobileDock((d) => (d === 'bottom' ? 'top' : 'bottom'))}
+                  title={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
+                  aria-label={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
+                  className="p-1 rounded border border-zinc-200 hover:bg-zinc-50 text-zinc-500 cursor-pointer"
+                >
+                  {mobileDock === 'bottom' ? (
+                    <ArrowUp className="w-3.5 h-3.5" />
                   ) : (
-                    <ArrowDownRight className="w-3.5 h-3.5" />
+                    <ArrowDown className="w-3.5 h-3.5" />
                   )}
                 </button>
-              </div>
-            )}
+              )}
+              <button
+                type="button"
+                onClick={() => setMinimized(true)}
+                title="Ringkaskan"
+                aria-label="Ringkaskan panel"
+                className="p-1 rounded border border-zinc-200 hover:bg-zinc-50 text-zinc-500 cursor-pointer"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
           {/* Konteks Awal (Default Terbuka) */}
@@ -240,19 +428,19 @@ export function MissionBarPreview({
                 </button>
               </div>
               {ctxOpen && (
-                <p className="mt-1 text-xs text-zinc-600 leading-relaxed whitespace-pre-line">
+                <div className="mt-1 text-xs text-zinc-600 leading-relaxed">
                   <RichPreviewText
                     text={contextText}
                     onCopy={(v) => onCopyDemo?.(`Teks disalin: ${v}`)}
                   />
-                </p>
+                </div>
               )}
             </div>
           )}
 
           {/* Instruksi Utama */}
           <div className="px-3.5 py-3 space-y-2.5">
-            <p className="text-sm font-medium text-zinc-900 leading-snug">
+            <div className="text-sm font-medium text-zinc-900 leading-snug">
               {instruction ? (
                 <RichPreviewText
                   text={instruction}
@@ -261,7 +449,7 @@ export function MissionBarPreview({
               ) : (
                 'Tulis instruksi tugas untuk responden...'
               )}
-            </p>
+            </div>
 
             {/* Checkpoints Preview */}
             {cfg.checkpoints.length > 0 && cfg.showCheckpointsInBar && (
@@ -386,6 +574,7 @@ export function MissionBarPreview({
             )}
           </div>
         </div>
+        )}
       </div>
     </div>
   );

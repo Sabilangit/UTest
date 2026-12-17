@@ -27,6 +27,7 @@ import {
   DEFAULT_GUARDRAIL_CONFIG,
   SUS_QUESTIONS_ID,
   TASK_PRESETS,
+  countWords,
   detectStartSuccessConflict,
   normalizeGuardrailConfig,
   validateMissionConfig,
@@ -1341,19 +1342,39 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                       </div>
 
                       <div>
-                        <label
-                          htmlFor="mission-instruction"
-                          className="block text-xs font-medium text-zinc-700 mb-1"
-                        >
-                          Instruksi Tugas
-                          <TooltipIcon text="Gunakan `teks` (backtick) agar responden bisa menyalin data uji dengan 1 klik." />
-                        </label>
+                        {(() => {
+                          const words = countWords(missionDraft.instruction);
+                          return (
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                              <label
+                                htmlFor="mission-instruction"
+                                className="block text-xs font-medium text-zinc-700"
+                              >
+                                Instruksi Tugas
+                                <TooltipIcon text="Pakai bahasa singkat. Mendukung **tebal**, - poin, dan `salin` (1 klik salin)." />
+                              </label>
+                              {words > 0 && (
+                                <span
+                                  className={`text-[11px] tabular-nums ${
+                                    words > 20
+                                      ? 'text-amber-700 font-medium'
+                                      : 'text-zinc-400'
+                                  }`}
+                                >
+                                  {words > 20
+                                    ? `${words} kata • Ringkas agar mudah dibaca di HP`
+                                    : `${words} kata`}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                         <textarea
                           id="mission-instruction"
                           rows={2}
                           value={missionDraft.instruction}
                           onChange={(e) => updateMissionField('instruction', e.target.value)}
-                          placeholder="Tambahkan satu produk ke keranjang belanja."
+                          placeholder="Klik **Tambah Tugas** lalu ketik `Belanja`."
                           className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
                         />
                       </div>
@@ -1370,10 +1391,55 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                           type="text"
                           value={missionDraft.hintText}
                           onChange={(e) => updateMissionField('hintText', e.target.value)}
-                          placeholder="Klik tombol Tambah ke Keranjang di kartu produk."
+                          placeholder="Klik tombol biru Tambah di kanan atas."
                           className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
                         />
                       </div>
+
+                      {(() => {
+                        const cfg = normalizeGuardrailConfig(missionDraft.guardrailConfig);
+                        const updateVisualHint = (patch: Partial<typeof cfg>) =>
+                          updateMissionField('guardrailConfig', { ...cfg, ...patch });
+                        return (
+                          <div className="pt-1 border-t border-zinc-100 space-y-2 text-xs text-zinc-700">
+                            <label className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={cfg.visualHintEnabled}
+                                onChange={(e) =>
+                                  updateVisualHint({ visualHintEnabled: e.target.checked })
+                                }
+                                className="accent-zinc-900"
+                              />
+                              <span className="font-medium text-zinc-800">
+                                Panah &amp; Sorotan Visual saat Petunjuk dibuka
+                              </span>
+                            </label>
+                            {cfg.visualHintEnabled && (
+                              <div className="flex items-center gap-2 pl-5">
+                                <input
+                                  type="text"
+                                  value={cfg.visualHintSelector}
+                                  onChange={(e) =>
+                                    updateVisualHint({ visualHintSelector: e.target.value })
+                                  }
+                                  placeholder="Selector panah (kosong = ikuti Target Sukses)"
+                                  className="flex-1 px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => startVisualPicker('visual_hint_selector')}
+                                  disabled={pickerState?.purpose === 'visual_hint_selector'}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer shrink-0"
+                                >
+                                  <Crosshair className="w-3 h-3" />
+                                  Pilih
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {/* Card 2: Alur & Target Sukses */}
@@ -1510,7 +1576,6 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                       const flowActive =
                         !cfg.autoNavigateStartUrl ||
                         cfg.showBriefingBeforeStart ||
-                        cfg.visualHintEnabled ||
                         cfg.checkpoints.length > 0;
                       const updateCfg = (patch: Partial<typeof cfg>) =>
                         updateMissionField('guardrailConfig', { ...cfg, ...patch });
@@ -1545,42 +1610,6 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                               />
                               Kartu baca skenario sebelum timer berjalan
                             </label>
-
-                            <div className="space-y-2">
-                              <label className="flex items-center gap-2 cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  checked={cfg.visualHintEnabled}
-                                  onChange={(e) =>
-                                    updateCfg({ visualHintEnabled: e.target.checked })
-                                  }
-                                  className="accent-zinc-900"
-                                />
-                                Visual Spotlight Hint (sorot elemen target)
-                              </label>
-                              {cfg.visualHintEnabled && (
-                                <div className="flex items-center gap-2 pl-5">
-                                  <input
-                                    type="text"
-                                    value={cfg.visualHintSelector}
-                                    onChange={(e) =>
-                                      updateCfg({ visualHintSelector: e.target.value })
-                                    }
-                                    placeholder="Selector sorotan (kosong = ikuti Target Sukses)"
-                                    className="flex-1 px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => startVisualPicker('visual_hint_selector')}
-                                    disabled={pickerState?.purpose === 'visual_hint_selector'}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer shrink-0"
-                                  >
-                                    <Crosshair className="w-3 h-3" />
-                                    Pilih
-                                  </button>
-                                </div>
-                              )}
-                            </div>
 
                             <div className="pt-2 border-t border-zinc-100 space-y-2.5">
                               <div className="flex items-center justify-between">

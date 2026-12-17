@@ -730,23 +730,41 @@ async function fetchWithRetry(
     },
     onTriggerVisualHint: () => {
       const cfg = normalizeGuardrailConfig(activeMission.guardrailConfig);
+      const fallbackLabel = activeMission.hintText || activeMission.title;
+
+      const nextCp = cfg.checkpoints.find(
+        (cp) => !mState.completedCheckpoints.includes(cp.id) && cp.value.trim(),
+      );
+      if (nextCp) {
+        const cpLabel = nextCp.label || fallbackLabel;
+        if (
+          nextCp.type === 'element_click' ||
+          nextCp.type === 'element_visible' ||
+          nextCp.type === 'input_filled'
+        ) {
+          if (ui.triggerSpotlight(nextCp.value, 'selector', cpLabel)) return true;
+        } else if (nextCp.type === 'click_text' || nextCp.type === 'text_visible') {
+          if (ui.triggerSpotlight(nextCp.value, 'text', cpLabel)) return true;
+        }
+      }
+
       const customSel = cfg.visualHintSelector.trim();
       if (customSel) {
-        return ui.triggerSpotlight(customSel, 'selector');
+        return ui.triggerSpotlight(customSel, 'selector', fallbackLabel);
       }
       if (
         (activeMission.successType === 'element_click' ||
           activeMission.successType === 'element_visible') &&
         activeMission.successValue.trim()
       ) {
-        return ui.triggerSpotlight(activeMission.successValue, 'selector');
+        return ui.triggerSpotlight(activeMission.successValue, 'selector', fallbackLabel);
       }
       if (
         (activeMission.successType === 'click_text' ||
           activeMission.successType === 'text_visible') &&
         activeMission.successValue.trim()
       ) {
-        return ui.triggerSpotlight(activeMission.successValue, 'text');
+        return ui.triggerSpotlight(activeMission.successValue, 'text', fallbackLabel);
       }
       return false;
     },

@@ -81,7 +81,7 @@ export const DEFAULT_GUARDRAIL_CONFIG: MissionGuardrailConfig = {
   idleHintSeconds: 0,
   offPathGuardEnabled: false,
   allowedUrlPatterns: [],
-  visualHintEnabled: false,
+  visualHintEnabled: true,
   visualHintSelector: '',
   autoNavigateStartUrl: true,
   showBriefingBeforeStart: false,

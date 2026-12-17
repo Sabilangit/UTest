@@ -7,3 +7,4 @@ export * from './utils/narrative.js';
 export * from './utils/url.js';
 export * from './utils/text.js';
 export * from './utils/prototype.js';
+export * from './utils/floating-position.js';

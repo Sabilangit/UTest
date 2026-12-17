@@ -11,6 +11,8 @@ export const ICONS = {
   cornerUpLeft: svg('<polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>'),
   arrowDownLeft: svg('<path d="M17 7 7 17"/><path d="M17 17H7V7"/>'),
   arrowDownRight: svg('<path d="m7 7 10 10"/><path d="M17 7v10H7"/>'),
+  arrowUpLeft: svg('<path d="M17 17 7 7"/><path d="M7 17V7h10"/>'),
+  arrowUpRight: svg('<path d="M7 17 17 7"/><path d="M7 7h10v10"/>'),
   minus: svg('<path d="M5 12h14"/>'),
   chevronUp: svg('<path d="m18 15-6-6-6 6"/>', 12),
   chevronDown: svg('<path d="m6 9 6 6 6-6"/>', 12),

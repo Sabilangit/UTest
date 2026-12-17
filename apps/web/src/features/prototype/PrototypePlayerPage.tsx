@@ -1,30 +1,54 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
+  ArrowDown,
   ArrowDownLeft,
   ArrowDownRight,
+  ArrowUp,
+  ArrowUpLeft,
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronUp,
   CornerUpLeft,
+  GripVertical,
   KeyRound,
   Lightbulb,
+  Minus,
   RotateCcw,
   ShieldAlert,
   X,
 } from 'lucide-react';
 import {
+  FLOATING_DRAG_THRESHOLD_PX,
+  FLOATING_MARGIN,
+  clampFloatingPoint,
+  formatCompactInstruction,
+  fromNormalizedPosition,
+  getNextDockCorner,
   getViewportBucket,
   normalizeGuardrailConfig,
-  parseCopyableTokens,
+  parseDockCorner,
+  parseMobileDockEdge,
+  parsePersistedPosition,
+  parseRichInstruction,
+  reanchorOnResize,
   screenPageUrl,
+  snapFloatingPointToEdges,
+  toNormalizedPosition,
+  type DockCorner,
+  type FloatingPoint,
+  type FloatingRect,
   type HintSource,
   type MissionGuardrailConfig,
   type MissionSuccessType,
+  type MobileDockEdge,
+  type PersistedFloatingPosition,
   type PrototypeConfig,
   type PrototypeHotspotDto,
   type PrototypeScreenDto,
+  type RichInlineToken,
 } from '@utest/shared';
 import { apiFetch } from '../../api/client.js';
 import { EmptyState } from '../../components/EmptyState.js';
@@ -104,6 +128,89 @@ function sendBeaconJson(url: string, body: unknown) {
   }).catch(() => {});
 }
 
+const PROTO_DOCK_STORAGE_KEY = '__utest_proto_dock_corner';
+const PROTO_POS_STORAGE_KEY = '__utest_proto_panel_pos';
+const PROTO_MOBILE_DOCK_STORAGE_KEY = '__utest_proto_mobile_dock';
+
+function getProtoCornerMeta(corner: DockCorner): {
+  label: string;
+  Icon: typeof ArrowDownLeft;
+} {
+  switch (corner) {
+    case 'bottom-left':
+      return { label: 'Pindah ke kiri bawah', Icon: ArrowDownLeft };
+    case 'top-left':
+      return { label: 'Pindah ke kiri atas', Icon: ArrowUpLeft };
+    case 'top-right':
+      return { label: 'Pindah ke kanan atas', Icon: ArrowUpRight };
+    case 'bottom-right':
+    default:
+      return { label: 'Pindah ke kanan bawah', Icon: ArrowDownRight };
+  }
+}
+
+function renderProtoInlineTokens(tokens: RichInlineToken[], keyPrefix: string) {
+  return tokens.map((tok, i) => {
+    if (tok.type === 'text') return <span key={`${keyPrefix}-${i}`}>{tok.value}</span>;
+    if (tok.type === 'bold') {
+      return (
+        <strong key={`${keyPrefix}-${i}`} className="font-semibold text-zinc-950">
+          {tok.value}
+        </strong>
+      );
+    }
+    return (
+      <code
+        key={`${keyPrefix}-${i}`}
+        className="px-1.5 py-0.5 mx-0.5 rounded bg-zinc-100 border border-zinc-300 font-mono text-[11px]"
+      >
+        {tok.value}
+      </code>
+    );
+  });
+}
+
+function RichProtoText({ text, keyPrefix }: { text: string; keyPrefix: string }) {
+  const blocks = parseRichInstruction(text);
+  if (blocks.length === 0) return null;
+  const nodes: React.ReactNode[] = [];
+  let i = 0;
+  while (i < blocks.length) {
+    const b = blocks[i];
+    if (b.kind === 'paragraph') {
+      nodes.push(
+        <div key={`${keyPrefix}-p-${i}`} className={nodes.length > 0 ? 'mt-1' : undefined}>
+          {renderProtoInlineTokens(b.tokens, `${keyPrefix}-p${i}`)}
+        </div>,
+      );
+      i += 1;
+      continue;
+    }
+    const isOrdered = Boolean(b.marker);
+    const items: React.ReactNode[] = [];
+    while (i < blocks.length && blocks[i].kind === 'bullet' && Boolean(blocks[i].marker) === isOrdered) {
+      items.push(
+        <li key={`${keyPrefix}-li-${i}`}>
+          {renderProtoInlineTokens(blocks[i].tokens, `${keyPrefix}-b${i}`)}
+        </li>,
+      );
+      i += 1;
+    }
+    nodes.push(
+      isOrdered ? (
+        <ol key={`${keyPrefix}-ol-${i}`} className="list-decimal pl-4 mt-1 space-y-0.5">
+          {items}
+        </ol>
+      ) : (
+        <ul key={`${keyPrefix}-ul-${i}`} className="list-disc pl-4 mt-1 space-y-0.5">
+          {items}
+        </ul>
+      ),
+    );
+  }
+  return <>{nodes}</>;
+}
+
 export function PrototypePlayerPage() {
   const [searchParams] = useSearchParams();
   const sessionToken = searchParams.get('sessionToken') || '';
@@ -125,7 +232,16 @@ export function PrototypePlayerPage() {
   const [transitionClass, setTransitionClass] = useState('');
 
   // Mission bar UI state
-  const [corner, setCorner] = useState<'bottom-right' | 'bottom-left'>('bottom-right');
+  const [corner, setCorner] = useState<DockCorner>(() =>
+    parseDockCorner(sessionStorage.getItem(PROTO_DOCK_STORAGE_KEY)),
+  );
+  const [mobileDock, setMobileDock] = useState<MobileDockEdge>(() =>
+    parseMobileDockEdge(sessionStorage.getItem(PROTO_MOBILE_DOCK_STORAGE_KEY)),
+  );
+  const [dragPos, setDragPos] = useState<FloatingPoint | null>(null);
+  const [mobileCompactY, setMobileCompactY] = useState<number | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [isSnapping, setIsSnapping] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const [ctxOpen, setCtxOpen] = useState(true);
   const [hintOpen, setHintOpen] = useState(false);
@@ -143,6 +259,19 @@ export function PrototypePlayerPage() {
   const [missRipple, setMissRipple] = useState<{ x: number; y: number; key: number } | null>(null);
   const [screenImgRetry, setScreenImgRetry] = useState(0);
   const [overlayImgRetry, setOverlayImgRetry] = useState(0);
+
+  // Floating bar positioning refs
+  const asideRef = useRef<HTMLElement | null>(null);
+  const prevSizeRef = useRef<FloatingRect | null>(null);
+  const persistedNormPosRef = useRef<PersistedFloatingPosition | null>(
+    parsePersistedPosition(sessionStorage.getItem(PROTO_POS_STORAGE_KEY)),
+  );
+  const suppressCompactClickRef = useRef(false);
+  const isDraggingRef = useRef(false);
+  const snapTimerRef = useRef<number | null>(null);
+  const lastIsMobileRef = useRef(
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false,
+  );
 
   // Telemetry refs
   const missionStartMsRef = useRef<number>(Date.now());
@@ -203,6 +332,7 @@ export function PrototypePlayerPage() {
       setCurrentScreenId(startId);
       setOverlayScreenId(null);
       setHistoryStack([]);
+      setMinimized(false);
       setCtxOpen(true);
       setHintOpen(false);
       setDemoOpen(false);
@@ -318,6 +448,7 @@ export function PrototypePlayerPage() {
 
   const recordHintOpened = useCallback(
     (source: HintSource) => {
+      setMinimized(false);
       setHintOpen(true);
       if (!usedHintRef.current) {
         usedHintRef.current = true;
@@ -371,6 +502,7 @@ export function PrototypePlayerPage() {
     (status: 'success' | 'give_up') => {
       if (postModal || successBanner || singlePreviewDone || !activeMission) return;
       if (status === 'success') {
+        setMinimized(false);
         setSuccessBanner(true);
         window.setTimeout(() => {
           setSuccessBanner(false);
@@ -442,8 +574,281 @@ export function PrototypePlayerPage() {
   };
 
   const showToast = (msg: string) => {
+    setMinimized(false);
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 3200);
+  };
+
+  const triggerSnapAnimation = useCallback(() => {
+    if (snapTimerRef.current) window.clearTimeout(snapTimerRef.current);
+    setIsSnapping(true);
+    snapTimerRef.current = window.setTimeout(() => {
+      setIsSnapping(false);
+      snapTimerRef.current = null;
+    }, 210);
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = asideRef.current;
+    if (!el || !activeMission || isDraggingRef.current) return;
+    const rect = el.getBoundingClientRect();
+    const nextSize: FloatingRect = { width: rect.width, height: rect.height };
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const isMobile = viewport.width < 640;
+
+    if (!isMobile) {
+      if (dragPos === null && persistedNormPosRef.current !== null) {
+        const restored = fromNormalizedPosition(persistedNormPosRef.current, nextSize, viewport);
+        setDragPos(restored);
+      } else if (dragPos !== null) {
+        const prevSize = prevSizeRef.current;
+        const nextPos =
+          prevSize &&
+          (Math.abs(prevSize.width - nextSize.width) > 2 ||
+            Math.abs(prevSize.height - nextSize.height) > 2)
+            ? reanchorOnResize(dragPos, prevSize, nextSize, viewport)
+            : clampFloatingPoint(dragPos, nextSize, viewport);
+
+        if (nextPos.x !== dragPos.x || nextPos.y !== dragPos.y) {
+          setDragPos(nextPos);
+          const norm = toNormalizedPosition(nextPos, nextSize, viewport);
+          persistedNormPosRef.current = norm;
+          try {
+            sessionStorage.setItem(PROTO_POS_STORAGE_KEY, JSON.stringify(norm));
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } else if (minimized && mobileCompactY !== null) {
+      const clamped = clampFloatingPoint(
+        { x: FLOATING_MARGIN, y: mobileCompactY },
+        nextSize,
+        viewport,
+      );
+      if (clamped.y !== mobileCompactY) {
+        setMobileCompactY(clamped.y);
+      }
+    }
+
+    prevSizeRef.current = nextSize;
+  }, [
+    minimized,
+    hintOpen,
+    demoOpen,
+    ctxOpen,
+    offPathVisible,
+    successBanner,
+    activeMission,
+    dragPos,
+    mobileCompactY,
+    corner,
+    mobileDock,
+  ]);
+
+  useEffect(() => {
+    const onResize = () => {
+      const isMobile = window.innerWidth < 640;
+      const el = asideRef.current;
+      if (!el || isDraggingRef.current) return;
+      const rect = el.getBoundingClientRect();
+      const size: FloatingRect = { width: rect.width, height: rect.height };
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+
+      if (isMobile !== lastIsMobileRef.current) {
+        lastIsMobileRef.current = isMobile;
+        if (!isMobile && persistedNormPosRef.current) {
+          setDragPos(fromNormalizedPosition(persistedNormPosRef.current, size, viewport));
+        }
+        return;
+      }
+
+      if (!isMobile) {
+        if (persistedNormPosRef.current) {
+          setDragPos(fromNormalizedPosition(persistedNormPosRef.current, size, viewport));
+        } else if (dragPos) {
+          setDragPos(clampFloatingPoint(dragPos, size, viewport));
+        }
+      } else if (minimized && mobileCompactY !== null) {
+        const clamped = clampFloatingPoint(
+          { x: FLOATING_MARGIN, y: mobileCompactY },
+          size,
+          viewport,
+        );
+        setMobileCompactY(clamped.y);
+      }
+    };
+
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      if (snapTimerRef.current) window.clearTimeout(snapTimerRef.current);
+    };
+  }, [dragPos, minimized, mobileCompactY]);
+
+  const startFloatingDrag = (
+    e: React.PointerEvent<HTMLElement>,
+    opts: { isCompact: boolean },
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (opts.isCompact) {
+      if (target.closest('[data-compact-action]')) return;
+    } else if (target.closest('button')) {
+      return;
+    }
+
+    const aside = asideRef.current;
+    if (!aside) return;
+    const isMobile = window.innerWidth < 640;
+
+    if (isMobile && !opts.isCompact) {
+      const downY = e.clientY;
+      const onMobileUp = (upEv: PointerEvent) => {
+        window.removeEventListener('pointerup', onMobileUp);
+        window.removeEventListener('pointercancel', onMobileUp);
+        const dy = upEv.clientY - downY;
+        if (dy < -48 && mobileDock === 'bottom') {
+          setMobileDock('top');
+          setMobileCompactY(null);
+          sessionStorage.setItem(PROTO_MOBILE_DOCK_STORAGE_KEY, 'top');
+        } else if (dy > 48 && mobileDock === 'top') {
+          setMobileDock('bottom');
+          setMobileCompactY(null);
+          sessionStorage.setItem(PROTO_MOBILE_DOCK_STORAGE_KEY, 'bottom');
+        }
+      };
+      window.addEventListener('pointerup', onMobileUp);
+      window.addEventListener('pointercancel', onMobileUp);
+      return;
+    }
+
+    const handleEl = e.currentTarget;
+    const originRect = aside.getBoundingClientRect();
+    const size: FloatingRect = { width: originRect.width, height: originRect.height };
+    const downX = e.clientX;
+    const downY = e.clientY;
+    const pointerId = e.pointerId;
+    let didDrag = false;
+    let rafId: number | null = null;
+    let latestTarget: FloatingPoint = { x: originRect.left, y: originRect.top };
+
+    const onMove = (moveEv: PointerEvent) => {
+      const rawDx = moveEv.clientX - downX;
+      const rawDy = moveEv.clientY - downY;
+      if (!didDrag) {
+        if (Math.hypot(rawDx, rawDy) < FLOATING_DRAG_THRESHOLD_PX) return;
+        didDrag = true;
+        isDraggingRef.current = true;
+        setIsDragging(true);
+        setIsSnapping(false);
+        try {
+          handleEl.setPointerCapture?.(pointerId);
+        } catch {
+          // ignore
+        }
+      }
+
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+      if (isMobile) {
+        const clamped = clampFloatingPoint(
+          { x: originRect.left, y: originRect.top + rawDy },
+          size,
+          viewport,
+        );
+        latestTarget = clamped;
+        const dy = clamped.y - originRect.top;
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (asideRef.current) {
+            asideRef.current.style.transform = `translate3d(0px, ${dy}px, 0)`;
+          }
+        });
+      } else {
+        const clamped = clampFloatingPoint(
+          { x: originRect.left + rawDx, y: originRect.top + rawDy },
+          size,
+          viewport,
+        );
+        latestTarget = clamped;
+        const dx = clamped.x - originRect.left;
+        const dy = clamped.y - originRect.top;
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          if (asideRef.current) {
+            asideRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+          }
+        });
+      }
+    };
+
+    const finish = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+
+      if (!didDrag) return;
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      try {
+        if (handleEl.hasPointerCapture?.(pointerId)) {
+          handleEl.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // ignore
+      }
+      if (asideRef.current) {
+        asideRef.current.style.transform = '';
+      }
+      isDraggingRef.current = false;
+      setIsDragging(false);
+
+      if (opts.isCompact) {
+        suppressCompactClickRef.current = true;
+        window.setTimeout(() => {
+          suppressCompactClickRef.current = false;
+        }, 80);
+      }
+
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+      if (isMobile) {
+        const snapped = snapFloatingPointToEdges(latestTarget, size, viewport);
+        const maxY = Math.max(FLOATING_MARGIN, viewport.height - size.height - FLOATING_MARGIN);
+        let nextEdge: MobileDockEdge;
+        if (snapped.y <= FLOATING_MARGIN) {
+          nextEdge = 'top';
+          setMobileCompactY(null);
+        } else if (snapped.y >= maxY) {
+          nextEdge = 'bottom';
+          setMobileCompactY(null);
+        } else {
+          nextEdge = snapped.y + size.height / 2 < viewport.height / 2 ? 'top' : 'bottom';
+          setMobileCompactY(snapped.y);
+        }
+        setMobileDock(nextEdge);
+        sessionStorage.setItem(PROTO_MOBILE_DOCK_STORAGE_KEY, nextEdge);
+        return;
+      }
+
+      const snapped = snapFloatingPointToEdges(latestTarget, size, viewport);
+      const didSnap = snapped.x !== latestTarget.x || snapped.y !== latestTarget.y;
+      setDragPos(snapped);
+      const norm = toNormalizedPosition(snapped, size, viewport);
+      persistedNormPosRef.current = norm;
+      try {
+        sessionStorage.setItem(PROTO_POS_STORAGE_KEY, JSON.stringify(norm));
+      } catch {
+        // ignore
+      }
+      if (didSnap) {
+        triggerSnapAnimation();
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
   };
 
   const navigateToScreen = (
@@ -698,24 +1103,58 @@ export function PrototypePlayerPage() {
 
             {activeHotspots.map((hs) => {
               const isSpotlit = spotlightHotspotId === hs.id;
+              const calloutBelow = hs.yPct < 22;
+              const spotLabel = (
+                activeMission?.hintText ||
+                hs.label ||
+                'Klik di sini'
+              ).slice(0, 90);
               return (
-                <button
+                <div
                   key={hs.id}
-                  type="button"
-                  aria-label={hs.label || 'Area interaktif'}
-                  onClick={(e) => handleHotspotClick(e, hs)}
-                  className={`absolute cursor-pointer bg-transparent focus-visible:outline-2 focus-visible:outline-zinc-900 ${
-                    isSpotlit
-                      ? 'ring-4 ring-amber-400/70 bg-amber-300/20 rounded animate-pulse'
-                      : ''
-                  }`}
+                  className="absolute"
                   style={{
                     left: `${hs.xPct}%`,
                     top: `${hs.yPct}%`,
                     width: `${hs.wPct}%`,
                     height: `${hs.hPct}%`,
                   }}
-                />
+                >
+                  <button
+                    type="button"
+                    aria-label={hs.label || 'Area interaktif'}
+                    onClick={(e) => handleHotspotClick(e, hs)}
+                    className={`w-full h-full cursor-pointer bg-transparent focus-visible:outline-2 focus-visible:outline-zinc-900 ${
+                      isSpotlit
+                        ? 'ring-4 ring-amber-400/80 bg-amber-300/20 rounded animate-pulse'
+                        : ''
+                    }`}
+                  />
+                  {isSpotlit && (
+                    <div
+                      className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 w-max max-w-[220px] ${
+                        calloutBelow
+                          ? 'top-[calc(100%+8px)] flex-col-reverse'
+                          : 'bottom-[calc(100%+8px)] flex-col'
+                      }`}
+                    >
+                      <span className="bg-zinc-900 text-white text-[11px] font-semibold leading-snug px-2.5 py-1 rounded-md shadow-md text-center">
+                        {spotLabel}
+                      </span>
+                      {calloutBelow ? (
+                        <ArrowUp
+                          className="w-4 h-4 text-amber-500 drop-shadow animate-bounce"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <ArrowDown
+                          className="w-4 h-4 text-amber-500 drop-shadow animate-bounce"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
               );
             })}
 
@@ -793,245 +1232,415 @@ export function PrototypePlayerPage() {
       )}
 
       {/* Floating Mission Bar (Excluded from rrweb) */}
-      {activeMission && (
-        <aside
-          id="utest-proto-mission-bar"
-          aria-label="Panduan tugas prototype"
-          className={`fixed z-40 transition-all ${
-            minimized
-              ? `bottom-4 ${corner === 'bottom-right' ? 'right-4' : 'left-4'}`
-              : `bottom-0 left-0 right-0 sm:bottom-5 ${
-                  corner === 'bottom-right' ? 'sm:left-auto sm:right-5' : 'sm:right-auto sm:left-5'
-                } sm:w-[350px]`
-          }`}
-        >
-          {toastMsg && (
-            <div
-              role="alert"
-              className="mb-2 mx-3 sm:mx-0 bg-rose-50 text-rose-800 border border-rose-200 rounded-lg px-3 py-2 text-xs font-medium shadow-sm flex items-center gap-2"
-            >
-              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-              <span>{toastMsg}</span>
-            </div>
-          )}
+      {activeMission && (() => {
+        const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 640;
+        const nearTop = isMobileViewport
+          ? minimized && mobileCompactY !== null
+            ? mobileCompactY < window.innerHeight / 2
+            : mobileDock === 'top'
+          : dragPos
+            ? dragPos.y + (prevSizeRef.current?.height ?? 160) / 2 < window.innerHeight / 2
+            : corner === 'top-left' || corner === 'top-right';
 
-          {minimized ? (
-            <button
-              type="button"
-              onClick={() => setMinimized(false)}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-zinc-900 text-white text-xs font-medium shadow-lg cursor-pointer"
-            >
-              <span className="tabular-nums">
-                Task {missionIdx + 1}/{config.missions.length}
-              </span>
-              <ChevronUp className="w-3.5 h-3.5" />
-            </button>
-          ) : (
-            <div className="bg-white border border-zinc-200 rounded-t-xl sm:rounded-xl shadow-lg overflow-hidden">
-              {config.isPreview && (
-                <div className="bg-violet-50 border-b border-violet-200 px-3 py-1.5 flex items-center justify-between text-[11px] font-semibold text-violet-700">
-                  <span>MODE PREVIEW</span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => initMission(missionIdx, config)}
-                      className="inline-flex items-center gap-1 hover:underline cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      Ulang
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => window.close()}
-                      className="hover:underline cursor-pointer"
-                    >
-                      Tutup
-                    </button>
-                  </div>
-                </div>
-              )}
+        const hasHint =
+          activeMission.hintText.trim() !== '' || Boolean(activeCfg?.visualHintEnabled);
+        const compactInstr =
+          formatCompactInstruction(activeMission.instruction) || activeMission.title;
+        const nextCorner = getNextDockCorner(corner);
+        const { label: nextCornerLabel, Icon: NextCornerIcon } = getProtoCornerMeta(nextCorner);
 
-              <div className="h-[3px] bg-zinc-100">
-                <div
-                  className="h-full bg-zinc-900 transition-all"
-                  style={{
-                    width: `${((missionIdx + 1) / Math.max(1, config.missions.length)) * 100}%`,
+        const desktopPosClass = dragPos
+          ? 'sm:right-auto sm:bottom-auto'
+          : corner === 'bottom-right'
+            ? 'sm:bottom-5 sm:right-5 sm:left-auto sm:top-auto'
+            : corner === 'bottom-left'
+              ? 'sm:bottom-5 sm:left-5 sm:right-auto sm:top-auto'
+              : corner === 'top-left'
+                ? 'sm:top-5 sm:left-5 sm:right-auto sm:bottom-auto'
+                : 'sm:top-5 sm:right-5 sm:left-auto sm:bottom-auto';
+
+        const mobilePosClass = minimized
+          ? `max-sm:left-3 max-sm:right-3 max-sm:w-[calc(100vw-24px)] ${
+              mobileCompactY === null
+                ? mobileDock === 'top'
+                  ? 'max-sm:top-3 max-sm:bottom-auto'
+                  : 'max-sm:bottom-3 max-sm:top-auto'
+                : 'max-sm:bottom-auto'
+            }`
+          : `max-sm:left-0 max-sm:right-0 ${
+              mobileDock === 'top' ? 'max-sm:top-0 max-sm:bottom-auto' : 'max-sm:bottom-0 max-sm:top-auto'
+            }`;
+
+        const asideStyle: React.CSSProperties | undefined = isMobileViewport
+          ? minimized && mobileCompactY !== null
+            ? { top: mobileCompactY, bottom: 'auto' }
+            : undefined
+          : dragPos
+            ? { left: dragPos.x, top: dragPos.y }
+            : undefined;
+
+        const toastBanner = toastMsg ? (
+          <div
+            role="alert"
+            className={`${
+              nearTop ? 'mt-2' : 'mb-2'
+            } mx-3 sm:mx-0 bg-rose-50 text-rose-800 border border-rose-200 rounded-lg px-3 py-2 text-xs font-medium shadow-sm flex items-center gap-2`}
+          >
+            <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+            <span>{toastMsg}</span>
+          </div>
+        ) : null;
+
+        return (
+          <aside
+            ref={asideRef}
+            id="utest-proto-mission-bar"
+            aria-label="Panduan tugas prototype"
+            onClick={(e) => e.stopPropagation()}
+            style={asideStyle}
+            className={`fixed z-40 ${
+              isDragging
+                ? 'transition-none will-change-transform'
+                : isSnapping
+                  ? 'transition-[left,top] duration-200 ease-out motion-reduce:transition-none'
+                  : ''
+            } ${
+              minimized
+                ? `sm:w-auto sm:max-w-[410px] ${desktopPosClass} ${mobilePosClass}`
+                : `sm:w-[350px] ${desktopPosClass} ${mobilePosClass}`
+            }`}
+          >
+            {!nearTop && toastBanner}
+
+            {minimized ? (
+              <div
+                onPointerDown={(e) => startFloatingDrag(e, { isCompact: true })}
+                className={`bg-white text-zinc-900 border rounded-full pl-2.5 pr-1.5 py-1.5 flex items-center gap-1.5 min-h-[40px] touch-none select-none ${
+                  isDragging
+                    ? 'cursor-grabbing border-zinc-400 shadow-2xl'
+                    : 'cursor-grab border-zinc-300 shadow-lg'
+                }`}
+              >
+                <GripVertical className="w-3.5 h-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
+                <button
+                  type="button"
+                  title={compactInstr}
+                  onClick={() => {
+                    if (suppressCompactClickRef.current) {
+                      suppressCompactClickRef.current = false;
+                      return;
+                    }
+                    setMinimized(false);
                   }}
-                />
-              </div>
-
-              <div className="px-3 py-2.5 border-b border-zinc-200 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-zinc-900 text-white tabular-nums shrink-0">
+                  className="flex items-center gap-1.5 min-w-0 flex-1 min-h-[28px] text-left cursor-inherit"
+                >
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-900 text-white tabular-nums shrink-0">
                     Task {missionIdx + 1}/{config.missions.length}
                   </span>
-                  <span className="text-xs font-semibold text-zinc-900 truncate">
-                    {activeMission.title}
+                  <span className="text-xs font-medium text-zinc-900 truncate">
+                    {compactInstr}
                   </span>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCorner((c) => (c === 'bottom-right' ? 'bottom-left' : 'bottom-right'))
-                    }
-                    aria-label="Pindah sudut"
-                    className="hidden sm:inline-flex p-1 rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 cursor-pointer"
-                  >
-                    {corner === 'bottom-right' ? (
-                      <ArrowDownLeft className="w-3.5 h-3.5" />
-                    ) : (
-                      <ArrowDownRight className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMinimized(true)}
-                    aria-label="Perkecil panel tugas"
-                    className="p-1 rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 cursor-pointer"
-                  >
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Konteks Awal (Default Terbuka) */}
-              {activeMission.contextText.trim() !== '' && (
-                <div className="bg-[#F8FAFC] border-b border-zinc-200 border-l-[3px] border-l-zinc-400 px-3 py-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">
-                      Konteks Awal
-                    </span>
+                </button>
+                <div data-compact-action className="flex items-center gap-1 shrink-0">
+                  {hasHint && (
                     <button
                       type="button"
-                      onClick={() => setCtxOpen((v) => !v)}
-                      className="inline-flex items-center gap-0.5 text-[11px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
-                    >
-                      {ctxOpen ? (
-                        <>
-                          Tutup <ChevronUp className="w-3 h-3" />
-                        </>
-                      ) : (
-                        <>
-                          Buka <ChevronDown className="w-3 h-3" />
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  {ctxOpen && (
-                    <p className="mt-1 text-xs text-zinc-600 leading-relaxed whitespace-pre-line">
-                      {activeMission.contextText}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              <div className="p-3 space-y-2.5">
-                {successBanner ? (
-                  <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold">
-                    <Check className="w-4 h-4 shrink-0" />
-                    <span>Task selesai!</span>
-                  </div>
-                ) : (
-                  <p className="text-[13px] font-medium text-zinc-900 leading-snug">
-                    {parseCopyableTokens(activeMission.instruction).map((tok, i) =>
-                      tok.type === 'text' ? (
-                        <span key={i}>{tok.value}</span>
-                      ) : (
-                        <code
-                          key={i}
-                          className="px-1.5 py-0.5 mx-0.5 rounded bg-zinc-100 border border-zinc-300 font-mono text-[11px]"
-                        >
-                          {tok.value}
-                        </code>
-                      ),
-                    )}
-                  </p>
-                )}
-
-                {offPathVisible && lastValidScreenId && (
-                  <div className="bg-amber-50 border border-amber-200 rounded-md px-2.5 py-2 flex items-center justify-between gap-2 text-xs text-amber-900">
-                    <span>Anda keluar dari jalur utama.</span>
-                    <button
-                      type="button"
+                      title="Petunjuk"
+                      aria-label="Buka petunjuk"
                       onClick={() => {
-                        setCurrentScreenId(lastValidScreenId);
-                        setOffPathVisible(false);
-                      }}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-900 text-white text-[11px] font-medium cursor-pointer shrink-0"
-                    >
-                      <CornerUpLeft className="w-3 h-3" />
-                      Kembali
-                    </button>
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {activeMission.successType === 'manual' && (
-                    <button
-                      type="button"
-                      onClick={() => triggerTaskFinish('success')}
-                      className="px-3 py-1.5 rounded-md text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
-                    >
-                      Selesai
-                    </button>
-                  )}
-
-                  {(activeMission.hintText.trim() !== '' || activeCfg?.visualHintEnabled) && (
-                    <button
-                      type="button"
-                      onClick={() => {
+                        setMinimized(false);
                         if (!hintOpen) recordHintOpened('manual');
-                        else setHintOpen(false);
                       }}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border cursor-pointer ${
+                      className={`w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors ${
                         hintOpen
-                          ? 'bg-amber-50 text-amber-800 border-amber-200'
-                          : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+                          ? 'bg-amber-50 border-amber-300 text-amber-800'
+                          : 'bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900'
                       }`}
                     >
                       <Lightbulb className="w-3.5 h-3.5" />
-                      Petunjuk
                     </button>
                   )}
-
-                  {config.demoAccount.enabled && (
-                    <button
-                      type="button"
-                      onClick={() => setDemoOpen((v) => !v)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-                    >
-                      <KeyRound className="w-3.5 h-3.5" />
-                      {config.demoAccount.label || 'Akun Demo'}
-                    </button>
-                  )}
-
                   <button
                     type="button"
-                    onClick={() => triggerTaskFinish('give_up')}
-                    className="ml-auto text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                    title={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
+                    aria-label={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
+                    onClick={() => {
+                      const next = mobileDock === 'bottom' ? 'top' : 'bottom';
+                      setMobileDock(next);
+                      setMobileCompactY(null);
+                      sessionStorage.setItem(PROTO_MOBILE_DOCK_STORAGE_KEY, next);
+                    }}
+                    className="sm:hidden w-7 h-7 rounded-full border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 flex items-center justify-center cursor-pointer"
                   >
-                    Lewati
+                    {mobileDock === 'bottom' ? (
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    title="Buka detail tugas"
+                    aria-label="Buka detail tugas"
+                    onClick={() => setMinimized(false)}
+                    className="w-7 h-7 rounded-full border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 flex items-center justify-center cursor-pointer"
+                  >
+                    {nearTop ? (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    )}
                   </button>
                 </div>
-
-                {hintOpen && (
-                  <div className="bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-xs text-amber-900">
-                    {activeMission.hintText || 'Perhatikan tombol utama pada layar ini.'}
-                  </div>
-                )}
-
-                {demoOpen && config.demoAccount.enabled && (
-                  <div className="bg-zinc-50 border border-zinc-200 rounded-md px-3 py-2 text-xs space-y-1">
-                    <div className="font-mono text-zinc-800">{config.demoAccount.email}</div>
-                    <div className="font-mono text-zinc-600">{config.demoAccount.password}</div>
-                  </div>
-                )}
               </div>
-            </div>
-          )}
-        </aside>
-      )}
+            ) : (
+              <div
+                className={`bg-white border overflow-hidden max-sm:max-h-[40dvh] max-sm:overflow-y-auto ${
+                  mobileDock === 'top'
+                    ? 'max-sm:rounded-b-xl max-sm:border-t-0'
+                    : 'max-sm:rounded-t-xl max-sm:border-b-0'
+                } sm:rounded-xl ${
+                  isDragging
+                    ? 'border-zinc-400 shadow-2xl'
+                    : 'border-zinc-200 shadow-lg'
+                }`}
+              >
+                {config.isPreview && (
+                  <div className="bg-violet-50 border-b border-violet-200 px-3 py-1.5 flex items-center justify-between text-[11px] font-semibold text-violet-700">
+                    <span>MODE PREVIEW</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => initMission(missionIdx, config)}
+                        className="inline-flex items-center gap-1 hover:underline cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Ulang
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => window.close()}
+                        className="hover:underline cursor-pointer"
+                      >
+                        Tutup
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="h-[3px] bg-zinc-100">
+                  <div
+                    className="h-full bg-zinc-900 transition-all"
+                    style={{
+                      width: `${((missionIdx + 1) / Math.max(1, config.missions.length)) * 100}%`,
+                    }}
+                  />
+                </div>
+
+                <div
+                  title="Geser panel (klik 2x untuk reset posisi)"
+                  onPointerDown={(e) => startFloatingDrag(e, { isCompact: false })}
+                  onDoubleClick={(e) => {
+                    if ((e.target as HTMLElement).closest('button')) return;
+                    if (window.innerWidth < 640) return;
+                    setCorner('bottom-right');
+                    setDragPos(null);
+                    persistedNormPosRef.current = null;
+                    sessionStorage.setItem(PROTO_DOCK_STORAGE_KEY, 'bottom-right');
+                    sessionStorage.removeItem(PROTO_POS_STORAGE_KEY);
+                  }}
+                  className={`px-3 py-2.5 border-b border-zinc-200 flex items-center justify-between gap-2 touch-none select-none ${
+                    isDragging ? 'cursor-grabbing' : 'cursor-grab'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <GripVertical className="w-3.5 h-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
+                    <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-zinc-900 text-white tabular-nums shrink-0">
+                      Task {missionIdx + 1}/{config.missions.length}
+                    </span>
+                    <span className="text-xs font-semibold text-zinc-900 truncate">
+                      {activeMission.title}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = getNextDockCorner(corner);
+                        setCorner(next);
+                        setDragPos(null);
+                        persistedNormPosRef.current = null;
+                        sessionStorage.setItem(PROTO_DOCK_STORAGE_KEY, next);
+                        sessionStorage.removeItem(PROTO_POS_STORAGE_KEY);
+                      }}
+                      title={nextCornerLabel}
+                      aria-label={nextCornerLabel}
+                      className="hidden sm:inline-flex p-1 rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+                    >
+                      <NextCornerIcon className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = mobileDock === 'bottom' ? 'top' : 'bottom';
+                        setMobileDock(next);
+                        setMobileCompactY(null);
+                        sessionStorage.setItem(PROTO_MOBILE_DOCK_STORAGE_KEY, next);
+                      }}
+                      title={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
+                      aria-label={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
+                      className="sm:hidden p-1 rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 cursor-pointer"
+                    >
+                      {mobileDock === 'bottom' ? (
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMinimized(true)}
+                      title="Ringkaskan"
+                      aria-label="Ringkaskan panel"
+                      className="p-1 rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Konteks Awal (Default Terbuka) */}
+                {activeMission.contextText.trim() !== '' && (
+                  <div className="bg-[#F8FAFC] border-b border-zinc-200 border-l-[3px] border-l-zinc-400 px-3 py-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">
+                        Konteks Awal
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCtxOpen((v) => !v)}
+                        className="inline-flex items-center gap-0.5 text-[11px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                      >
+                        {ctxOpen ? (
+                          <>
+                            Tutup <ChevronUp className="w-3 h-3" />
+                          </>
+                        ) : (
+                          <>
+                            Buka <ChevronDown className="w-3 h-3" />
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    {ctxOpen && (
+                      <div className="mt-1 text-xs text-zinc-600 leading-relaxed">
+                        <RichProtoText text={activeMission.contextText} keyPrefix="proto-ctx" />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="p-3 space-y-2.5">
+                  {successBanner ? (
+                    <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold">
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span>Task selesai!</span>
+                    </div>
+                  ) : (
+                    <div className="text-[13px] font-medium text-zinc-900 leading-snug">
+                      <RichProtoText text={activeMission.instruction} keyPrefix="proto-instr" />
+                    </div>
+                  )}
+
+                  {offPathVisible && lastValidScreenId && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-md px-2.5 py-2 flex items-center justify-between gap-2 text-xs text-amber-900">
+                      <span>Anda keluar dari jalur utama.</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrentScreenId(lastValidScreenId);
+                          setOffPathVisible(false);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-900 text-white text-[11px] font-medium cursor-pointer shrink-0"
+                      >
+                        <CornerUpLeft className="w-3 h-3" />
+                        Kembali
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeMission.successType === 'manual' && (
+                      <button
+                        type="button"
+                        onClick={() => triggerTaskFinish('success')}
+                        className="px-3 py-1.5 rounded-md text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
+                      >
+                        Selesai
+                      </button>
+                    )}
+
+                    {hasHint && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!hintOpen) recordHintOpened('manual');
+                          else {
+                            setHintOpen(false);
+                            setSpotlightHotspotId(null);
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border cursor-pointer ${
+                          hintOpen
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+                        }`}
+                      >
+                        <Lightbulb className="w-3.5 h-3.5" />
+                        Petunjuk
+                      </button>
+                    )}
+
+                    {config.demoAccount.enabled && (
+                      <button
+                        type="button"
+                        onClick={() => setDemoOpen((v) => !v)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        {config.demoAccount.label || 'Akun Demo'}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => triggerTaskFinish('give_up')}
+                      className="ml-auto text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                    >
+                      Lewati
+                    </button>
+                  </div>
+
+                  {hintOpen && (
+                    <div className="bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-xs text-amber-900">
+                      {activeMission.hintText || 'Perhatikan tombol utama pada layar ini.'}
+                    </div>
+                  )}
+
+                  {demoOpen && config.demoAccount.enabled && (
+                    <div className="bg-zinc-50 border border-zinc-200 rounded-md px-3 py-2 text-xs space-y-1">
+                      <div className="font-mono text-zinc-800">{config.demoAccount.email}</div>
+                      <div className="font-mono text-zinc-600">{config.demoAccount.password}</div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {nearTop && toastBanner}
+          </aside>
+        );
+      })()}
 
       {/* Post-Task SEQ & Feedback Modal */}
       {postModal && activeMission && (
