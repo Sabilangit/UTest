@@ -16,6 +16,8 @@ export const missionSuccessTypeSchema = z.enum([
 export const checkpointTypeSchema = z.enum([
   'url_contains',
   'element_click',
+  'click_text',
+  'input_filled',
   'element_visible',
   'text_visible',
 ]);
@@ -25,6 +27,8 @@ export const missionCheckpointSchema = z.object({
   label: z.string().min(1).max(160),
   type: checkpointTypeSchema,
   value: z.string().min(1).max(500),
+  required: z.boolean().optional().default(true),
+  expectedText: z.string().max(255).optional(),
 });
 
 export const pickerPurposeSchema = z.enum([
@@ -80,7 +84,10 @@ export const guardrailConfigSchema = z.object({
   visualHintSelector: z.string().max(255).default(''),
   autoNavigateStartUrl: z.boolean().default(true),
   showBriefingBeforeStart: z.boolean().default(false),
-  checkpoints: z.array(missionCheckpointSchema).max(5).default([]),
+  checkpoints: z.array(missionCheckpointSchema).max(10).default([]),
+  checkpointEnforce: z.boolean().default(true),
+  checkpointOrder: z.enum(['any', 'strict']).default('any'),
+  showCheckpointsInBar: z.boolean().default(false),
 });
 
 export const registerSchema = z.object({

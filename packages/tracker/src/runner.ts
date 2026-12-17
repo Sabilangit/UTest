@@ -1,4 +1,10 @@
-import { normalizeGuardrailConfig, normalizeUrl, type HintSource } from '@utest/shared';
+import {
+  normalizeGuardrailConfig,
+  normalizeRouteUrl,
+  splitTargetAlternatives,
+  type HintSource,
+  type MissionCheckpoint,
+} from '@utest/shared';
 import { BeaconQueue } from './modules/beacon-queue.js';
 import { ClickTracker } from './modules/click-tracker.js';
 import {
@@ -16,6 +22,8 @@ import { MissionBarUI } from './ui/mission-bar.js';
 
 interface PersistedMissionState {
   startMs: number;
+  accumulatedMs: number;
+  resumedAtMs: number;
   clickCount: number;
   wrongClickCount: number;
   offPathCount: number;
@@ -28,6 +36,29 @@ interface PersistedMissionState {
   briefingStarted: boolean;
 }
 
+async function fetchWithRetry(
+  url: string,
+  init?: RequestInit,
+  maxAttempts = 3,
+  baseDelayMs = 400,
+): Promise<Response> {
+  let lastErr: unknown = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const res = await fetch(url, init);
+      if (res.status < 500 || attempt === maxAttempts) {
+        return res;
+      }
+      lastErr = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      lastErr = err;
+      if (attempt === maxAttempts) throw err;
+    }
+    await new Promise((r) => setTimeout(r, baseDelayMs * attempt));
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Request failed');
+}
+
 (async () => {
   const scriptEl = document.currentScript as HTMLScriptElement | null;
   const apiOrigin = scriptEl?.getAttribute('data-api-origin') || '';
@@ -36,7 +67,7 @@ interface PersistedMissionState {
 
   let config: RunnerConfigResponse;
   try {
-    const res = await fetch(
+    const res = await fetchWithRetry(
       `${apiOrigin}/api/public/runner/config?sessionToken=${encodeURIComponent(sessionToken)}`,
     );
     if (!res.ok) return;
@@ -75,8 +106,16 @@ interface PersistedMissionState {
     if (raw) {
       try {
         const parsed = JSON.parse(raw) as Partial<PersistedMissionState>;
+        const startMs = typeof parsed.startMs === 'number' ? parsed.startMs : Date.now();
         return {
-          startMs: typeof parsed.startMs === 'number' ? parsed.startMs : Date.now(),
+          startMs,
+          accumulatedMs: typeof parsed.accumulatedMs === 'number' ? parsed.accumulatedMs : 0,
+          resumedAtMs:
+            typeof parsed.resumedAtMs === 'number'
+              ? parsed.resumedAtMs
+              : document.visibilityState === 'hidden'
+                ? 0
+                : Date.now(),
           clickCount: parsed.clickCount ?? 0,
           wrongClickCount: parsed.wrongClickCount ?? 0,
           offPathCount: parsed.offPathCount ?? 0,
@@ -95,8 +134,11 @@ interface PersistedMissionState {
       }
     }
     const cfg = normalizeGuardrailConfig(mission.guardrailConfig);
+    const now = Date.now();
     return {
-      startMs: Date.now(),
+      startMs: now,
+      accumulatedMs: 0,
+      resumedAtMs: !cfg.showBriefingBeforeStart && document.visibilityState !== 'hidden' ? now : 0,
       clickCount: 0,
       wrongClickCount: 0,
       offPathCount: 0,
@@ -128,6 +170,47 @@ interface PersistedMissionState {
     sessionStorage.removeItem(mStateKey(missionId));
   };
 
+  const clearActiveSessionStorage = () => {
+    sessionStorage.removeItem('__utest_session');
+    sessionStorage.removeItem('__utest_preview');
+    sessionStorage.removeItem('__utest_preview_idx');
+    sessionStorage.removeItem('__utest_single_task');
+    try {
+      localStorage.removeItem('__utest_active_session');
+    } catch {
+      // ignore
+    }
+  };
+
+  const getActiveDurationMs = (): number => {
+    const liveDelta =
+      mState.briefingStarted && mState.resumedAtMs > 0
+        ? Math.max(0, Date.now() - mState.resumedAtMs)
+        : 0;
+    return Math.max(0, mState.accumulatedMs + liveDelta);
+  };
+
+  const onVisibilityChange = () => {
+    if (!mState.briefingStarted || stateLocked) return;
+    if (document.visibilityState === 'hidden') {
+      if (mState.resumedAtMs > 0) {
+        mState.accumulatedMs += Math.max(0, Date.now() - mState.resumedAtMs);
+        mState.resumedAtMs = 0;
+        saveMissionState();
+      }
+    } else if (mState.resumedAtMs === 0) {
+      mState.resumedAtMs = Date.now();
+      saveMissionState();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  const getCurrentFullUrl = () =>
+    window.location.pathname + window.location.search + window.location.hash;
+
+  const getCurrentRouteUrl = () =>
+    normalizeRouteUrl(window.location.pathname + window.location.hash);
+
   const resolveAppUrl = (rawTarget: string): string => {
     const base = config.baseUrl || window.location.origin;
     try {
@@ -136,6 +219,8 @@ interface PersistedMissionState {
       return rawTarget || '/';
     }
   };
+
+  let lastCheckpointToastAt = 0;
 
   const beacon = new BeaconQueue(apiOrigin, sessionToken, config.isPreview);
   const visibilityWatcher = new ElementVisibilityWatcher();
@@ -205,83 +290,206 @@ interface PersistedMissionState {
 
   const computePreviewDebug = (): string => {
     const val = activeMission.successValue.trim();
+    const fullUrl = getCurrentFullUrl();
+    const routeUrl = getCurrentRouteUrl();
+    let targetStatus = '';
     switch (activeMission.successType) {
       case 'manual':
-        return '○ Mode Selesai Manual';
-      case 'url_exact':
-        return normalizeUrl(window.location.pathname) === normalizeUrl(val)
+        targetStatus = '○ Mode Selesai Manual';
+        break;
+      case 'url_exact': {
+        const alts = splitTargetAlternatives(val);
+        targetStatus = alts.some((a) => routeUrl === normalizeRouteUrl(a))
           ? `✓ URL cocok (${val})`
           : `○ Menunggu URL = ${val}`;
-      case 'url_contains':
-        return (window.location.pathname + window.location.search).includes(val)
+        break;
+      }
+      case 'url_contains': {
+        const alts = splitTargetAlternatives(val);
+        targetStatus = alts.some((a) => fullUrl.includes(a) || routeUrl.includes(a))
           ? `✓ URL mengandung "${val}"`
           : `○ Menunggu URL "${val}"`;
+        break;
+      }
       case 'url_regex':
         try {
-          return new RegExp(val).test(window.location.pathname + window.location.search)
+          targetStatus = new RegExp(val).test(fullUrl)
             ? `✓ Regex cocok`
             : `○ Menunggu regex ${val}`;
         } catch {
-          return '⚠ Regex tidak valid';
+          targetStatus = '⚠ Regex tidak valid';
         }
+        break;
       case 'element_click':
       case 'element_visible': {
-        if (!val) return '⚠ Selector target kosong';
-        try {
-          const matches = Array.from(document.querySelectorAll(val)).filter(
-            (el) => !el.closest('#utest-root, #utest-picker-root'),
-          );
-          const visibleCount = matches.filter((el) => isElementVisible(el)).length;
-          return matches.length > 0
-            ? `✓ Target ${val} (${visibleCount}/${matches.length} tampil)`
-            : `○ Belum ada ${val} di halaman ini`;
-        } catch {
-          return '⚠ Selector tidak valid';
+        const alts = splitTargetAlternatives(val);
+        if (alts.length === 0) {
+          targetStatus = '⚠ Selector target kosong';
+          break;
         }
+        try {
+          let totalMatches = 0;
+          let visibleCount = 0;
+          for (const sel of alts) {
+            const matches = Array.from(document.querySelectorAll(sel)).filter(
+              (el) => !el.closest('#utest-root, #utest-picker-root'),
+            );
+            totalMatches += matches.length;
+            visibleCount += matches.filter((el) => isElementVisible(el)).length;
+          }
+          targetStatus =
+            totalMatches > 0
+              ? `✓ Target ${val} (${visibleCount}/${totalMatches} tampil)`
+              : `○ Belum ada ${val} di halaman ini`;
+        } catch {
+          targetStatus = '⚠ Selector tidak valid';
+        }
+        break;
       }
       case 'text_visible':
-        return val && isVisibleTextMatch(val)
-          ? `✓ Teks "${val}" ditemukan`
-          : `○ Menunggu teks "${val}"`;
+        targetStatus =
+          val && isVisibleTextMatch(val)
+            ? `✓ Teks "${val}" ditemukan`
+            : `○ Menunggu teks "${val}"`;
+        break;
       case 'click_text':
-        return val && findElementByText(val)
-          ? `✓ Elemen bertuliskan "${val}" ada`
-          : `○ Belum ada elemen "${val}"`;
+        targetStatus =
+          val && findElementByText(val)
+            ? `✓ Elemen bertuliskan "${val}" ada`
+            : `○ Belum ada elemen "${val}"`;
+        break;
       default:
-        return '';
+        targetStatus = '';
     }
+
+    const cfg = normalizeGuardrailConfig(activeMission.guardrailConfig);
+    if (cfg.checkpoints.length > 0) {
+      const doneCount = cfg.checkpoints.filter((cp) =>
+        mState.completedCheckpoints.includes(cp.id),
+      ).length;
+      const nextCp = cfg.checkpoints.find((cp) => !mState.completedCheckpoints.includes(cp.id));
+      const cpPrefix = nextCp
+        ? `Langkah ${doneCount}/${cfg.checkpoints.length} • Menunggu: ${nextCp.label}`
+        : `✓ Langkah ${doneCount}/${cfg.checkpoints.length}`;
+      return targetStatus ? `${cpPrefix} | ${targetStatus}` : cpPrefix;
+    }
+
+    return targetStatus;
   };
 
-  const evaluateCheckpoints = (clickedTarget?: Element) => {
-    const cfg = normalizeGuardrailConfig(activeMission.guardrailConfig);
-    if (cfg.checkpoints.length === 0) return;
-    const currentUrl = window.location.pathname + window.location.search;
-    let changed = false;
-
-    for (const cp of cfg.checkpoints) {
-      if (mState.completedCheckpoints.includes(cp.id)) continue;
-      let hit = false;
-      if (cp.type === 'url_contains') {
-        hit = Boolean(cp.value) && currentUrl.includes(cp.value);
-      } else if (cp.type === 'element_visible') {
+  const isInputCheckpointFilled = (cp: MissionCheckpoint, changedInput?: Element): boolean => {
+    const alts = splitTargetAlternatives(cp.value);
+    if (alts.length === 0) return false;
+    const candidates: Element[] = [];
+    for (const sel of alts) {
+      try {
+        document.querySelectorAll(sel).forEach((el) => {
+          if (!el.closest('#utest-root, #utest-picker-root') && !candidates.includes(el)) {
+            candidates.push(el);
+          }
+        });
+      } catch {
+        // invalid selector alt
+      }
+      if (changedInput && !changedInput.closest('#utest-root, #utest-picker-root')) {
         try {
-          const el = cp.value ? document.querySelector(cp.value) : null;
-          hit = Boolean(el && isElementVisible(el));
+          if (changedInput.matches(sel) && !candidates.includes(changedInput)) {
+            candidates.push(changedInput);
+          }
         } catch {
-          hit = false;
-        }
-      } else if (cp.type === 'text_visible') {
-        hit = Boolean(cp.value) && isVisibleTextMatch(cp.value);
-      } else if (cp.type === 'element_click' && clickedTarget) {
-        try {
-          hit = Boolean(cp.value && clickedTarget.closest(cp.value));
-        } catch {
-          hit = false;
+          // ignore
         }
       }
-      if (hit) {
-        mState.completedCheckpoints.push(cp.id);
+    }
+
+    const expected = cp.expectedText?.trim().toLowerCase() || '';
+    return candidates.some((el) => {
+      if (el instanceof HTMLInputElement) {
+        if (el.type === 'checkbox' || el.type === 'radio') {
+          return el.checked;
+        }
+        const v = el.value.trim();
+        if (!v) return false;
+        return expected ? v.toLowerCase().includes(expected) : true;
+      }
+      if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+        const v = el.value.trim();
+        if (!v) return false;
+        return expected ? v.toLowerCase().includes(expected) : true;
+      }
+      return false;
+    });
+  };
+
+  const isCheckpointMatched = (
+    cp: MissionCheckpoint,
+    currentFullUrl: string,
+    currentRouteUrl: string,
+    clickedTarget?: Element,
+    changedInput?: Element,
+  ): boolean => {
+    const val = cp.value.trim();
+    if (!val) return false;
+    if (cp.type === 'url_contains') {
+      const alts = splitTargetAlternatives(val);
+      return alts.some((a) => currentFullUrl.includes(a) || currentRouteUrl.includes(a));
+    }
+    if (cp.type === 'element_visible') {
+      const alts = splitTargetAlternatives(val);
+      return alts.some((sel) => {
+        try {
+          const matches = document.querySelectorAll(sel);
+          return Array.from(matches).some((el) => isElementVisible(el));
+        } catch {
+          return false;
+        }
+      });
+    }
+    if (cp.type === 'text_visible') {
+      return isVisibleTextMatch(val);
+    }
+    if (cp.type === 'element_click' && clickedTarget) {
+      const alts = splitTargetAlternatives(val);
+      return alts.some((sel) => {
+        try {
+          return Boolean(clickedTarget.closest(sel));
+        } catch {
+          return false;
+        }
+      });
+    }
+    if (cp.type === 'click_text' && clickedTarget) {
+      return matchesClickText(clickedTarget, val);
+    }
+    if (cp.type === 'input_filled') {
+      return isInputCheckpointFilled(cp, changedInput);
+    }
+    return false;
+  };
+
+  const evaluateCheckpoints = (clickedTarget?: Element, changedInput?: Element): boolean => {
+    const cfg = normalizeGuardrailConfig(activeMission.guardrailConfig);
+    if (cfg.checkpoints.length === 0) return false;
+    const currentFullUrl = getCurrentFullUrl();
+    const currentRouteUrl = getCurrentRouteUrl();
+    let changed = false;
+
+    if (cfg.checkpointOrder === 'strict') {
+      const nextCp = cfg.checkpoints.find((cp) => !mState.completedCheckpoints.includes(cp.id));
+      if (
+        nextCp &&
+        isCheckpointMatched(nextCp, currentFullUrl, currentRouteUrl, clickedTarget, changedInput)
+      ) {
+        mState.completedCheckpoints.push(nextCp.id);
         changed = true;
+      }
+    } else {
+      for (const cp of cfg.checkpoints) {
+        if (mState.completedCheckpoints.includes(cp.id)) continue;
+        if (isCheckpointMatched(cp, currentFullUrl, currentRouteUrl, clickedTarget, changedInput)) {
+          mState.completedCheckpoints.push(cp.id);
+          changed = true;
+        }
       }
     }
 
@@ -289,43 +497,129 @@ interface PersistedMissionState {
       saveMissionState();
       ui.setCompletedCheckpoints(mState.completedCheckpoints);
     }
+    return changed;
+  };
+
+  const areRequiredCheckpointsDone = (): boolean => {
+    const cfg = normalizeGuardrailConfig(activeMission.guardrailConfig);
+    if (!cfg.checkpointEnforce || cfg.checkpoints.length === 0) return true;
+    const requiredCps = cfg.checkpoints.filter((cp) => cp.required !== false);
+    if (requiredCps.length === 0) return true;
+    return requiredCps.every((cp) => mState.completedCheckpoints.includes(cp.id));
+  };
+
+  const tryCompleteMission = (): boolean => {
+    if (stateLocked || !mState.briefingStarted) return false;
+    const cfg = normalizeGuardrailConfig(activeMission.guardrailConfig);
+    const requiredCps = cfg.checkpoints.filter((cp) => cp.required !== false);
+    if (cfg.checkpointEnforce && requiredCps.length > 0) {
+      const doneCount = requiredCps.filter((cp) =>
+        mState.completedCheckpoints.includes(cp.id),
+      ).length;
+      if (doneCount < requiredCps.length) {
+        const now = Date.now();
+        if (now - lastCheckpointToastAt > 2500) {
+          lastCheckpointToastAt = now;
+          ui.showToast(
+            `Langkah belum lengkap (${doneCount}/${requiredCps.length}). Selesaikan seluruh langkah tugas dulu.`,
+            'warning',
+          );
+        }
+        return false;
+      }
+    }
+    completeMission('success');
+    return true;
+  };
+
+  const navigateOrSetup = (rawTarget: string) => {
+    const targetNorm = normalizeRouteUrl(rawTarget);
+    if (rawTarget.trim() && getCurrentRouteUrl() !== targetNorm) {
+      try {
+        const targetUrl = new URL(resolveAppUrl(rawTarget));
+        if (
+          targetUrl.origin === window.location.origin &&
+          targetUrl.pathname === window.location.pathname &&
+          targetUrl.search === window.location.search
+        ) {
+          window.location.hash = targetUrl.hash;
+        } else {
+          window.location.assign(targetUrl.toString());
+          return;
+        }
+      } catch {
+        window.location.assign(resolveAppUrl(rawTarget));
+        return;
+      }
+    }
+    setupMission();
   };
 
   const completeMission = (status: 'success' | 'give_up') => {
     if (stateLocked) return;
     stateLocked = true;
     stopWatchers();
-    const durationMs = Math.max(0, Date.now() - mState.startMs);
-    clearMissionState(activeMission.id);
+    const durationMs = getActiveDurationMs();
+    mState.resumedAtMs = 0;
+
+    const hasPostModal =
+      status === 'success' && (activeMission.postSeqEnabled || activeMission.postTextEnabled);
 
     const finalize = async (seqScore: number | null, feedbackText: string | null) => {
       beacon.flush(false);
       if (!config.isPreview) {
+        const payloadBody = JSON.stringify({
+          sessionToken,
+          missionId: activeMission.id,
+          status,
+          durationMs,
+          clickCount: mState.clickCount,
+          wrongClickCount: mState.wrongClickCount,
+          offPathCount: mState.offPathCount,
+          rageClickCount: mState.rageClickCount,
+          deadClickCount: mState.deadClickCount,
+          usedHint: mState.usedHint,
+          hintSource: mState.hintSource,
+          hintUsedAtMs: mState.hintUsedAtMs,
+          seqScore,
+          feedbackText,
+        });
+        let savedOk = false;
         try {
-          await fetch(`${apiOrigin}/api/public/sessions/mission-state`, {
+          const res = await fetchWithRetry(`${apiOrigin}/api/public/sessions/mission-state`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              sessionToken,
-              missionId: activeMission.id,
-              status,
-              durationMs,
-              clickCount: mState.clickCount,
-              wrongClickCount: mState.wrongClickCount,
-              offPathCount: mState.offPathCount,
-              rageClickCount: mState.rageClickCount,
-              deadClickCount: mState.deadClickCount,
-              usedHint: mState.usedHint,
-              hintSource: mState.hintSource,
-              hintUsedAtMs: mState.hintUsedAtMs,
-              seqScore,
-              feedbackText,
-            }),
+            body: payloadBody,
+            keepalive: true,
           });
+          savedOk = res.ok;
         } catch {
-          // continue flow
+          savedOk = false;
+        }
+
+        if (!savedOk) {
+          if (hasPostModal) {
+            pendingFinalize = finalize;
+            ui.setModalSubmitting(
+              false,
+              'Gagal menyimpan hasil (koneksi terganggu). Klik Lanjut untuk coba lagi.',
+            );
+            return;
+          }
+          if (typeof navigator.sendBeacon === 'function') {
+            navigator.sendBeacon(
+              `${apiOrigin}/api/public/sessions/mission-state`,
+              new Blob([payloadBody], { type: 'text/plain' }),
+            );
+          }
+          ui.showToast('Koneksi sempat terganggu saat menyimpan hasil.', 'warning');
         }
       }
+
+      if (hasPostModal) {
+        ui.setModalSubmitting(false);
+      }
+      clearMissionState(activeMission.id);
 
       if (isSingleTaskPreview) {
         ui.showSinglePreviewComplete();
@@ -338,10 +632,12 @@ interface PersistedMissionState {
       }
 
       if (currentIdx >= config.missions.length) {
-        sessionStorage.removeItem('__utest_session');
-        sessionStorage.removeItem('__utest_preview');
-        sessionStorage.removeItem('__utest_preview_idx');
-        sessionStorage.removeItem('__utest_single_task');
+        clearActiveSessionStorage();
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.removeEventListener('input', onInputOrChange, true);
+        window.removeEventListener('change', onInputOrChange, true);
+        routeWatcher.stop();
+        clickTracker.stop();
         replay?.stop();
         beacon.stop();
         ui.destroy();
@@ -355,12 +651,8 @@ interface PersistedMissionState {
       stateLocked = false;
 
       const nextCfg = normalizeGuardrailConfig(activeMission.guardrailConfig);
-      if (
-        nextCfg.autoNavigateStartUrl &&
-        activeMission.startUrl.trim() &&
-        normalizeUrl(window.location.pathname) !== normalizeUrl(activeMission.startUrl)
-      ) {
-        window.location.assign(resolveAppUrl(activeMission.startUrl));
+      if (nextCfg.autoNavigateStartUrl && activeMission.startUrl.trim()) {
+        navigateOrSetup(activeMission.startUrl);
         return;
       }
 
@@ -370,7 +662,7 @@ interface PersistedMissionState {
     if (status === 'success') {
       ui.showSuccessFeedback();
       setTimeout(() => {
-        if (activeMission.postSeqEnabled || activeMission.postTextEnabled) {
+        if (hasPostModal) {
           ui.showPostMissionModal();
           pendingFinalize = finalize;
         } else {
@@ -390,7 +682,9 @@ interface PersistedMissionState {
     onHintOpened: (source) => {
       sendHintEvent(source);
     },
-    onManualComplete: () => completeMission('success'),
+    onManualComplete: () => {
+      tryCompleteMission();
+    },
     onGiveUp: () => completeMission('give_up'),
     onReturnToPath: () => {
       const target = guardrail.getLastValidUrl() || activeMission.startUrl || '/';
@@ -398,11 +692,27 @@ interface PersistedMissionState {
     },
     onResetToStartUrl: () => {
       const target = activeMission.startUrl || '/';
+      try {
+        const targetUrl = new URL(resolveAppUrl(target));
+        if (
+          targetUrl.origin === window.location.origin &&
+          targetUrl.pathname === window.location.pathname &&
+          targetUrl.search === window.location.search
+        ) {
+          window.location.hash = targetUrl.hash;
+          return;
+        }
+      } catch {
+        // fallback below
+      }
       window.location.assign(resolveAppUrl(target));
     },
     onStartBriefing: () => {
+      const now = Date.now();
       mState.briefingStarted = true;
-      mState.startMs = Date.now();
+      mState.startMs = now;
+      mState.accumulatedMs = 0;
+      mState.resumedAtMs = document.visibilityState === 'hidden' ? 0 : now;
       saveMissionState();
       activateMissionWatchers();
     },
@@ -435,21 +745,27 @@ interface PersistedMissionState {
       clearMissionState(activeMission.id);
       mState = loadMissionState(activeMission);
       stateLocked = false;
-      const target = activeMission.startUrl || '/';
-      if (normalizeUrl(window.location.pathname) !== normalizeUrl(target)) {
-        window.location.assign(resolveAppUrl(target));
-        return;
-      }
-      setupMission();
+      navigateOrSetup(activeMission.startUrl || '/');
     },
     onExitPreview: () => {
-      sessionStorage.removeItem('__utest_session');
-      sessionStorage.removeItem('__utest_preview');
-      sessionStorage.removeItem('__utest_preview_idx');
-      sessionStorage.removeItem('__utest_single_task');
+      clearActiveSessionStorage();
       clearMissionState(activeMission.id);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('input', onInputOrChange, true);
+      window.removeEventListener('change', onInputOrChange, true);
+      routeWatcher.stop();
+      clickTracker.stop();
       ui.destroy();
       window.close();
+    },
+    onResetCheckpoints: () => {
+      mState.completedCheckpoints = [];
+      saveMissionState();
+      ui.setCompletedCheckpoints([]);
+      evaluateCheckpoints();
+      if (config.isPreview) {
+        ui.setPreviewDebugStatus(computePreviewDebug());
+      }
     },
     onSubmitPostModal: (seq, text) => {
       if (pendingFinalize) {
@@ -462,19 +778,57 @@ interface PersistedMissionState {
 
   const checkUrlSuccess = (currentUrl: string) => {
     if (stateLocked || !mState.briefingStarted) return;
-    const val = activeMission.successValue;
+    const val = activeMission.successValue.trim();
     if (!val) return;
-    if (activeMission.successType === 'url_exact' && currentUrl.split('?')[0] === val) {
-      completeMission('success');
-    } else if (activeMission.successType === 'url_contains' && currentUrl.includes(val)) {
-      completeMission('success');
+    const routeUrl = normalizeRouteUrl(currentUrl);
+    if (activeMission.successType === 'url_exact') {
+      const alts = splitTargetAlternatives(val);
+      if (alts.some((a) => routeUrl === normalizeRouteUrl(a))) {
+        tryCompleteMission();
+      }
+    } else if (activeMission.successType === 'url_contains') {
+      const alts = splitTargetAlternatives(val);
+      if (alts.some((a) => currentUrl.includes(a) || routeUrl.includes(a))) {
+        tryCompleteMission();
+      }
     } else if (activeMission.successType === 'url_regex') {
       try {
-        if (new RegExp(val).test(currentUrl)) {
-          completeMission('success');
+        if (new RegExp(val).test(currentUrl) || new RegExp(val).test(routeUrl)) {
+          tryCompleteMission();
         }
       } catch {
         // invalid regex
+      }
+    }
+  };
+
+  const checkPassiveSuccess = () => {
+    if (stateLocked || !mState.briefingStarted) return;
+    const val = activeMission.successValue.trim();
+    if (
+      activeMission.successType === 'url_exact' ||
+      activeMission.successType === 'url_contains' ||
+      activeMission.successType === 'url_regex'
+    ) {
+      checkUrlSuccess(getCurrentFullUrl());
+      return;
+    }
+    if (activeMission.successType === 'element_visible' && val) {
+      const alts = splitTargetAlternatives(val);
+      const visible = alts.some((sel) => {
+        try {
+          const matches = document.querySelectorAll(sel);
+          return Array.from(matches).some((el) => isElementVisible(el));
+        } catch {
+          return false;
+        }
+      });
+      if (visible) {
+        tryCompleteMission();
+      }
+    } else if (activeMission.successType === 'text_visible' && val) {
+      if (isVisibleTextMatch(val)) {
+        tryCompleteMission();
       }
     }
   };
@@ -485,11 +839,11 @@ interface PersistedMissionState {
 
     if (activeMission.successType === 'element_visible' && activeMission.successValue) {
       visibilityWatcher.start(activeMission.successValue, () => {
-        completeMission('success');
+        return tryCompleteMission();
       });
     } else if (activeMission.successType === 'text_visible' && activeMission.successValue) {
       visibilityWatcher.startText(activeMission.successValue, () => {
-        completeMission('success');
+        return tryCompleteMission();
       });
     }
 
@@ -497,7 +851,9 @@ interface PersistedMissionState {
     if (cfg.checkpoints.length > 0) {
       evaluateCheckpoints();
       checkpointPollTimer = window.setInterval(() => {
-        if (!stateLocked) evaluateCheckpoints();
+        if (!stateLocked && evaluateCheckpoints() && areRequiredCheckpointsDone()) {
+          checkPassiveSuccess();
+        }
       }, 450);
     }
 
@@ -508,7 +864,7 @@ interface PersistedMissionState {
       }, 500);
     }
 
-    const currentUrl = window.location.pathname + window.location.search;
+    const currentUrl = getCurrentFullUrl();
     guardrail.checkOffPath(currentUrl);
     checkUrlSuccess(currentUrl);
   };
@@ -533,10 +889,32 @@ interface PersistedMissionState {
 
   const routeWatcher = new RouteWatcher((nextUrl) => {
     if (stateLocked || !mState.briefingStarted) return;
-    evaluateCheckpoints();
+    const cpAdvanced = evaluateCheckpoints();
     guardrail.checkOffPath(nextUrl);
     checkUrlSuccess(nextUrl);
+    if (cpAdvanced && areRequiredCheckpointsDone()) {
+      checkPassiveSuccess();
+    }
   });
+
+  const onInputOrChange = (ev: Event) => {
+    if (stateLocked || !mState.briefingStarted) return;
+    const path = ev.composedPath?.() ?? [];
+    if (
+      path.some(
+        (n) => n instanceof Element && (n.id === 'utest-root' || n.id === 'utest-picker-root'),
+      )
+    ) {
+      return;
+    }
+    const target = ev.target as Element | null;
+    if (!target) return;
+    if (evaluateCheckpoints(undefined, target) && areRequiredCheckpointsDone()) {
+      checkPassiveSuccess();
+    }
+  };
+  window.addEventListener('input', onInputOrChange, true);
+  window.addEventListener('change', onInputOrChange, true);
 
   const clickTracker = new ClickTracker(
     beacon,
@@ -558,20 +936,30 @@ interface PersistedMissionState {
         });
 
         if (!isWrong) {
-          evaluateCheckpoints(target);
+          const cpAdvanced = evaluateCheckpoints(target);
 
           if (activeMission.successType === 'element_click' && activeMission.successValue) {
-            try {
-              if (target.closest(activeMission.successValue)) {
-                completeMission('success');
+            const alts = splitTargetAlternatives(activeMission.successValue);
+            const hit = alts.some((sel) => {
+              try {
+                return Boolean(target.closest(sel));
+              } catch {
+                return false;
               }
-            } catch {
-              // invalid selector
+            });
+            if (hit) {
+              tryCompleteMission();
+              return;
             }
           } else if (activeMission.successType === 'click_text' && activeMission.successValue) {
             if (matchesClickText(target, activeMission.successValue)) {
-              completeMission('success');
+              tryCompleteMission();
+              return;
             }
+          }
+
+          if (cpAdvanced && areRequiredCheckpointsDone()) {
+            checkPassiveSuccess();
           }
         }
       },

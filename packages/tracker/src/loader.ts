@@ -102,26 +102,57 @@
   const sessionParam = params.get('utest_session');
   const previewParam = params.get('utest_preview');
   const singleTaskParam = params.get('utest_single_task');
-  const storedSession = sessionStorage.getItem('__utest_session');
+  const LS_KEY = '__utest_active_session';
+  let storedSession = sessionStorage.getItem('__utest_session');
 
-  if (sessionParam || storedSession) {
-    const token = sessionParam || storedSession || '';
-    if (sessionParam) {
-      sessionStorage.setItem('__utest_session', token);
-      sessionStorage.removeItem('__utest_preview_idx');
-      if (previewParam === '1') {
-        sessionStorage.setItem('__utest_preview', '1');
-      } else {
-        sessionStorage.removeItem('__utest_preview');
-      }
-      if (singleTaskParam === '1') {
-        sessionStorage.setItem('__utest_single_task', '1');
-      } else {
-        sessionStorage.removeItem('__utest_single_task');
-      }
-      stripParams(['utest_session', 'utest_preview', 'utest_single_task']);
+  if (sessionParam) {
+    sessionStorage.setItem('__utest_session', sessionParam);
+    sessionStorage.removeItem('__utest_preview_idx');
+    if (previewParam === '1') {
+      sessionStorage.setItem('__utest_preview', '1');
+    } else {
+      sessionStorage.removeItem('__utest_preview');
     }
+    if (singleTaskParam === '1') {
+      sessionStorage.setItem('__utest_single_task', '1');
+    } else {
+      sessionStorage.removeItem('__utest_single_task');
+    }
+    try {
+      localStorage.setItem(
+        LS_KEY,
+        JSON.stringify({
+          t: sessionParam,
+          p: previewParam === '1' ? '1' : '',
+          s: singleTaskParam === '1' ? '1' : '',
+          exp: Date.now() + 7200000,
+        }),
+      );
+    } catch {
+      // ignore storage restrictions
+    }
+    stripParams(['utest_session', 'utest_preview', 'utest_single_task']);
+    storedSession = sessionParam;
+  } else if (!storedSession) {
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { t?: string; p?: string; s?: string; exp?: number };
+        if (parsed.t && typeof parsed.exp === 'number' && parsed.exp > Date.now()) {
+          storedSession = parsed.t;
+          sessionStorage.setItem('__utest_session', parsed.t);
+          if (parsed.p === '1') sessionStorage.setItem('__utest_preview', '1');
+          if (parsed.s === '1') sessionStorage.setItem('__utest_single_task', '1');
+        } else {
+          localStorage.removeItem(LS_KEY);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
 
+  if (storedSession) {
     const w = window as unknown as { __UTEST_LOADED__?: boolean };
     if (w.__UTEST_LOADED__) return;
     w.__UTEST_LOADED__ = true;

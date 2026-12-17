@@ -1,4 +1,4 @@
-import { normalizeGuardrailConfig, type HintSource } from '@utest/shared';
+import { normalizeGuardrailConfig, normalizeRouteUrl, normalizeUrl, type HintSource } from '@utest/shared';
 import { matchesClickText } from './element-watcher.js';
 import type { RunnerMission } from './types.js';
 
@@ -15,7 +15,8 @@ export class GuardrailEngine {
   private callbacks: GuardrailCallbacks;
   private lastToastAt = 0;
   private offPathUrls = new Set<string>();
-  private lastValidUrl: string = window.location.pathname + window.location.search;
+  private lastValidUrl: string =
+    window.location.pathname + window.location.search + window.location.hash;
 
   private idleTimer: number | null = null;
   private idleOffered = false;
@@ -33,7 +34,7 @@ export class GuardrailEngine {
       : null;
     this.offPathUrls.clear();
     this.idleOffered = false;
-    this.lastValidUrl = window.location.pathname + window.location.search;
+    this.lastValidUrl = window.location.pathname + window.location.search + window.location.hash;
   }
 
   getLastValidUrl(): string {
@@ -181,7 +182,8 @@ export class GuardrailEngine {
       return false;
     }
 
-    const pathname = currentPath.split('?')[0] || '/';
+    const routeWithHash = normalizeRouteUrl(currentPath);
+    const pathnameOnly = normalizeUrl(currentPath);
     const allowedPatterns = [...cfg.allowedUrlPatterns];
     if (this.mission.startUrl) allowedPatterns.push(this.mission.startUrl);
     if (
@@ -194,16 +196,16 @@ export class GuardrailEngine {
 
     const isAllowed = allowedPatterns.some((pat) => {
       if (!pat) return false;
-      const cleanPat = pat.startsWith('http')
-        ? (() => {
-            try {
-              return new URL(pat).pathname;
-            } catch {
-              return pat;
-            }
-          })()
-        : pat;
-      return pathname === cleanPat || pathname.includes(cleanPat);
+      const cleanPat = pat.startsWith('http') ? normalizeRouteUrl(pat) : pat.trim();
+      if (!cleanPat) return false;
+      if (cleanPat.includes('#')) {
+        return routeWithHash === cleanPat || routeWithHash.includes(cleanPat);
+      }
+      return (
+        pathnameOnly === cleanPat ||
+        pathnameOnly.includes(cleanPat) ||
+        routeWithHash.includes(cleanPat)
+      );
     });
 
     if (isAllowed) {
@@ -212,12 +214,12 @@ export class GuardrailEngine {
       return false;
     }
 
-    if (!this.offPathUrls.has(pathname)) {
-      this.offPathUrls.add(pathname);
-      this.callbacks.onOffPath(pathname);
-      this.callbacks.onAutoHint('auto_off_path', pathname);
+    if (!this.offPathUrls.has(routeWithHash)) {
+      this.offPathUrls.add(routeWithHash);
+      this.callbacks.onOffPath(routeWithHash);
+      this.callbacks.onAutoHint('auto_off_path', routeWithHash);
     } else {
-      this.callbacks.onOffPath(pathname);
+      this.callbacks.onOffPath(routeWithHash);
     }
     return true;
   }

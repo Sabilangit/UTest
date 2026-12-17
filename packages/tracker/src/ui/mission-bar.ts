@@ -1,12 +1,13 @@
 import {
   normalizeGuardrailConfig,
-  normalizeUrl,
+  normalizeRouteUrl,
   parseCopyableTokens,
   type HintSource,
 } from '@utest/shared';
 import type { RunnerDemoAccount, RunnerMission } from '../modules/types.js';
 import { ICONS } from './icons.js';
 import { SpotlightOverlay } from './spotlight.js';
+import { TopLayerHostManager } from './top-layer.js';
 
 export interface MissionBarCallbacks {
   onHintOpened: (source: HintSource) => void;
@@ -19,6 +20,7 @@ export interface MissionBarCallbacks {
   onTriggerVisualHint: () => boolean;
   onRestartSinglePreview: () => void;
   onExitPreview: () => void;
+  onResetCheckpoints: () => void;
   onSubmitPostModal: (seqScore: number | null, feedbackText: string | null) => void;
 }
 
@@ -27,6 +29,7 @@ const DOCK_STORAGE_KEY = '__utest_dock_corner';
 export class MissionBarUI {
   private host: HTMLDivElement;
   private shadow: ShadowRoot;
+  private topLayer: TopLayerHostManager;
   private spotlight: SpotlightOverlay;
   private callbacks: MissionBarCallbacks;
   private isPreview: boolean;
@@ -51,13 +54,18 @@ export class MissionBarUI {
   private completedCheckpointIds = new Set<string>();
   private skipConfirm = false;
   private toastMessage = '';
+  private toastVariant: 'danger' | 'warning' = 'danger';
   private toastTimer: number | null = null;
   private shakeActive = false;
   private successFeedbackVisible = false;
   private modalVisible = false;
+  private modalSubmitting = false;
+  private modalError = '';
+  private feedbackDraft = '';
   private selectedSeq: number | null = null;
   private dragOffset: { x: number; y: number } | null = null;
   private boundMobileOutsideTap: ((e: PointerEvent) => void) | null = null;
+  private boundMobileInputFocus: ((e: FocusEvent) => void) | null = null;
 
   constructor(
     isPreview: boolean,
@@ -78,7 +86,8 @@ export class MissionBarUI {
     this.shadow = this.host.attachShadow({ mode: 'open' });
     this.injectStyles();
     this.spotlight = new SpotlightOverlay(this.shadow);
-    document.documentElement.appendChild(this.host);
+    this.topLayer = new TopLayerHostManager(this.host);
+    this.topLayer.mount();
 
     this.boundMobileOutsideTap = (ev: PointerEvent) => {
       if (window.innerWidth >= 640) return;
@@ -96,11 +105,42 @@ export class MissionBarUI {
       capture: true,
       passive: true,
     });
+
+    this.boundMobileInputFocus = (ev: FocusEvent) => {
+      if (window.innerWidth >= 640) return;
+      if (this.minimized || this.modalVisible || this.briefingPending || this.singlePreviewDone) {
+        return;
+      }
+      const path = ev.composedPath?.() ?? [];
+      if (path.some((n) => n instanceof Element && n.id === 'utest-root')) {
+        return;
+      }
+      const target = ev.target as Element | null;
+      if (!target) return;
+      const isEditable =
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        (target as HTMLElement).isContentEditable ||
+        (target instanceof HTMLInputElement &&
+          !['button', 'submit', 'reset', 'checkbox', 'radio', 'hidden'].includes(target.type));
+      if (isEditable) {
+        this.minimized = true;
+        this.render();
+      }
+    };
+    window.addEventListener('focusin', this.boundMobileInputFocus, {
+      capture: true,
+      passive: true,
+    });
   }
 
   private injectStyles() {
     const css = `
       * { box-sizing: border-box; font-family: Inter, system-ui, -apple-system, sans-serif; }
+      button {
+        transition: background-color 120ms ease, border-color 120ms ease, transform 100ms ease;
+      }
+      button:not(:disabled):active { transform: scale(0.97); }
       button:focus-visible, textarea:focus-visible {
         outline: 2px solid #18181B;
         outline-offset: 2px;
@@ -118,6 +158,7 @@ export class MissionBarUI {
         width: 350px;
         z-index: 2147483647;
         color: #18181B;
+        pointer-events: auto;
       }
       .wrap.right { right: 20px; left: auto; }
       .wrap.left { left: 20px; right: auto; }
@@ -159,6 +200,14 @@ export class MissionBarUI {
         font-size: 12px;
         font-weight: 500;
         box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .toast.warning {
+        background: #FFFBEB;
+        color: #92400E;
+        border-color: #FDE68A;
       }
 
       .card {
@@ -167,6 +216,16 @@ export class MissionBarUI {
         border-radius: 12px;
         box-shadow: 0 8px 24px rgba(0,0,0,0.08);
         overflow: hidden;
+      }
+      .progress-track {
+        height: 3px;
+        width: 100%;
+        background: #F4F4F5;
+      }
+      .progress-fill {
+        height: 100%;
+        background: #18181B;
+        transition: width 200ms ease;
       }
 
       .card.shake {
@@ -202,6 +261,40 @@ export class MissionBarUI {
         text-overflow: ellipsis;
       }
       .preview-debug.ok { color: #047857; background: #ECFDF5; }
+      .preview-cp-list {
+        background: #FAFAFA;
+        border-bottom: 1px solid #E4E4E7;
+        padding: 5px 12px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 8px;
+        font-size: 10.5px;
+        color: #52525B;
+      }
+      .preview-cp-item { display: inline-flex; align-items: center; gap: 3px; }
+      .preview-cp-item.done { color: #047857; text-decoration: line-through; }
+      .preview-cp-reset {
+        margin-left: auto;
+        background: #FFFFFF;
+        border: 1px solid #E4E4E7;
+        border-radius: 4px;
+        padding: 1px 6px;
+        font-size: 10px;
+        color: #3F3F46;
+        cursor: pointer;
+      }
+      .preview-cp-reset:hover { background: #F4F4F5; }
+      .modal-err {
+        margin-top: 8px;
+        background: #FFF1F2;
+        color: #BE123C;
+        border: 1px solid #FECDD3;
+        border-radius: 6px;
+        padding: 6px 8px;
+        font-size: 11.5px;
+      }
+      .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
       .preview-exit {
         background: transparent;
         border: none;
@@ -508,6 +601,7 @@ export class MissionBarUI {
         align-items: center;
         justify-content: center;
         padding: 16px;
+        pointer-events: auto;
       }
       .modal-card {
         background: #FFFFFF;
@@ -665,9 +759,10 @@ export class MissionBarUI {
     return found;
   }
 
-  showToast(message: string) {
+  showToast(message: string, variant: 'danger' | 'warning' = 'danger') {
     if (!message) return;
     this.toastMessage = message;
+    this.toastVariant = variant;
     this.minimized = false;
     this.render();
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
@@ -709,7 +804,19 @@ export class MissionBarUI {
   showPostMissionModal() {
     this.successFeedbackVisible = false;
     this.modalVisible = true;
+    this.modalSubmitting = false;
+    this.modalError = '';
+    this.feedbackDraft = '';
     this.selectedSeq = null;
+    this.render();
+  }
+
+  setModalSubmitting(submitting: boolean, errorMsg = '') {
+    this.modalSubmitting = submitting;
+    this.modalError = errorMsg;
+    if (!submitting && !errorMsg) {
+      this.modalVisible = false;
+    }
     this.render();
   }
 
@@ -728,7 +835,11 @@ export class MissionBarUI {
       window.removeEventListener('pointerdown', this.boundMobileOutsideTap, true);
       this.boundMobileOutsideTap = null;
     }
-    this.host.remove();
+    if (this.boundMobileInputFocus) {
+      window.removeEventListener('focusin', this.boundMobileInputFocus, true);
+      this.boundMobileInputFocus = null;
+    }
+    this.topLayer.destroy();
   }
 
   private markCopied(key: string) {
@@ -833,12 +944,15 @@ export class MissionBarUI {
             m.postTextEnabled
               ? `
             <div class="modal-prompt-text">${this.escapeHtml(m.postTextPrompt)}</div>
-            <textarea class="textarea" rows="3" id="utest-feedback-input" placeholder="Tulis singkat (opsional)..."></textarea>
+            <textarea class="textarea" rows="3" id="utest-feedback-input" placeholder="Tulis singkat (opsional)...">${this.escapeHtml(this.feedbackDraft)}</textarea>
           `
               : ''
           }
+          ${this.modalError ? `<div class="modal-err">${this.escapeHtml(this.modalError)}</div>` : ''}
           <div class="modal-actions">
-            <button type="button" class="btn-primary" id="utest-modal-submit">Lanjut</button>
+            <button type="button" class="btn-primary" id="utest-modal-submit" ${this.modalSubmitting ? 'disabled' : ''}>${
+              this.modalSubmitting ? 'Menyimpan...' : 'Lanjut'
+            }</button>
           </div>
         </div>
       `;
@@ -852,10 +966,17 @@ export class MissionBarUI {
         });
       });
 
+      const feedbackInput = backdrop.querySelector<HTMLTextAreaElement>('#utest-feedback-input');
+      feedbackInput?.addEventListener('input', () => {
+        this.feedbackDraft = feedbackInput.value;
+      });
+
       backdrop.querySelector('#utest-modal-submit')?.addEventListener('click', () => {
-        const input = backdrop.querySelector<HTMLTextAreaElement>('#utest-feedback-input');
-        const text = input ? input.value.trim() : null;
-        this.modalVisible = false;
+        if (this.modalSubmitting) return;
+        const text = feedbackInput ? feedbackInput.value.trim() : null;
+        this.feedbackDraft = feedbackInput ? feedbackInput.value : '';
+        this.modalSubmitting = true;
+        this.modalError = '';
         this.render();
         this.callbacks.onSubmitPostModal(this.selectedSeq, text || null);
       });
@@ -893,7 +1014,7 @@ export class MissionBarUI {
 
     if (this.toastMessage) {
       const toastEl = document.createElement('div');
-      toastEl.className = 'toast';
+      toastEl.className = `toast ${this.toastVariant === 'warning' ? 'warning' : ''}`;
       toastEl.innerHTML = `${ICONS.alertTriangle} <span>${this.escapeHtml(this.toastMessage)}</span>`;
       wrap.appendChild(toastEl);
     }
@@ -940,7 +1061,8 @@ export class MissionBarUI {
     const hasHint = m.hintText.trim().length > 0 || this.hintOpen || cfg.visualHintEnabled;
     const showResetBtn =
       Boolean(m.startUrl.trim()) &&
-      normalizeUrl(window.location.pathname) !== normalizeUrl(m.startUrl);
+      normalizeRouteUrl(window.location.pathname + window.location.hash) !==
+        normalizeRouteUrl(m.startUrl);
 
     const completedCheckpoints = cfg.checkpoints.filter((cp) =>
       this.completedCheckpointIds.has(cp.id),
@@ -956,12 +1078,27 @@ export class MissionBarUI {
             m.successValue.trim()),
       );
 
+    const progressPct = Math.min(
+      100,
+      Math.max(0, Math.round((m.orderIndex / Math.max(1, this.totalMissions)) * 100)),
+    );
+
     card.innerHTML = `
+      <div class="progress-track" aria-hidden="true"><div class="progress-fill" style="width:${progressPct}%;"></div></div>
       ${
         this.isPreview
           ? `<div class="preview-banner"><span>MODE PREVIEW</span><button type="button" class="preview-exit" id="utest-exit-preview">Keluar</button></div>${
               this.previewDebugStatus
                 ? `<div class="preview-debug ${this.previewDebugStatus.startsWith('✓') ? 'ok' : ''}">${this.escapeHtml(this.previewDebugStatus)}</div>`
+                : ''
+            }${
+              cfg.checkpoints.length > 0
+                ? `<div class="preview-cp-list">${cfg.checkpoints
+                    .map((cp) => {
+                      const done = completedCheckpoints.some((c) => c.id === cp.id);
+                      return `<span class="preview-cp-item ${done ? 'done' : ''}">${done ? ICONS.check : '○'} ${this.escapeHtml(cp.label)}</span>`;
+                    })
+                    .join('')}<button type="button" class="preview-cp-reset" id="utest-reset-cp-btn">Reset Langkah</button></div>`
                 : ''
             }`
           : ''
@@ -1018,7 +1155,7 @@ export class MissionBarUI {
         `
             : `
           ${
-            cfg.checkpoints.length > 0
+            cfg.checkpoints.length > 0 && cfg.showCheckpointsInBar
               ? `
             <div class="checkpoints">
               ${cfg.checkpoints
@@ -1037,7 +1174,10 @@ export class MissionBarUI {
               ? `
             <div class="offpath">
               <span>Di luar halaman tugas</span>
-              <button type="button" class="btn-return" id="utest-return-btn">${ICONS.cornerUpLeft} Kembali</button>
+              <div style="display:flex;gap:4px;">
+                ${m.startUrl.trim() ? `<button type="button" class="btn-secondary" id="utest-offpath-reset-btn" style="padding:4px 7px;font-size:11px;">Mulai Ulang</button>` : ''}
+                <button type="button" class="btn-return" id="utest-return-btn">${ICONS.cornerUpLeft} Kembali</button>
+              </div>
             </div>
           `
               : ''
@@ -1048,7 +1188,10 @@ export class MissionBarUI {
               ? `
             <div class="idle-offer">
               <span>Butuh petunjuk?</span>
-              <button type="button" class="btn-return" id="utest-idle-hint-btn">${ICONS.lightbulb} Lihat Petunjuk</button>
+              <div style="display:flex;gap:4px;">
+                ${m.startUrl.trim() ? `<button type="button" class="btn-secondary" id="utest-idle-reset-btn" style="padding:4px 7px;font-size:11px;">Mulai Ulang</button>` : ''}
+                <button type="button" class="btn-return" id="utest-idle-hint-btn">${ICONS.lightbulb} Lihat Petunjuk</button>
+              </div>
             </div>
           `
               : ''
@@ -1132,6 +1275,15 @@ export class MissionBarUI {
     });
 
     card.querySelector('#utest-reset-btn')?.addEventListener('click', () => {
+      this.callbacks.onResetToStartUrl();
+    });
+    card.querySelector('#utest-reset-cp-btn')?.addEventListener('click', () => {
+      this.callbacks.onResetCheckpoints();
+    });
+    card.querySelector('#utest-offpath-reset-btn')?.addEventListener('click', () => {
+      this.callbacks.onResetToStartUrl();
+    });
+    card.querySelector('#utest-idle-reset-btn')?.addEventListener('click', () => {
       this.callbacks.onResetToStartUrl();
     });
 
@@ -1230,6 +1382,7 @@ export class MissionBarUI {
         const rect = wrap.getBoundingClientRect();
         const startX = ev.clientX - rect.left;
         const startY = ev.clientY - rect.top;
+        this.topLayer.setPaused(true);
 
         const onMove = (moveEv: PointerEvent) => {
           this.dragOffset = {
@@ -1243,12 +1396,15 @@ export class MissionBarUI {
         };
 
         const onUp = () => {
+          this.topLayer.setPaused(false);
           window.removeEventListener('pointermove', onMove);
           window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
         };
 
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
       });
     }
   }

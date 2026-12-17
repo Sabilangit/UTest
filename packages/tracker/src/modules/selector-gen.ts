@@ -1,3 +1,81 @@
+const DYNAMIC_ID_PREFIX = /^(radix|headlessui|mui|react-aria|chakra|mantine|floating-ui|rc_select|el-id)-/i;
+const UUID_PREFIX = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
+const LONG_HASH_ID = /^[a-z0-9_-]*[a-f0-9]{8,}$/i;
+
+const UTILITY_CLASS_PREFIXES = [
+  'bg-',
+  'text-',
+  'border-',
+  'ring-',
+  'outline-',
+  'shadow-',
+  'rounded',
+  'p-',
+  'px-',
+  'py-',
+  'pt-',
+  'pr-',
+  'pb-',
+  'pl-',
+  'm-',
+  'mx-',
+  'my-',
+  'mt-',
+  'mr-',
+  'mb-',
+  'ml-',
+  'w-',
+  'h-',
+  'min-',
+  'max-',
+  'size-',
+  'flex',
+  'inline',
+  'grid',
+  'block',
+  'hidden',
+  'gap-',
+  'space-',
+  'items-',
+  'justify-',
+  'self-',
+  'place-',
+  'col-',
+  'row-',
+  'top-',
+  'right-',
+  'bottom-',
+  'left-',
+  'inset-',
+  'z-',
+  'overflow-',
+  'opacity-',
+  'transition',
+  'duration-',
+  'ease-',
+  'animate-',
+  'scale-',
+  'rotate-',
+  'translate-',
+  'cursor-',
+  'select-',
+  'pointer-',
+  'font-',
+  'leading-',
+  'tracking-',
+  'whitespace-',
+  'truncate',
+  'break-',
+  'sr-only',
+  'relative',
+  'absolute',
+  'fixed',
+  'sticky',
+  'static',
+  'group',
+  'peer',
+];
+
 function escapeAttr(val: string): string {
   return val.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
@@ -10,14 +88,31 @@ function isUnique(selector: string): boolean {
   }
 }
 
+function isDynamicId(id: string): boolean {
+  if (!id) return true;
+  if (id.startsWith(':') || id.includes(':r')) return true;
+  if (DYNAMIC_ID_PREFIX.test(id) || UUID_PREFIX.test(id)) return true;
+  if (/\d{5,}$/.test(id)) return true;
+  if (/\d/.test(id) && LONG_HASH_ID.test(id) && id.length >= 12) return true;
+  return false;
+}
+
+function isUtilityClass(cls: string): boolean {
+  if (!cls || cls.startsWith('utest-')) return true;
+  if (cls.includes(':') || cls.includes('[') || cls.includes(']')) return true;
+  return UTILITY_CLASS_PREFIXES.some((prefix) => cls === prefix || cls.startsWith(prefix));
+}
+
 export function generateStableSelector(el: Element): string {
-  const testId = el.getAttribute('data-testid');
-  if (testId) {
-    const sel = `[data-testid="${escapeAttr(testId)}"]`;
-    if (isUnique(sel)) return sel;
+  for (const attr of ['data-testid', 'data-cy', 'data-test'] as const) {
+    const val = el.getAttribute(attr);
+    if (val) {
+      const sel = `[${attr}="${escapeAttr(val)}"]`;
+      if (isUnique(sel)) return sel;
+    }
   }
 
-  if (el.id) {
+  if (el.id && !isDynamicId(el.id)) {
     const sel = `#${CSS.escape(el.id)}`;
     if (isUnique(sel)) return sel;
   }
@@ -35,9 +130,25 @@ export function generateStableSelector(el: Element): string {
     if (isUnique(sel)) return sel;
   }
 
-  const classes = Array.from(el.classList).filter((c) => c && !c.startsWith('utest-'));
-  if (classes.length > 0) {
-    const classSel = `${tag}.${classes.map((c) => CSS.escape(c)).join('.')}`;
+  if (tag === 'a') {
+    const href = el.getAttribute('href');
+    if (href && !href.startsWith('javascript:') && href.length <= 120) {
+      const sel = `a[href="${escapeAttr(href)}"]`;
+      if (isUnique(sel)) return sel;
+    }
+  }
+
+  if (tag === 'input' || tag === 'textarea') {
+    const placeholder = el.getAttribute('placeholder');
+    if (placeholder) {
+      const sel = `${tag}[placeholder="${escapeAttr(placeholder)}"]`;
+      if (isUnique(sel)) return sel;
+    }
+  }
+
+  const semanticClasses = Array.from(el.classList).filter((c) => !isUtilityClass(c));
+  if (semanticClasses.length >= 1 && semanticClasses.length <= 3) {
+    const classSel = `${tag}.${semanticClasses.map((c) => CSS.escape(c)).join('.')}`;
     if (isUnique(classSel)) return classSel;
   }
 
@@ -45,7 +156,15 @@ export function generateStableSelector(el: Element): string {
   let current: Element | null = el;
   while (current && current !== document.documentElement && parts.length < 4) {
     let part = current.tagName.toLowerCase();
-    if (current.id) {
+    const curTestId = current.getAttribute('data-testid');
+    if (curTestId) {
+      const anchor = `[data-testid="${escapeAttr(curTestId)}"]`;
+      if (isUnique(anchor)) {
+        parts.unshift(anchor);
+        break;
+      }
+    }
+    if (current.id && !isDynamicId(current.id)) {
       part = `#${CSS.escape(current.id)}`;
       parts.unshift(part);
       break;

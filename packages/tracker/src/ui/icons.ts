@@ -18,6 +18,10 @@ export const ICONS = {
   check: svg('<path d="M20 6 9 17l-5-5"/>', 12),
   alertTriangle: svg('<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>'),
   arrowUp: svg('<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>', 12),
+  arrowDown: svg('<path d="m19 12-7 7-7-7"/><path d="M12 5v14"/>', 12),
+  gripVertical: svg('<circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/>', 12),
+  pin: svg('<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>', 12),
+  trash: svg('<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>', 12),
   recordDot: '<span aria-hidden="true" style="display:inline-block;width:8px;height:8px;border-radius:999px;background:#F43F5E;vertical-align:middle;"></span>',
   squareStop: svg('<rect width="12" height="12" x="6" y="6" rx="2"/>', 12),
 };

@@ -13,6 +13,8 @@ export type MissionSuccessType =
 export type CheckpointType =
   | 'url_contains'
   | 'element_click'
+  | 'click_text'
+  | 'input_filled'
   | 'element_visible'
   | 'text_visible';
 
@@ -21,6 +23,8 @@ export interface MissionCheckpoint {
   label: string;
   type: CheckpointType;
   value: string;
+  required?: boolean;
+  expectedText?: string;
 }
 
 export type PickerPurpose =
@@ -44,6 +48,8 @@ export interface PickerRichPayload {
     successValue: string;
     allowedUrlPatterns: string[];
     suggestedTitle?: string;
+    checkpoints?: MissionCheckpoint[];
+    checkpointOrder?: 'any' | 'strict';
   };
 }
 
@@ -93,6 +99,9 @@ export interface MissionGuardrailConfig {
   autoNavigateStartUrl: boolean;
   showBriefingBeforeStart: boolean;
   checkpoints: MissionCheckpoint[];
+  checkpointEnforce: boolean;
+  checkpointOrder: 'any' | 'strict';
+  showCheckpointsInBar: boolean;
 }
 
 export interface SusQuestionItem {

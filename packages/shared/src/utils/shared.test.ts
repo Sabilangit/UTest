@@ -6,7 +6,10 @@ import {
   buildAutoIssueFlags,
   generateNarrativeSummary,
   normalizeUrl,
+  normalizeRouteUrl,
+  splitTargetAlternatives,
   detectStartSuccessConflict,
+  validateMissionConfig,
   parseCopyableTokens,
   normalizeGuardrailConfig,
   getViewportBucket,
@@ -142,6 +145,80 @@ describe('URL & Viewport helpers', () => {
     assert.equal(normalizeUrl('/'), '/');
   });
 
+  it('normalizes route URLs while preserving hash fragments', () => {
+    assert.equal(normalizeRouteUrl('/proyek/#kontribusi'), '/proyek#kontribusi');
+    assert.equal(
+      normalizeRouteUrl('https://kontribusiq.id/proyek/?ref=1#kontribusi'),
+      '/proyek#kontribusi',
+    );
+    assert.equal(normalizeRouteUrl('/proyek/#'), '/proyek');
+    assert.equal(normalizeRouteUrl('/'), '/');
+  });
+
+  it('handles hash fragments accurately in start/success conflict detection', () => {
+    assert.equal(detectStartSuccessConflict('/proyek', 'url_exact', '/proyek#kontribusi'), null);
+    assert.equal(detectStartSuccessConflict('/proyek#a', 'url_exact', '/proyek#b'), null);
+    assert.ok(
+      detectStartSuccessConflict('/proyek/#kontribusi', 'url_exact', '/proyek#kontribusi'),
+    );
+    assert.equal(detectStartSuccessConflict('/proyek', 'url_contains', '#kontribusi'), null);
+    assert.deepEqual(splitTargetAlternatives('Simpan | Simpan Perubahan | '), [
+      'Simpan',
+      'Simpan Perubahan',
+    ]);
+    assert.ok(detectStartSuccessConflict('/a', 'url_exact', '/b | /a'));
+    assert.equal(detectStartSuccessConflict('/c', 'url_exact', '/b | /a'), null);
+  });
+
+  it('validates mission configuration errors and warnings', () => {
+    const emptyCpIssues = validateMissionConfig({
+      startUrl: '/proyek',
+      successType: 'element_click',
+      successValue: '#submit',
+      guardrailConfig: {
+        checkpointEnforce: true,
+        checkpoints: [
+          { id: '1', label: 'Langkah 1', type: 'url_contains', value: '   ', required: true },
+        ],
+      },
+    });
+    assert.ok(emptyCpIssues.some((i) => i.severity === 'error'));
+
+    const invalidRegexIssues = validateMissionConfig({
+      startUrl: '/proyek',
+      successType: 'url_regex',
+      successValue: '[invalid(',
+    });
+    assert.ok(invalidRegexIssues.some((i) => i.severity === 'error'));
+
+    const warnIssues = validateMissionConfig({
+      startUrl: '/proyek',
+      successType: 'element_click',
+      successValue: '#save',
+      guardrailConfig: {
+        strictGuardEnabled: true,
+        strictGuardMode: 'block_list',
+        blockedSelectors: [],
+        offPathGuardEnabled: true,
+        allowedUrlPatterns: [],
+      },
+    });
+    assert.equal(warnIssues.filter((i) => i.severity === 'warning').length, 2);
+
+    const cleanIssues = validateMissionConfig({
+      startUrl: '/proyek',
+      successType: 'element_click',
+      successValue: '#save',
+      guardrailConfig: {
+        checkpointEnforce: true,
+        checkpoints: [
+          { id: '1', label: 'Tab 1', type: 'url_contains', value: '#tab1', required: true },
+        ],
+      },
+    });
+    assert.deepEqual(cleanIssues, []);
+  });
+
   it('classifies viewport buckets accurately', () => {
     assert.equal(getViewportBucket(375), 'mobile');
     assert.equal(getViewportBucket(768), 'tablet');
@@ -181,5 +258,8 @@ describe('Copyable tokens & guardrail normalization', () => {
     assert.equal(normalized.idleHintSeconds, 0);
     assert.equal(normalized.autoNavigateStartUrl, true);
     assert.deepEqual(normalized.checkpoints, []);
+    assert.equal(normalized.checkpointEnforce, true);
+    assert.equal(normalized.checkpointOrder, 'any');
+    assert.equal(normalized.showCheckpointsInBar, false);
   });
 });

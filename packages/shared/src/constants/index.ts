@@ -86,18 +86,35 @@ export const DEFAULT_GUARDRAIL_CONFIG: MissionGuardrailConfig = {
   autoNavigateStartUrl: true,
   showBriefingBeforeStart: false,
   checkpoints: [],
+  checkpointEnforce: true,
+  checkpointOrder: 'any',
+  showCheckpointsInBar: false,
 };
 
 export function normalizeGuardrailConfig(
   raw?: Partial<MissionGuardrailConfig> | null,
 ): MissionGuardrailConfig {
+  const rawCheckpoints = Array.isArray(raw?.checkpoints) ? raw.checkpoints : [];
   return {
     ...DEFAULT_GUARDRAIL_CONFIG,
     ...(raw ?? {}),
     blockedSelectors: Array.isArray(raw?.blockedSelectors) ? raw.blockedSelectors : [],
     allowedSelectors: Array.isArray(raw?.allowedSelectors) ? raw.allowedSelectors : [],
     allowedUrlPatterns: Array.isArray(raw?.allowedUrlPatterns) ? raw.allowedUrlPatterns : [],
-    checkpoints: Array.isArray(raw?.checkpoints) ? raw.checkpoints : [],
+    checkpoints: rawCheckpoints.map((cp) => ({
+      ...cp,
+      required: cp.required !== false,
+      expectedText: typeof cp.expectedText === 'string' ? cp.expectedText : undefined,
+    })),
+    checkpointEnforce:
+      typeof raw?.checkpointEnforce === 'boolean'
+        ? raw.checkpointEnforce
+        : DEFAULT_GUARDRAIL_CONFIG.checkpointEnforce,
+    checkpointOrder: raw?.checkpointOrder === 'strict' ? 'strict' : 'any',
+    showCheckpointsInBar:
+      typeof raw?.showCheckpointsInBar === 'boolean'
+        ? raw.showCheckpointsInBar
+        : DEFAULT_GUARDRAIL_CONFIG.showCheckpointsInBar,
     idleHintSeconds:
       typeof raw?.idleHintSeconds === 'number' && raw.idleHintSeconds >= 0
         ? raw.idleHintSeconds
