@@ -8,7 +8,33 @@ export const missionSuccessTypeSchema = z.enum([
   'url_regex',
   'element_click',
   'element_visible',
+  'text_visible',
+  'click_text',
   'manual',
+]);
+
+export const checkpointTypeSchema = z.enum([
+  'url_contains',
+  'element_click',
+  'element_visible',
+  'text_visible',
+]);
+
+export const missionCheckpointSchema = z.object({
+  id: z.string().min(1).max(64),
+  label: z.string().min(1).max(160),
+  type: checkpointTypeSchema,
+  value: z.string().min(1).max(500),
+});
+
+export const pickerPurposeSchema = z.enum([
+  'success_target',
+  'guardrail_selector',
+  'start_url',
+  'allowed_urls',
+  'visual_hint_selector',
+  'record_flow',
+  'checkpoint_target',
 ]);
 
 export const hintSourceSchema = z.enum([
@@ -45,9 +71,16 @@ export const guardrailConfigSchema = z.object({
   triggerOnRageClick: z.boolean().default(true),
   deadClickThreshold: z.number().int().min(1).max(20).default(2),
   maxClicksBeforeHint: z.number().int().min(0).max(100).default(0),
+  idleHintSeconds: z.number().int().min(0).max(600).default(0),
 
   offPathGuardEnabled: z.boolean().default(false),
   allowedUrlPatterns: z.array(z.string().min(1).max(255)).default([]),
+
+  visualHintEnabled: z.boolean().default(false),
+  visualHintSelector: z.string().max(255).default(''),
+  autoNavigateStartUrl: z.boolean().default(true),
+  showBriefingBeforeStart: z.boolean().default(false),
+  checkpoints: z.array(missionCheckpointSchema).max(5).default([]),
 });
 
 export const registerSchema = z.object({
@@ -129,15 +162,16 @@ export const syncSurveyQuestionsSchema = z.object({
 
 export const createPickerSessionSchema = z.object({
   targetUrl: z.string().optional(),
-  purpose: z.enum(['success_target', 'guardrail_selector']).optional().default('success_target'),
+  purpose: pickerPurposeSchema.optional().default('success_target'),
 });
 
 export const pickerSelectSchema = z.object({
   pickerToken: z.string().min(1).max(128),
-  selector: z.string().min(1).max(255),
+  selector: z.string().max(255).optional().default(''),
   pageUrl: z.string().min(1).max(512),
   elementTag: z.string().max(32).optional().default(''),
   elementText: z.string().max(120).optional().default(''),
+  payload: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const startSessionSchema = z.object({

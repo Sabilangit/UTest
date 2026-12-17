@@ -6,7 +6,46 @@ export type MissionSuccessType =
   | 'url_regex'
   | 'element_click'
   | 'element_visible'
+  | 'text_visible'
+  | 'click_text'
   | 'manual';
+
+export type CheckpointType =
+  | 'url_contains'
+  | 'element_click'
+  | 'element_visible'
+  | 'text_visible';
+
+export interface MissionCheckpoint {
+  id: string;
+  label: string;
+  type: CheckpointType;
+  value: string;
+}
+
+export type PickerPurpose =
+  | 'success_target'
+  | 'guardrail_selector'
+  | 'start_url'
+  | 'allowed_urls'
+  | 'visual_hint_selector'
+  | 'record_flow'
+  | 'checkpoint_target';
+
+export interface PickerRichPayload {
+  mode?: 'single' | 'multi_selector' | 'multi_url' | 'url' | 'record_flow';
+  selectors?: string[];
+  urls?: string[];
+  matchCount?: number;
+  suggestedSuccessType?: MissionSuccessType;
+  recordedFlow?: {
+    startUrl: string;
+    successType: MissionSuccessType;
+    successValue: string;
+    allowedUrlPatterns: string[];
+    suggestedTitle?: string;
+  };
+}
 
 export type SessionStatus = 'in_progress' | 'completed' | 'abandoned';
 
@@ -44,9 +83,16 @@ export interface MissionGuardrailConfig {
   triggerOnRageClick: boolean;
   deadClickThreshold: number;
   maxClicksBeforeHint: number;
+  idleHintSeconds: number;
 
   offPathGuardEnabled: boolean;
   allowedUrlPatterns: string[];
+
+  visualHintEnabled: boolean;
+  visualHintSelector: string;
+  autoNavigateStartUrl: boolean;
+  showBriefingBeforeStart: boolean;
+  checkpoints: MissionCheckpoint[];
 }
 
 export interface SusQuestionItem {

@@ -45,6 +45,8 @@ export const missionSuccessTypeEnum = pgEnum('mission_success_type', [
   'url_regex',
   'element_click',
   'element_visible',
+  'text_visible',
+  'click_text',
   'manual',
 ]);
 

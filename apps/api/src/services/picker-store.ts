@@ -1,16 +1,18 @@
 import crypto from 'node:crypto';
+import type { PickerPurpose, PickerRichPayload } from '@utest/shared';
 import { pool } from '../db/index.js';
 
 export interface PickerSessionEntry {
   token: string;
   studyId: string;
   userId: string;
-  purpose: 'success_target' | 'guardrail_selector';
+  purpose: PickerPurpose;
   status: 'pending' | 'picked';
   selector?: string;
   pageUrl?: string;
   elementTag?: string;
   elementText?: string;
+  payload?: PickerRichPayload;
   expiresAt: number;
 }
 
@@ -24,6 +26,7 @@ interface PickerRow {
   page_url: string | null;
   element_tag: string | null;
   element_text: string | null;
+  payload_json: string | null;
   expires_at: Date | string;
 }
 
@@ -33,7 +36,8 @@ let tableReady: Promise<void> | null = null;
 function ensurePickerTable(): Promise<void> {
   if (!tableReady) {
     tableReady = pool
-      .query(`
+      .query(
+        `
         CREATE TABLE IF NOT EXISTS _utest_picker_sessions (
           token TEXT PRIMARY KEY,
           study_id TEXT NOT NULL,
@@ -44,9 +48,13 @@ function ensurePickerTable(): Promise<void> {
           page_url TEXT,
           element_tag TEXT,
           element_text TEXT,
+          payload_json TEXT,
           expires_at TIMESTAMPTZ NOT NULL
-        )
-      `)
+        );
+        ALTER TABLE _utest_picker_sessions
+          ADD COLUMN IF NOT EXISTS payload_json TEXT;
+      `,
+      )
       .then(() => undefined)
       .catch((err) => {
         tableReady = null;
@@ -57,16 +65,25 @@ function ensurePickerTable(): Promise<void> {
 }
 
 function rowToEntry(row: PickerRow): PickerSessionEntry {
+  let parsedPayload: PickerRichPayload | undefined;
+  if (row.payload_json) {
+    try {
+      parsedPayload = JSON.parse(row.payload_json) as PickerRichPayload;
+    } catch {
+      parsedPayload = undefined;
+    }
+  }
   return {
     token: row.token,
     studyId: row.study_id,
     userId: row.user_id,
-    purpose: row.purpose as PickerSessionEntry['purpose'],
+    purpose: row.purpose as PickerPurpose,
     status: row.status as PickerSessionEntry['status'],
     ...(row.selector !== null ? { selector: row.selector } : {}),
     ...(row.page_url !== null ? { pageUrl: row.page_url } : {}),
     ...(row.element_tag !== null ? { elementTag: row.element_tag } : {}),
     ...(row.element_text !== null ? { elementText: row.element_text } : {}),
+    ...(parsedPayload !== undefined ? { payload: parsedPayload } : {}),
     expiresAt: new Date(row.expires_at).getTime(),
   };
 }
@@ -78,7 +95,7 @@ async function pruneExpired(): Promise<void> {
 export async function createPickerSession(
   studyId: string,
   userId: string,
-  purpose: 'success_target' | 'guardrail_selector' = 'success_target',
+  purpose: PickerPurpose = 'success_target',
 ): Promise<PickerSessionEntry> {
   await ensurePickerTable();
   await pruneExpired();
@@ -107,7 +124,7 @@ export async function getPickerSession(token: string): Promise<PickerSessionEntr
   await pruneExpired();
 
   const result = await pool.query<PickerRow>(
-    `SELECT token, study_id, user_id, purpose, status, selector, page_url, element_tag, element_text, expires_at
+    `SELECT token, study_id, user_id, purpose, status, selector, page_url, element_tag, element_text, payload_json, expires_at
      FROM _utest_picker_sessions
      WHERE token = $1 AND expires_at > NOW()`,
     [token],
@@ -124,9 +141,12 @@ export async function completePickerSession(
     pageUrl: string;
     elementTag: string;
     elementText: string;
+    payload?: Record<string, unknown>;
   },
 ): Promise<PickerSessionEntry | null> {
   await ensurePickerTable();
+
+  const payloadJson = data.payload ? JSON.stringify(data.payload) : null;
 
   const result = await pool.query<PickerRow>(
     `UPDATE _utest_picker_sessions
@@ -134,10 +154,11 @@ export async function completePickerSession(
          selector = $2,
          page_url = $3,
          element_tag = $4,
-         element_text = $5
+         element_text = $5,
+         payload_json = $6
      WHERE token = $1 AND expires_at > NOW()
-     RETURNING token, study_id, user_id, purpose, status, selector, page_url, element_tag, element_text, expires_at`,
-    [token, data.selector, data.pageUrl, data.elementTag, data.elementText],
+     RETURNING token, study_id, user_id, purpose, status, selector, page_url, element_tag, element_text, payload_json, expires_at`,
+    [token, data.selector, data.pageUrl, data.elementTag, data.elementText, payloadJson],
   );
 
   const row = result.rows[0];

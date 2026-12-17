@@ -1,4 +1,4 @@
-import type { ViewportBucket } from '../types/index.js';
+import type { MissionSuccessType, ViewportBucket } from '../types/index.js';
 
 export function normalizeUrl(rawUrl: string): string {
   try {
@@ -15,6 +15,35 @@ export function normalizeUrl(rawUrl: string): string {
     }
     return stripped.startsWith('/') ? stripped : `/${stripped}`;
   }
+}
+
+export function detectStartSuccessConflict(
+  startUrl: string,
+  successType: MissionSuccessType,
+  successValue: string,
+): string | null {
+  const val = successValue.trim();
+  if (!val) return null;
+
+  const normStart = normalizeUrl(startUrl);
+  if (successType === 'url_exact') {
+    if (normStart === normalizeUrl(val)) {
+      return 'URL Mulai persis sama dengan Target Sukses — task bisa selesai dalam 0 detik.';
+    }
+  } else if (successType === 'url_contains') {
+    if (normStart.includes(val) || startUrl.trim().includes(val)) {
+      return 'URL Mulai langsung cocok dengan Target Sukses — task bisa selesai dalam 0 detik.';
+    }
+  } else if (successType === 'url_regex') {
+    try {
+      if (new RegExp(val).test(startUrl.trim()) || new RegExp(val).test(normStart)) {
+        return 'URL Mulai langsung cocok dengan pola Regex Target Sukses.';
+      }
+    } catch {
+      return 'Pola Regex Target Sukses tidak valid.';
+    }
+  }
+  return null;
 }
 
 export function getViewportBucket(width: number): ViewportBucket {

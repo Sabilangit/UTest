@@ -53,3 +53,27 @@ export async function checkDbConnection(): Promise<boolean> {
     return false;
   }
 }
+
+let missionEnumReady: Promise<void> | null = null;
+
+/**
+ * Runtime safeguard to ensure new mission_success_type enum values exist even
+ * before a manual migration run (idempotent, cached once per process).
+ */
+export function ensureMissionEnumValues(): Promise<void> {
+  if (!missionEnumReady) {
+    missionEnumReady = (async () => {
+      try {
+        await pool.query(
+          `ALTER TYPE "public"."mission_success_type" ADD VALUE IF NOT EXISTS 'text_visible'`,
+        );
+        await pool.query(
+          `ALTER TYPE "public"."mission_success_type" ADD VALUE IF NOT EXISTS 'click_text'`,
+        );
+      } catch {
+        // Ignore if already present or DB user lacks ALTER TYPE privilege
+      }
+    })();
+  }
+  return missionEnumReady;
+}

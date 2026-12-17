@@ -6,6 +6,7 @@ import {
   getViewportBucket,
   missionHintSchema,
   missionStateSchema,
+  normalizeGuardrailConfig,
   pickerSelectSchema,
   startSessionSchema,
   submitSurveySchema,
@@ -70,10 +71,11 @@ publicRunnerRoutes.post('/picker/select', async (c) => {
   }
 
   const updated = await completePickerSession(parsed.data.pickerToken, {
-    selector: parsed.data.selector,
+    selector: parsed.data.selector || '',
     pageUrl: parsed.data.pageUrl,
     elementTag: parsed.data.elementTag,
     elementText: parsed.data.elementText,
+    payload: parsed.data.payload,
   });
 
   if (!updated) {
@@ -170,10 +172,11 @@ publicRunnerRoutes.post('/sessions', async (c) => {
   }
 
   const firstMission = studyMissions[0];
-  const buildRedirect = (token: string, isPreview: boolean) => {
-    const target = firstMission.startUrl.startsWith('http')
-      ? new URL(firstMission.startUrl)
-      : new URL(firstMission.startUrl, study.baseUrl);
+  const buildRedirect = (token: string, isPreview: boolean, missionIdx = 0) => {
+    const startMission = studyMissions[missionIdx] ?? firstMission;
+    const target = startMission.startUrl.startsWith('http')
+      ? new URL(startMission.startUrl)
+      : new URL(startMission.startUrl, study.baseUrl);
     target.searchParams.set('utest_session', token);
     if (isPreview) target.searchParams.set('utest_preview', '1');
     return target.toString();
@@ -196,7 +199,7 @@ publicRunnerRoutes.post('/sessions', async (c) => {
     return c.json({
       sessionToken: prevSession.sessionToken,
       isPreview: true,
-      redirectUrl: buildRedirect(prevSession.sessionToken, true),
+      redirectUrl: buildRedirect(prevSession.sessionToken, true, prevSession.currentMissionIndex),
     });
   }
 
@@ -322,6 +325,7 @@ publicRunnerRoutes.get('/runner/config', async (c) => {
     sessionToken: session.sessionToken,
     status: session.status,
     currentMissionIndex: session.currentMissionIndex,
+    baseUrl: study.baseUrl,
     enableClickTracking: study.enableClickTracking,
     enableSessionReplay: study.enableSessionReplay,
     enableSus: study.enableSus,
@@ -332,7 +336,10 @@ publicRunnerRoutes.get('/runner/config', async (c) => {
       password: study.demoAccountPassword,
       note: study.demoAccountNote,
     },
-    missions: studyMissions,
+    missions: studyMissions.map((m) => ({
+      ...m,
+      guardrailConfig: normalizeGuardrailConfig(m.guardrailConfig),
+    })),
     usedHint,
     hintSource,
     returnUrl: `${appBase}${returnPath}`,

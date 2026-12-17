@@ -6,6 +6,9 @@ import {
   buildAutoIssueFlags,
   generateNarrativeSummary,
   normalizeUrl,
+  detectStartSuccessConflict,
+  parseCopyableTokens,
+  normalizeGuardrailConfig,
   getViewportBucket,
 } from '../index.js';
 
@@ -143,5 +146,40 @@ describe('URL & Viewport helpers', () => {
     assert.equal(getViewportBucket(375), 'mobile');
     assert.equal(getViewportBucket(768), 'tablet');
     assert.equal(getViewportBucket(1280), 'desktop');
+  });
+
+  it('detects startUrl vs successValue conflicts', () => {
+    assert.ok(detectStartSuccessConflict('/', 'url_contains', '/'));
+    assert.ok(detectStartSuccessConflict('/checkout/', 'url_exact', '/checkout'));
+    assert.equal(detectStartSuccessConflict('/login', 'url_contains', '/products'), null);
+    assert.ok(detectStartSuccessConflict('/products', 'url_regex', '^/prod'));
+    assert.equal(detectStartSuccessConflict('/login', 'element_click', '.btn'), null);
+  });
+});
+
+describe('Copyable tokens & guardrail normalization', () => {
+  it('parses inline backtick spans into copyable tokens', () => {
+    assert.deepEqual(parseCopyableTokens('Masukkan kode `HEMAT20` lalu klik `Bayar`.'), [
+      { type: 'text', value: 'Masukkan kode ' },
+      { type: 'copy', value: 'HEMAT20' },
+      { type: 'text', value: ' lalu klik ' },
+      { type: 'copy', value: 'Bayar' },
+      { type: 'text', value: '.' },
+    ]);
+    assert.deepEqual(parseCopyableTokens('Teks biasa tanpa backtick'), [
+      { type: 'text', value: 'Teks biasa tanpa backtick' },
+    ]);
+  });
+
+  it('normalizes legacy guardrail configs safely', () => {
+    const normalized = normalizeGuardrailConfig({
+      smartFrictionEnabled: true,
+      deadClickThreshold: 3,
+    });
+    assert.equal(normalized.smartFrictionEnabled, true);
+    assert.equal(normalized.deadClickThreshold, 3);
+    assert.equal(normalized.idleHintSeconds, 0);
+    assert.equal(normalized.autoNavigateStartUrl, true);
+    assert.deepEqual(normalized.checkpoints, []);
   });
 });

@@ -1,5 +1,21 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronUp, Copy, KeyRound, Lightbulb, ArrowDownLeft, ArrowDownRight } from 'lucide-react';
+import {
+  normalizeGuardrailConfig,
+  parseCopyableTokens,
+  type MissionGuardrailConfig,
+  type MissionSuccessType,
+} from '@utest/shared';
+import {
+  ArrowDownLeft,
+  ArrowDownRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Crosshair,
+  KeyRound,
+  Lightbulb,
+} from 'lucide-react';
 
 interface MissionBarPreviewProps {
   orderIndex: number;
@@ -12,7 +28,42 @@ interface MissionBarPreviewProps {
   demoAccountLabel: string;
   demoAccountEmail: string;
   demoAccountPassword: string;
+  demoAccountNote?: string;
+  guardrailConfig?: MissionGuardrailConfig;
+  successType?: MissionSuccessType;
   onCopyDemo?: (label: string) => void;
+}
+
+function RichPreviewText({
+  text,
+  onCopy,
+}: {
+  text: string;
+  onCopy: (value: string) => void;
+}) {
+  const tokens = parseCopyableTokens(text);
+  return (
+    <>
+      {tokens.map((tok, idx) =>
+        tok.type === 'text' ? (
+          <span key={idx}>{tok.value}</span>
+        ) : (
+          <button
+            key={idx}
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(tok.value);
+              onCopy(tok.value);
+            }}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-zinc-100 border border-zinc-300 font-mono text-[11px] text-zinc-900 hover:bg-zinc-200 cursor-pointer"
+          >
+            {tok.value}
+            <Copy className="w-2.5 h-2.5 text-zinc-500" />
+          </button>
+        ),
+      )}
+    </>
+  );
 }
 
 export function MissionBarPreview({
@@ -26,25 +77,44 @@ export function MissionBarPreview({
   demoAccountLabel,
   demoAccountEmail,
   demoAccountPassword,
+  demoAccountNote = '',
+  guardrailConfig,
+  successType,
   onCopyDemo,
 }: MissionBarPreviewProps) {
   const [ctxOpen, setCtxOpen] = useState(true);
   const [hintOpen, setHintOpen] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
+  const [copiedField, setCopiedField] = useState<'email' | 'pass' | null>(null);
   const [corner, setCorner] = useState<'bottom-right' | 'bottom-left'>('bottom-right');
+
+  const cfg = normalizeGuardrailConfig(guardrailConfig);
+  const showHintButton = hintText.trim() !== '' || cfg.visualHintEnabled;
+
+  const handleCopy = (field: 'email' | 'pass', value: string, msg: string) => {
+    navigator.clipboard?.writeText(value);
+    setCopiedField(field);
+    setTimeout(() => setCopiedField(null), 1500);
+    onCopyDemo?.(msg);
+  };
 
   return (
     <div className="bg-zinc-100 border border-zinc-200 rounded-lg p-4 space-y-3">
       <div className="flex items-center justify-between text-xs text-zinc-500">
-        <span className="font-medium text-zinc-700">Live Preview Mission Bar</span>
+        <div className="flex items-center gap-2">
+          <span className="font-medium text-zinc-700">Live Preview Mission Bar</span>
+          {cfg.showBriefingBeforeStart && (
+            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-700">
+              Briefing aktif
+            </span>
+          )}
+        </div>
         <span className="tabular-nums">
           Posisi: {corner === 'bottom-right' ? 'Kanan Bawah' : 'Kiri Bawah'}
         </span>
       </div>
 
-      <div
-        className={`flex ${corner === 'bottom-right' ? 'justify-end' : 'justify-start'}`}
-      >
+      <div className={`flex ${corner === 'bottom-right' ? 'justify-end' : 'justify-start'}`}>
         <div className="w-full max-w-[360px] bg-white border border-zinc-200 rounded-lg overflow-hidden text-zinc-900">
           {/* Header */}
           <div className="px-3.5 py-2.5 border-b border-zinc-200 flex items-center justify-between bg-white">
@@ -99,7 +169,10 @@ export function MissionBarPreview({
               </div>
               {ctxOpen && (
                 <p className="mt-1 text-xs text-zinc-600 leading-relaxed whitespace-pre-line">
-                  {contextText}
+                  <RichPreviewText
+                    text={contextText}
+                    onCopy={(v) => onCopyDemo?.(`Teks disalin: ${v}`)}
+                  />
                 </p>
               )}
             </div>
@@ -108,12 +181,37 @@ export function MissionBarPreview({
           {/* Instruksi Utama */}
           <div className="px-3.5 py-3 space-y-2.5">
             <p className="text-sm font-medium text-zinc-900 leading-snug">
-              {instruction || 'Tulis instruksi tugas untuk responden...'}
+              {instruction ? (
+                <RichPreviewText
+                  text={instruction}
+                  onCopy={(v) => onCopyDemo?.(`Teks disalin: ${v}`)}
+                />
+              ) : (
+                'Tulis instruksi tugas untuk responden...'
+              )}
             </p>
+
+            {/* Checkpoints Preview */}
+            {cfg.checkpoints.length > 0 && (
+              <div className="bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-1.5 space-y-1">
+                {cfg.checkpoints.map((cp) => (
+                  <div key={cp.id} className="flex items-center gap-1.5 text-[11px] text-zinc-600">
+                    <span>○</span>
+                    <span className="truncate">{cp.label}</span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Action Pills */}
             <div className="flex flex-wrap items-center gap-2">
-              {hintText.trim() !== '' && (
+              {successType === 'manual' && (
+                <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-zinc-900 text-white">
+                  Selesai
+                </span>
+              )}
+
+              {showHintButton && (
                 <button
                   type="button"
                   onClick={() => setHintOpen((v) => !v)}
@@ -147,44 +245,69 @@ export function MissionBarPreview({
                 type="button"
                 className="ml-auto text-xs text-zinc-400 hover:text-zinc-700 cursor-default"
               >
-                Menyerah
+                Lewati
               </button>
             </div>
 
-            {hintOpen && hintText.trim() !== '' && (
-              <div className="bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-xs text-amber-800">
-                {hintText}
+            {hintOpen && showHintButton && (
+              <div className="bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-xs text-amber-800 space-y-1.5">
+                <div>{hintText || 'Perhatikan tombol atau menu utama di halaman ini.'}</div>
+                {cfg.visualHintEnabled && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-amber-300 text-[11px] font-medium text-amber-800">
+                    <Crosshair className="w-3 h-3" />
+                    Tunjukkan Lokasi
+                  </span>
+                )}
               </div>
             )}
 
             {demoOpen && demoAccountEnabled && (
               <div className="bg-zinc-50 border border-zinc-200 rounded-md px-3 py-2 text-xs space-y-1.5">
+                {demoAccountNote && (
+                  <p className="text-[11px] text-zinc-500">{demoAccountNote}</p>
+                )}
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-zinc-500">Email</span>
                   <button
                     type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(demoAccountEmail);
-                      onCopyDemo?.('Email demo disalin');
-                    }}
-                    className="inline-flex items-center gap-1 font-mono text-zinc-900 hover:underline cursor-pointer"
+                    onClick={() => handleCopy('email', demoAccountEmail, 'Email demo disalin')}
+                    className={`inline-flex items-center gap-1 font-mono hover:underline cursor-pointer ${
+                      copiedField === 'email' ? 'text-emerald-700' : 'text-zinc-900'
+                    }`}
                   >
-                    {demoAccountEmail || '—'}
-                    <Copy className="w-3 h-3 text-zinc-400" />
+                    {copiedField === 'email' ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        Tersalin
+                      </>
+                    ) : (
+                      <>
+                        {demoAccountEmail || '—'}
+                        <Copy className="w-3 h-3 text-zinc-400" />
+                      </>
+                    )}
                   </button>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-zinc-500">Password</span>
                   <button
                     type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(demoAccountPassword);
-                      onCopyDemo?.('Password demo disalin');
-                    }}
-                    className="inline-flex items-center gap-1 font-mono text-zinc-900 hover:underline cursor-pointer"
+                    onClick={() => handleCopy('pass', demoAccountPassword, 'Password demo disalin')}
+                    className={`inline-flex items-center gap-1 font-mono hover:underline cursor-pointer ${
+                      copiedField === 'pass' ? 'text-emerald-700' : 'text-zinc-900'
+                    }`}
                   >
-                    {demoAccountPassword || '—'}
-                    <Copy className="w-3 h-3 text-zinc-400" />
+                    {copiedField === 'pass' ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        Tersalin
+                      </>
+                    ) : (
+                      <>
+                        {demoAccountPassword || '—'}
+                        <Copy className="w-3 h-3 text-zinc-400" />
+                      </>
+                    )}
                   </button>
                 </div>
               </div>

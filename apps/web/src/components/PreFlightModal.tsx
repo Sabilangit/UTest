@@ -1,3 +1,4 @@
+import { detectStartSuccessConflict } from '@utest/shared';
 import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
 import type { StudyDetail } from '../api/client.js';
 
@@ -24,6 +25,9 @@ export function PreFlightModal({
       m.startUrl.trim() !== '' &&
       (m.successType === 'manual' || m.successValue.trim() !== ''),
   );
+  const conflictTasks = study.missions.filter((m) =>
+    Boolean(detectStartSuccessConflict(m.startUrl, m.successType, m.successValue)),
+  );
 
   const checks = [
     {
@@ -35,6 +39,14 @@ export function PreFlightModal({
       label: 'URL mulai & target sukses terisi',
       ok: hasMissions && missionsValid,
       required: true,
+    },
+    {
+      label:
+        conflictTasks.length === 0
+          ? 'URL mulai tidak bentrok dengan target sukses'
+          : `Konflik target pada: ${conflictTasks.map((m) => `Task ${m.orderIndex}`).join(', ')}`,
+      ok: conflictTasks.length === 0,
+      required: false,
     },
     {
       label: 'Snippet tracker terverifikasi',

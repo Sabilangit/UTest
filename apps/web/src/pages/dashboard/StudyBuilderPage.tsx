@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
   Check,
+  ChevronDown,
+  CopyPlus,
   Crosshair,
   Eye,
   Play,
@@ -16,10 +19,18 @@ import {
 import {
   DEFAULT_GUARDRAIL_CONFIG,
   SUS_QUESTIONS_ID,
+  TASK_PRESETS,
+  detectStartSuccessConflict,
+  normalizeGuardrailConfig,
+  type CheckpointType,
+  type MissionCheckpoint,
   type MissionSuccessType,
+  type PickerPurpose,
+  type PickerRichPayload,
   type ProfileFieldDef,
   type StudyStatus,
   type SurveyQuestionType,
+  type TaskPresetDef,
 } from '@utest/shared';
 import {
   apiFetch,
@@ -53,7 +64,16 @@ const SUCCESS_TYPE_LABELS: { value: MissionSuccessType; label: string }[] = [
   { value: 'url_regex', label: 'URL Regex' },
   { value: 'element_click', label: 'Klik Elemen' },
   { value: 'element_visible', label: 'Elemen Muncul' },
+  { value: 'text_visible', label: 'Teks Muncul di Layar' },
+  { value: 'click_text', label: 'Klik Tombol Berteks' },
   { value: 'manual', label: 'Tombol Selesai Manual' },
+];
+
+const CHECKPOINT_TYPE_LABELS: { value: CheckpointType; label: string }[] = [
+  { value: 'url_contains', label: 'URL Mengandung' },
+  { value: 'element_click', label: 'Klik Elemen' },
+  { value: 'element_visible', label: 'Elemen Muncul' },
+  { value: 'text_visible', label: 'Teks Muncul' },
 ];
 
 export function StudyBuilderPage({ user }: { user: AuthUser }) {
@@ -66,6 +86,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
   const [preFlightOpen, setPreFlightOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
 
   // Local editable drafts
   const [studyDraft, setStudyDraft] = useState<StudyDetail | null>(null);
@@ -80,7 +101,8 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
   // Visual Picker polling
   const [pickerState, setPickerState] = useState<{
     token: string;
-    purpose: 'success_target' | 'guardrail_selector';
+    purpose: PickerPurpose;
+    checkpointId?: string;
   } | null>(null);
   const pickerIntervalRef = useRef<number | null>(null);
 
@@ -116,7 +138,10 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
       }
       if (!missionDirty) {
         const found = missions.find((m) => m.id === targetId) ?? missions[0];
-        setMissionDraft(found);
+        setMissionDraft({
+          ...found,
+          guardrailConfig: normalizeGuardrailConfig(found.guardrailConfig),
+        });
       }
     } else {
       setSelectedMissionId(null);
@@ -131,33 +156,54 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
         const res = await apiFetch<{
           status: 'pending' | 'picked';
           selector?: string;
+          pageUrl?: string;
+          payload?: PickerRichPayload;
         }>(`/api/studies/${studyId}/picker-session/${pickerState.token}`);
-        if (res.status === 'picked' && res.selector) {
-          const pickedSelector = res.selector;
-          if (pickerState.purpose === 'success_target') {
-            setMissionDraft((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    successType:
-                      prev.successType === 'element_visible' ||
-                      prev.successType === 'element_click'
-                        ? prev.successType
-                        : 'element_click',
-                    successValue: pickedSelector,
-                  }
-                : prev,
-            );
+        if (res.status === 'picked') {
+          const pickedSelector = res.selector || '';
+          const payload = res.payload;
+          const purpose = pickerState.purpose;
+
+          if (purpose === 'start_url') {
+            const nextUrl = res.pageUrl || pickedSelector || '/';
+            setMissionDraft((prev) => (prev ? { ...prev, startUrl: nextUrl } : prev));
             setMissionDirty(true);
-            toast(`Target dipilih: ${pickedSelector}`);
-          } else {
+            toast(`URL Mulai dipilih: ${nextUrl}`);
+          } else if (purpose === 'success_target') {
             setMissionDraft((prev) => {
               if (!prev) return prev;
-              const cfg = prev.guardrailConfig;
+              const nextType: MissionSuccessType =
+                payload?.suggestedSuccessType ??
+                (prev.successType === 'element_visible' ||
+                prev.successType === 'element_click' ||
+                prev.successType === 'click_text' ||
+                prev.successType === 'text_visible'
+                  ? prev.successType
+                  : payload?.mode === 'url'
+                    ? 'url_contains'
+                    : 'element_click');
+              return {
+                ...prev,
+                successType: nextType,
+                successValue: pickedSelector,
+              };
+            });
+            setMissionDirty(true);
+            toast(`Target dipilih: ${pickedSelector}`);
+          } else if (purpose === 'guardrail_selector') {
+            const incoming =
+              payload?.selectors && payload.selectors.length > 0
+                ? payload.selectors
+                : pickedSelector
+                  ? [pickedSelector]
+                  : [];
+            setMissionDraft((prev) => {
+              if (!prev) return prev;
+              const cfg = normalizeGuardrailConfig(prev.guardrailConfig);
               const list =
                 cfg.strictGuardMode === 'block_list'
-                  ? [...new Set([...cfg.blockedSelectors, pickedSelector])]
-                  : [...new Set([...cfg.allowedSelectors, pickedSelector])];
+                  ? [...new Set([...cfg.blockedSelectors, ...incoming])]
+                  : [...new Set([...cfg.allowedSelectors, ...incoming])];
               return {
                 ...prev,
                 guardrailConfig:
@@ -167,8 +213,83 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
               };
             });
             setMissionDirty(true);
-            toast(`Selector Guardrail ditambahkan: ${pickedSelector}`);
+            toast(`${incoming.length} selector Guardrail ditambahkan`);
+          } else if (purpose === 'allowed_urls') {
+            const incomingUrls =
+              payload?.urls && payload.urls.length > 0
+                ? payload.urls
+                : res.pageUrl
+                  ? [res.pageUrl]
+                  : [];
+            setMissionDraft((prev) => {
+              if (!prev) return prev;
+              const cfg = normalizeGuardrailConfig(prev.guardrailConfig);
+              return {
+                ...prev,
+                guardrailConfig: {
+                  ...cfg,
+                  offPathGuardEnabled: true,
+                  allowedUrlPatterns: [...new Set([...cfg.allowedUrlPatterns, ...incomingUrls])],
+                },
+              };
+            });
+            setMissionDirty(true);
+            toast(`${incomingUrls.length} pola URL ditambahkan`);
+          } else if (purpose === 'visual_hint_selector') {
+            setMissionDraft((prev) => {
+              if (!prev) return prev;
+              const cfg = normalizeGuardrailConfig(prev.guardrailConfig);
+              return {
+                ...prev,
+                guardrailConfig: {
+                  ...cfg,
+                  visualHintEnabled: true,
+                  visualHintSelector: pickedSelector,
+                },
+              };
+            });
+            setMissionDirty(true);
+            toast(`Selector sorotan dipilih: ${pickedSelector}`);
+          } else if (purpose === 'checkpoint_target' && pickerState.checkpointId) {
+            const cpId = pickerState.checkpointId;
+            setMissionDraft((prev) => {
+              if (!prev) return prev;
+              const cfg = normalizeGuardrailConfig(prev.guardrailConfig);
+              return {
+                ...prev,
+                guardrailConfig: {
+                  ...cfg,
+                  checkpoints: cfg.checkpoints.map((cp) =>
+                    cp.id === cpId ? { ...cp, value: pickedSelector } : cp,
+                  ),
+                },
+              };
+            });
+            setMissionDirty(true);
+            toast(`Target checkpoint dipilih: ${pickedSelector}`);
+          } else if (purpose === 'record_flow' && payload?.recordedFlow) {
+            const flow = payload.recordedFlow;
+            setMissionDraft((prev) => {
+              if (!prev) return prev;
+              const cfg = normalizeGuardrailConfig(prev.guardrailConfig);
+              const mergedPatterns = [
+                ...new Set([...cfg.allowedUrlPatterns, ...flow.allowedUrlPatterns]),
+              ];
+              return {
+                ...prev,
+                startUrl: flow.startUrl,
+                successType: flow.successType,
+                successValue: flow.successValue,
+                guardrailConfig: {
+                  ...cfg,
+                  allowedUrlPatterns: mergedPatterns,
+                },
+              };
+            });
+            setMissionDirty(true);
+            toast('Alur task berhasil direkam ke editor!');
           }
+
           setPickerState(null);
         }
       } catch {
@@ -262,27 +383,62 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
   });
 
   const addMissionMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (preset?: TaskPresetDef) =>
       apiFetch<{ mission: MissionItem }>(`/api/studies/${studyId}/missions`, {
         method: 'POST',
-        body: JSON.stringify({
-          title: `Task ${(studyDraft?.missions.length ?? 0) + 1}`,
-          contextText: '',
-          instruction: 'Jelaskan langkah yang perlu dilakukan responden.',
-          hintText: '',
-          guardrailConfig: DEFAULT_GUARDRAIL_CONFIG,
-          startUrl: '/',
-          successType: 'url_contains',
-          successValue: '/',
-        }),
+        body: JSON.stringify(
+          preset
+            ? {
+                title: preset.title,
+                contextText: preset.contextText,
+                instruction: preset.instruction,
+                hintText: preset.hintText,
+                guardrailConfig: preset.guardrailConfig,
+                startUrl: preset.startUrl,
+                successType: preset.successType,
+                successValue: preset.successValue,
+              }
+            : {
+                title: `Task ${(studyDraft?.missions.length ?? 0) + 1}`,
+                contextText: '',
+                instruction: 'Jelaskan langkah yang perlu dilakukan responden.',
+                hintText: '',
+                guardrailConfig: DEFAULT_GUARDRAIL_CONFIG,
+                startUrl: '/',
+                successType: 'url_contains',
+                successValue: '/',
+              },
+        ),
+      }),
+    onSuccess: (res) => {
+      setMissionDirty(false);
+      setPresetMenuOpen(false);
+      setSelectedMissionId(res.mission.id);
+      setMissionDraft({
+        ...res.mission,
+        guardrailConfig: normalizeGuardrailConfig(res.mission.guardrailConfig),
+      });
+      queryClient.invalidateQueries({ queryKey: ['study', studyId] });
+      toast('Task baru ditambahkan');
+    },
+  });
+
+  const duplicateMissionMutation = useMutation({
+    mutationFn: (missionId: string) =>
+      apiFetch<{ mission: MissionItem }>(`/api/studies/${studyId}/missions/${missionId}/duplicate`, {
+        method: 'POST',
       }),
     onSuccess: (res) => {
       setMissionDirty(false);
       setSelectedMissionId(res.mission.id);
-      setMissionDraft(res.mission);
+      setMissionDraft({
+        ...res.mission,
+        guardrailConfig: normalizeGuardrailConfig(res.mission.guardrailConfig),
+      });
       queryClient.invalidateQueries({ queryKey: ['study', studyId] });
-      toast('Task baru ditambahkan');
+      toast('Task berhasil diduplikasi');
     },
+    onError: () => toast('Gagal menduplikasi task', 'error'),
   });
 
   const deleteMissionMutation = useMutation({
@@ -323,24 +479,55 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
     },
   });
 
-  const startVisualPicker = async (purpose: 'success_target' | 'guardrail_selector') => {
+  const startVisualPicker = async (
+    purpose: PickerPurpose,
+    checkpointId?: string,
+  ) => {
     if (!missionDraft || !studyDraft) return;
     try {
+      const targetUrl =
+        purpose === 'start_url' || purpose === 'record_flow'
+          ? studyDraft.baseUrl
+          : missionDraft.startUrl || studyDraft.baseUrl;
       const res = await apiFetch<{ pickerToken: string; pickerUrl: string }>(
         `/api/studies/${studyId}/picker-session`,
         {
           method: 'POST',
           body: JSON.stringify({
-            targetUrl: missionDraft.startUrl || studyDraft.baseUrl,
+            targetUrl,
             purpose,
           }),
         },
       );
       window.open(res.pickerUrl, '_blank', 'noopener');
-      setPickerState({ token: res.pickerToken, purpose });
-      toast('Klik elemen target di tab web target yang baru dibuka', 'info');
+      setPickerState({ token: res.pickerToken, purpose, checkpointId });
+      toast(
+        purpose === 'record_flow'
+          ? 'Klik "Mulai Rekam" di tab web target untuk merekam alur'
+          : 'Lanjutkan pemilihan di tab web target yang baru dibuka',
+        'info',
+      );
     } catch {
       toast('Gagal memulai Visual Picker', 'error');
+    }
+  };
+
+  const handleTestSingleMission = async () => {
+    if (!missionDraft) return;
+    try {
+      if (missionDirty) {
+        await saveMissionMutation.mutateAsync(missionDraft);
+      }
+      const res = await apiFetch<{ welcomePreviewUrl: string; directTargetUrl?: string }>(
+        `/api/studies/${studyId}/preview`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ missionId: missionDraft.id }),
+        },
+      );
+      window.open(res.directTargetUrl || res.welcomePreviewUrl, '_blank', 'noopener');
+    } catch {
+      toast('Gagal membuka Uji Task Ini', 'error');
     }
   };
 
@@ -360,7 +547,12 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
     if (data?.study) {
       setStudyDraft(data.study);
       const found = data.study.missions.find((m) => m.id === selectedMissionId);
-      if (found) setMissionDraft(found);
+      if (found) {
+        setMissionDraft({
+          ...found,
+          guardrailConfig: normalizeGuardrailConfig(found.guardrailConfig),
+        });
+      }
       setQuestionsDraft(
         data.study.surveyQuestions.map((q) => ({
           questionType: q.questionType,
@@ -691,25 +883,39 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                   Tampilkan Akun Demo di Mission Bar
                 </label>
                 {studyDraft.demoAccountEnabled && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs text-zinc-600 mb-1">Email Demo</label>
-                      <input
-                        type="text"
-                        value={studyDraft.demoAccountEmail}
-                        onChange={(e) => updateStudyField('demoAccountEmail', e.target.value)}
-                        placeholder="user@demo.local"
-                        className="w-full px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md"
-                      />
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs text-zinc-600 mb-1">Email Demo</label>
+                        <input
+                          type="text"
+                          value={studyDraft.demoAccountEmail}
+                          onChange={(e) => updateStudyField('demoAccountEmail', e.target.value)}
+                          placeholder="user@demo.local"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-zinc-600 mb-1">Password Demo</label>
+                        <input
+                          type="text"
+                          value={studyDraft.demoAccountPassword}
+                          onChange={(e) => updateStudyField('demoAccountPassword', e.target.value)}
+                          placeholder="Demo123!"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md"
+                        />
+                      </div>
                     </div>
                     <div>
-                      <label className="block text-xs text-zinc-600 mb-1">Password Demo</label>
+                      <label className="block text-xs text-zinc-600 mb-1">
+                        Catatan Akun Demo (Opsional)
+                      </label>
                       <input
                         type="text"
-                        value={studyDraft.demoAccountPassword}
-                        onChange={(e) => updateStudyField('demoAccountPassword', e.target.value)}
-                        placeholder="Demo123!"
-                        className="w-full px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md"
+                        value={studyDraft.demoAccountNote}
+                        onChange={(e) => updateStudyField('demoAccountNote', e.target.value)}
+                        placeholder="Gunakan akun ini untuk masuk pada Task 1."
+                        className="w-full px-2.5 py-1.5 text-xs border border-zinc-200 rounded-md"
                       />
                     </div>
                   </div>
@@ -802,6 +1008,9 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                   demoAccountLabel={studyDraft.demoAccountLabel}
                   demoAccountEmail={studyDraft.demoAccountEmail}
                   demoAccountPassword={studyDraft.demoAccountPassword}
+                  demoAccountNote={studyDraft.demoAccountNote}
+                  guardrailConfig={missionDraft.guardrailConfig}
+                  successType={missionDraft.successType}
                   onCopyDemo={(msg) => toast(msg)}
                 />
               </div>
@@ -830,7 +1039,10 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                               saveMissionMutation.mutate(missionDraft);
                             }
                             setSelectedMissionId(m.id);
-                            setMissionDraft(m);
+                            setMissionDraft({
+                              ...m,
+                              guardrailConfig: normalizeGuardrailConfig(m.guardrailConfig),
+                            });
                             setMissionDirty(false);
                           }}
                           className="px-2.5 py-1.5 font-medium cursor-pointer"
@@ -865,33 +1077,86 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
 
                   <button
                     type="button"
-                    onClick={() => addMissionMutation.mutate()}
+                    onClick={() => addMissionMutation.mutate(undefined)}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-dashed border-zinc-300 text-zinc-700 hover:bg-zinc-50 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Tambah Task
                   </button>
+
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setPresetMenuOpen((v) => !v)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                    >
+                      Dari Template
+                      <ChevronDown className="w-3 h-3" />
+                    </button>
+                    {presetMenuOpen && (
+                      <div className="absolute left-0 mt-1 w-52 bg-white border border-zinc-200 rounded-md py-1 z-20 shadow-sm">
+                        {TASK_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => addMissionMutation.mutate(preset)}
+                            className="w-full text-left px-3 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {missionDraft ? (
                   <>
                     <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <h2 className="text-sm font-semibold text-zinc-900">
                           Detail Task {missionDraft.orderIndex}
                         </h2>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (window.confirm(`Hapus "${missionDraft.title}"?`)) {
-                              deleteMissionMutation.mutate(missionDraft.id);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-rose-700 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Hapus
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => startVisualPicker('record_flow')}
+                            disabled={pickerState?.purpose === 'record_flow'}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                          >
+                            <span className="w-2 h-2 rounded-full bg-rose-600" />
+                            {pickerState?.purpose === 'record_flow' ? 'Merekam...' : 'Rekam Alur'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleTestSingleMission}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white text-violet-700 hover:bg-violet-50 cursor-pointer"
+                          >
+                            <Play className="w-3 h-3" />
+                            Uji Task Ini
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => duplicateMissionMutation.mutate(missionDraft.id)}
+                            disabled={duplicateMissionMutation.isPending}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                          >
+                            <CopyPlus className="w-3 h-3" />
+                            Duplikat
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm(`Hapus "${missionDraft.title}"?`)) {
+                                deleteMissionMutation.mutate(missionDraft.id);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-rose-700 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Hapus
+                          </button>
+                        </div>
                       </div>
 
                       <div>
@@ -924,6 +1189,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                       <div>
                         <label className="block text-xs font-medium text-zinc-700 mb-1">
                           Instruksi Tugas
+                          <TooltipIcon text="Gunakan `teks` (backtick) agar responden bisa menyalin data uji dengan 1 klik." />
                         </label>
                         <textarea
                           rows={2}
@@ -952,13 +1218,24 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                           <label className="block text-xs font-medium text-zinc-700 mb-1">
                             URL Mulai
                           </label>
-                          <input
-                            type="text"
-                            value={missionDraft.startUrl}
-                            onChange={(e) => updateMissionField('startUrl', e.target.value)}
-                            placeholder="/products"
-                            className="w-full px-3 py-2 text-xs font-mono border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
-                          />
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={missionDraft.startUrl}
+                              onChange={(e) => updateMissionField('startUrl', e.target.value)}
+                              placeholder="/products"
+                              className="flex-1 px-3 py-2 text-xs font-mono border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => startVisualPicker('start_url')}
+                              disabled={pickerState?.purpose === 'start_url'}
+                              className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer shrink-0"
+                            >
+                              <Crosshair className="w-3.5 h-3.5" />
+                              {pickerState?.purpose === 'start_url' ? '...' : 'Pilih'}
+                            </button>
+                          </div>
                         </div>
                         <div>
                           <label className="block text-xs font-medium text-zinc-700 mb-1">
@@ -984,8 +1261,8 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                       </div>
 
                       {missionDraft.successType !== 'manual' && (
-                        <div>
-                          <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        <div className="space-y-1.5">
+                          <label className="block text-xs font-medium text-zinc-700">
                             Target Sukses
                           </label>
                           <div className="flex items-center gap-2">
@@ -996,27 +1273,42 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                 updateMissionField('successValue', e.target.value)
                               }
                               placeholder={
-                                missionDraft.successType.startsWith('element_')
-                                  ? '.toast-cart-success'
-                                  : '/order-confirmed'
+                                missionDraft.successType === 'text_visible'
+                                  ? 'Pesanan berhasil dibuat'
+                                  : missionDraft.successType === 'click_text'
+                                    ? 'Bayar Sekarang'
+                                    : missionDraft.successType.startsWith('element_')
+                                      ? '.toast-cart-success'
+                                      : '/order-confirmed'
                               }
                               className="flex-1 px-3 py-2 text-xs font-mono border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
                             />
-                            {(missionDraft.successType === 'element_click' ||
-                              missionDraft.successType === 'element_visible') && (
-                              <button
-                                type="button"
-                                onClick={() => startVisualPicker('success_target')}
-                                disabled={pickerState?.purpose === 'success_target'}
-                                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer shrink-0"
-                              >
-                                <Crosshair className="w-3.5 h-3.5" />
-                                {pickerState?.purpose === 'success_target'
-                                  ? 'Menunggu...'
-                                  : 'Pilih di Web'}
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => startVisualPicker('success_target')}
+                              disabled={pickerState?.purpose === 'success_target'}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer shrink-0"
+                            >
+                              <Crosshair className="w-3.5 h-3.5" />
+                              {pickerState?.purpose === 'success_target'
+                                ? 'Menunggu...'
+                                : 'Pilih di Web'}
+                            </button>
                           </div>
+                          {(() => {
+                            const conflict = detectStartSuccessConflict(
+                              missionDraft.startUrl,
+                              missionDraft.successType,
+                              missionDraft.successValue,
+                            );
+                            if (!conflict) return null;
+                            return (
+                              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                <span>{conflict}</span>
+                              </div>
+                            );
+                          })()}
                         </div>
                       )}
                     </div>
@@ -1025,8 +1317,185 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                       config={missionDraft.guardrailConfig}
                       onChange={(cfg) => updateMissionField('guardrailConfig', cfg)}
                       onPickSelector={() => startVisualPicker('guardrail_selector')}
+                      onPickAllowedUrls={() => startVisualPicker('allowed_urls')}
                       pickingGuardrail={pickerState?.purpose === 'guardrail_selector'}
+                      pickingUrls={pickerState?.purpose === 'allowed_urls'}
                     />
+
+                    {(() => {
+                      const cfg = normalizeGuardrailConfig(missionDraft.guardrailConfig);
+                      const flowActive =
+                        !cfg.autoNavigateStartUrl ||
+                        cfg.showBriefingBeforeStart ||
+                        cfg.visualHintEnabled ||
+                        cfg.checkpoints.length > 0;
+                      const updateCfg = (patch: Partial<typeof cfg>) =>
+                        updateMissionField('guardrailConfig', { ...cfg, ...patch });
+
+                      return (
+                        <CollapsibleSection
+                          title="Alur & Pengalaman Task"
+                          badge={flowActive ? 'Aktif' : 'Opsional'}
+                          badgeVariant={flowActive ? 'active' : 'optional'}
+                        >
+                          <div className="space-y-3 text-xs text-zinc-700">
+                            <label className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={cfg.autoNavigateStartUrl}
+                                onChange={(e) =>
+                                  updateCfg({ autoNavigateStartUrl: e.target.checked })
+                                }
+                                className="accent-zinc-900"
+                              />
+                              Otomatis buka URL Mulai saat pindah task
+                            </label>
+
+                            <label className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={cfg.showBriefingBeforeStart}
+                                onChange={(e) =>
+                                  updateCfg({ showBriefingBeforeStart: e.target.checked })
+                                }
+                                className="accent-zinc-900"
+                              />
+                              Kartu baca skenario sebelum timer berjalan
+                            </label>
+
+                            <div className="space-y-2">
+                              <label className="flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={cfg.visualHintEnabled}
+                                  onChange={(e) =>
+                                    updateCfg({ visualHintEnabled: e.target.checked })
+                                  }
+                                  className="accent-zinc-900"
+                                />
+                                Visual Spotlight Hint (sorot elemen target)
+                              </label>
+                              {cfg.visualHintEnabled && (
+                                <div className="flex items-center gap-2 pl-5">
+                                  <input
+                                    type="text"
+                                    value={cfg.visualHintSelector}
+                                    onChange={(e) =>
+                                      updateCfg({ visualHintSelector: e.target.value })
+                                    }
+                                    placeholder="Selector sorotan (kosong = ikuti Target Sukses)"
+                                    className="flex-1 px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => startVisualPicker('visual_hint_selector')}
+                                    disabled={pickerState?.purpose === 'visual_hint_selector'}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer shrink-0"
+                                  >
+                                    <Crosshair className="w-3 h-3" />
+                                    Pilih
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="pt-2 border-t border-zinc-100 space-y-2">
+                              <div className="flex items-center justify-between">
+                                <span className="font-medium text-zinc-800">
+                                  Checkpoint / Sub-Langkah ({cfg.checkpoints.length}/5)
+                                </span>
+                                {cfg.checkpoints.length < 5 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextCp: MissionCheckpoint = {
+                                        id: `cp_${Date.now()}`,
+                                        label: `Langkah ${cfg.checkpoints.length + 1}`,
+                                        type: 'url_contains',
+                                        value: '',
+                                      };
+                                      updateCfg({ checkpoints: [...cfg.checkpoints, nextCp] });
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    Tambah
+                                  </button>
+                                )}
+                              </div>
+                              {cfg.checkpoints.map((cp, cpIdx) => (
+                                <div
+                                  key={cp.id}
+                                  className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center border border-zinc-200 rounded-md p-2"
+                                >
+                                  <input
+                                    type="text"
+                                    value={cp.label}
+                                    onChange={(e) => {
+                                      const next = [...cfg.checkpoints];
+                                      next[cpIdx] = { ...cp, label: e.target.value };
+                                      updateCfg({ checkpoints: next });
+                                    }}
+                                    placeholder="Label langkah"
+                                    className="sm:col-span-4 px-2 py-1 text-xs border border-zinc-200 rounded"
+                                  />
+                                  <select
+                                    value={cp.type}
+                                    onChange={(e) => {
+                                      const next = [...cfg.checkpoints];
+                                      next[cpIdx] = {
+                                        ...cp,
+                                        type: e.target.value as CheckpointType,
+                                      };
+                                      updateCfg({ checkpoints: next });
+                                    }}
+                                    className="sm:col-span-3 px-2 py-1 text-xs border border-zinc-200 rounded bg-white"
+                                  >
+                                    {CHECKPOINT_TYPE_LABELS.map((opt) => (
+                                      <option key={opt.value} value={opt.value}>
+                                        {opt.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <div className="sm:col-span-4 flex items-center gap-1">
+                                    <input
+                                      type="text"
+                                      value={cp.value}
+                                      onChange={(e) => {
+                                        const next = [...cfg.checkpoints];
+                                        next[cpIdx] = { ...cp, value: e.target.value };
+                                        updateCfg({ checkpoints: next });
+                                      }}
+                                      placeholder="Target"
+                                      className="flex-1 min-w-0 px-2 py-1 text-xs font-mono border border-zinc-200 rounded"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => startVisualPicker('checkpoint_target', cp.id)}
+                                      className="p-1 rounded border border-zinc-200 hover:bg-zinc-50 cursor-pointer shrink-0"
+                                      title="Pilih di Web"
+                                    >
+                                      <Crosshair className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateCfg({
+                                        checkpoints: cfg.checkpoints.filter((_, i) => i !== cpIdx),
+                                      })
+                                    }
+                                    className="sm:col-span-1 p-1 text-zinc-400 hover:text-rose-700 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </CollapsibleSection>
+                      );
+                    })()}
 
                     <CollapsibleSection
                       title="Pasca-Task (SEQ & Feedback)"
@@ -1088,6 +1557,9 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                     demoAccountLabel={studyDraft.demoAccountLabel}
                     demoAccountEmail={studyDraft.demoAccountEmail}
                     demoAccountPassword={studyDraft.demoAccountPassword}
+                    demoAccountNote={studyDraft.demoAccountNote}
+                    guardrailConfig={missionDraft.guardrailConfig}
+                    successType={missionDraft.successType}
                     onCopyDemo={(msg) => toast(msg)}
                   />
                 )}

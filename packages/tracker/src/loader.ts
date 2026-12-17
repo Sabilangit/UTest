@@ -88,7 +88,11 @@
     if (qStudyId) {
       sessionStorage.setItem('__utest_picker_study_id', qStudyId);
     }
-    stripParams(['utest_picker', 'utest_picker_token', 'utest_study_id']);
+    const qPurpose = params.get('utest_picker_purpose');
+    if (qPurpose) {
+      sessionStorage.setItem('__utest_picker_purpose', qPurpose);
+    }
+    stripParams(['utest_picker', 'utest_picker_token', 'utest_study_id', 'utest_picker_purpose']);
     injectScript('picker.js');
     return;
   }
@@ -96,18 +100,25 @@
   // Priority 3: Participant / Preview Session
   const sessionParam = params.get('utest_session');
   const previewParam = params.get('utest_preview');
+  const singleTaskParam = params.get('utest_single_task');
   const storedSession = sessionStorage.getItem('__utest_session');
 
   if (sessionParam || storedSession) {
     const token = sessionParam || storedSession || '';
     if (sessionParam) {
       sessionStorage.setItem('__utest_session', token);
+      sessionStorage.removeItem('__utest_preview_idx');
       if (previewParam === '1') {
         sessionStorage.setItem('__utest_preview', '1');
       } else {
         sessionStorage.removeItem('__utest_preview');
       }
-      stripParams(['utest_session', 'utest_preview']);
+      if (singleTaskParam === '1') {
+        sessionStorage.setItem('__utest_single_task', '1');
+      } else {
+        sessionStorage.removeItem('__utest_single_task');
+      }
+      stripParams(['utest_session', 'utest_preview', 'utest_single_task']);
     }
 
     const w = window as unknown as { __UTEST_LOADED__?: boolean };

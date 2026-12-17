@@ -1,11 +1,22 @@
-import type { HintSource } from '@utest/shared';
+import {
+  normalizeGuardrailConfig,
+  normalizeUrl,
+  parseCopyableTokens,
+  type HintSource,
+} from '@utest/shared';
 import type { RunnerDemoAccount, RunnerMission } from '../modules/types.js';
+import { SpotlightOverlay } from './spotlight.js';
 
 export interface MissionBarCallbacks {
   onHintOpened: (source: HintSource) => void;
   onManualComplete: () => void;
   onGiveUp: () => void;
   onReturnToPath: () => void;
+  onResetToStartUrl: () => void;
+  onStartBriefing: () => void;
+  onAcceptIdleHint: () => void;
+  onTriggerVisualHint: () => boolean;
+  onRestartSinglePreview: () => void;
   onExitPreview: () => void;
   onSubmitPostModal: (seqScore: number | null, feedbackText: string | null) => void;
 }
@@ -15,6 +26,7 @@ const DOCK_STORAGE_KEY = '__utest_dock_corner';
 export class MissionBarUI {
   private host: HTMLDivElement;
   private shadow: ShadowRoot;
+  private spotlight: SpotlightOverlay;
   private callbacks: MissionBarCallbacks;
   private isPreview: boolean;
   private demoAccount: RunnerDemoAccount;
@@ -25,8 +37,17 @@ export class MissionBarUI {
   private minimized = false;
   private hintOpen = false;
   private hintIsAuto = false;
+  private spotlightError = '';
   private demoOpen = false;
+  private copiedKey: string | null = null;
+  private copiedTimer: number | null = null;
+  private autoFillStatus = '';
   private offPathVisible = false;
+  private idleOfferVisible = false;
+  private briefingPending = false;
+  private singlePreviewDone = false;
+  private previewDebugStatus = '';
+  private completedCheckpointIds = new Set<string>();
   private skipConfirm = false;
   private toastMessage = '';
   private toastTimer: number | null = null;
@@ -35,6 +56,7 @@ export class MissionBarUI {
   private modalVisible = false;
   private selectedSeq: number | null = null;
   private dragOffset: { x: number; y: number } | null = null;
+  private boundMobileOutsideTap: ((e: PointerEvent) => void) | null = null;
 
   constructor(
     isPreview: boolean,
@@ -54,7 +76,25 @@ export class MissionBarUI {
     this.host.id = 'utest-root';
     this.shadow = this.host.attachShadow({ mode: 'open' });
     this.injectStyles();
+    this.spotlight = new SpotlightOverlay(this.shadow);
     document.documentElement.appendChild(this.host);
+
+    this.boundMobileOutsideTap = (ev: PointerEvent) => {
+      if (window.innerWidth >= 640) return;
+      if (this.minimized || this.modalVisible || this.briefingPending || this.singlePreviewDone) {
+        return;
+      }
+      const path = ev.composedPath?.() ?? [];
+      if (path.some((n) => n instanceof Element && n.id === 'utest-root')) {
+        return;
+      }
+      this.minimized = true;
+      this.render();
+    };
+    window.addEventListener('pointerdown', this.boundMobileOutsideTap, {
+      capture: true,
+      passive: true,
+    });
   }
 
   private injectStyles() {
@@ -70,6 +110,32 @@ export class MissionBarUI {
       .wrap.right { right: 20px; left: auto; }
       .wrap.left { left: 20px; right: auto; }
       .wrap.minimized { width: auto; }
+
+      .spotlight-box {
+        position: fixed;
+        border: 2px solid #F59E0B;
+        border-radius: 8px;
+        pointer-events: none;
+        z-index: 2147483646;
+        box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.22);
+        animation: utest-pulse 1.3s ease-in-out infinite;
+      }
+      .spotlight-label {
+        position: absolute;
+        top: -24px;
+        left: 0;
+        background: #18181B;
+        color: #FFFFFF;
+        font-size: 11px;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 5px;
+        white-space: nowrap;
+      }
+      @keyframes utest-pulse {
+        0%, 100% { box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.22); }
+        50% { box-shadow: 0 0 0 8px rgba(245, 158, 11, 0.08); }
+      }
 
       .toast {
         margin-bottom: 8px;
@@ -112,6 +178,18 @@ export class MissionBarUI {
         align-items: center;
         justify-content: space-between;
       }
+      .preview-debug {
+        background: #FAFAFA;
+        color: #52525B;
+        border-bottom: 1px solid #E4E4E7;
+        padding: 4px 12px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 10.5px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .preview-debug.ok { color: #047857; background: #ECFDF5; }
       .preview-exit {
         background: transparent;
         border: none;
@@ -206,8 +284,47 @@ export class MissionBarUI {
         color: #18181B;
         margin: 0;
       }
+      .copy-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        background: #F4F4F5;
+        border: 1px solid #D4D4D8;
+        border-radius: 5px;
+        padding: 1px 6px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px;
+        color: #18181B;
+        cursor: pointer;
+        vertical-align: baseline;
+      }
+      .copy-chip:hover { background: #E4E4E7; }
+      .copy-chip.copied {
+        background: #ECFDF5;
+        border-color: #A7F3D0;
+        color: #047857;
+      }
 
-      .offpath {
+      .checkpoints {
+        margin-top: 8px;
+        padding: 6px 8px;
+        background: #FAFAFA;
+        border: 1px solid #E4E4E7;
+        border-radius: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .cp-item {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+        color: #52525B;
+      }
+      .cp-item.done { color: #047857; text-decoration: line-through; }
+
+      .offpath, .idle-offer {
         margin-top: 10px;
         background: #FFFBEB;
         border: 1px solid #FDE68A;
@@ -251,6 +368,24 @@ export class MissionBarUI {
         border-radius: 4px;
         margin-right: 6px;
       }
+      .hint-spot-row {
+        margin-top: 6px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .btn-spot {
+        background: #FFFFFF;
+        color: #713F12;
+        border: 1px solid #FDE047;
+        border-radius: 5px;
+        padding: 3px 8px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .btn-spot:hover { background: #FEF9C3; }
+      .spot-err { font-size: 11px; color: #92400E; }
 
       .demo-box {
         margin-top: 10px;
@@ -261,9 +396,10 @@ export class MissionBarUI {
         font-size: 11.5px;
         display: flex;
         flex-direction: column;
-        gap: 4px;
+        gap: 5px;
       }
       .demo-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+      .demo-note { font-size: 11px; color: #52525B; }
       .demo-copy {
         background: #FFFFFF;
         border: 1px solid #E4E4E7;
@@ -272,6 +408,11 @@ export class MissionBarUI {
         font-family: ui-monospace, monospace;
         font-size: 11px;
         cursor: pointer;
+      }
+      .demo-copy.copied {
+        background: #ECFDF5;
+        border-color: #A7F3D0;
+        color: #047857;
       }
 
       .footer {
@@ -319,6 +460,15 @@ export class MissionBarUI {
         font-size: 14px;
         font-weight: 600;
       }
+      .single-done {
+        padding: 16px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .single-done-title { font-size: 14px; font-weight: 600; color: #059669; }
+      .single-done-actions { display: flex; justify-content: center; gap: 8px; }
 
       .pill {
         background: #18181B;
@@ -330,6 +480,10 @@ export class MissionBarUI {
         font-weight: 500;
         cursor: pointer;
         box-shadow: 0 8px 24px rgba(0,0,0,0.12);
+        max-width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
 
       .modal-backdrop {
@@ -409,7 +563,8 @@ export class MissionBarUI {
         .wrap.minimized .pill {
           width: 100%;
           border-radius: 12px 12px 0 0;
-          text-align: center;
+          text-align: left;
+          padding: 10px 14px;
         }
       }
     `;
@@ -436,17 +591,65 @@ export class MissionBarUI {
     this.render();
   }
 
-  setMission(mission: RunnerMission, totalMissions: number) {
-    this.mission = mission;
+  setMission(
+    mission: RunnerMission,
+    totalMissions: number,
+    opts?: {
+      hintOpen?: boolean;
+      hintIsAuto?: boolean;
+      briefingPending?: boolean;
+      completedCheckpointIds?: string[];
+    },
+  ) {
+    this.mission = {
+      ...mission,
+      guardrailConfig: normalizeGuardrailConfig(mission.guardrailConfig),
+    };
     this.totalMissions = totalMissions;
-    this.hintOpen = false;
-    this.hintIsAuto = false;
+    this.hintOpen = Boolean(opts?.hintOpen);
+    this.hintIsAuto = Boolean(opts?.hintIsAuto);
+    this.spotlightError = '';
     this.offPathVisible = false;
+    this.idleOfferVisible = false;
+    this.briefingPending = Boolean(opts?.briefingPending);
+    this.singlePreviewDone = false;
+    this.completedCheckpointIds = new Set(opts?.completedCheckpointIds ?? []);
     this.skipConfirm = false;
     this.successFeedbackVisible = false;
     this.modalVisible = false;
     this.selectedSeq = null;
+    this.spotlight.hide();
     this.render();
+  }
+
+  setBriefingPending(pending: boolean) {
+    this.briefingPending = pending;
+    this.render();
+  }
+
+  setCompletedCheckpoints(ids: string[]) {
+    this.completedCheckpointIds = new Set(ids);
+    this.render();
+  }
+
+  setPreviewDebugStatus(status: string) {
+    if (this.previewDebugStatus === status) return;
+    this.previewDebugStatus = status;
+    this.render();
+  }
+
+  showIdleOffer() {
+    if (this.hintOpen || this.briefingPending || this.modalVisible) return;
+    this.idleOfferVisible = true;
+    this.minimized = false;
+    this.render();
+  }
+
+  triggerSpotlight(targetValue: string, mode: 'selector' | 'text'): boolean {
+    const found = this.spotlight.show(targetValue, mode);
+    this.spotlightError = found ? '' : 'Elemen belum tampil di halaman ini';
+    this.render();
+    return found;
   }
 
   showToast(message: string) {
@@ -465,6 +668,8 @@ export class MissionBarUI {
     this.minimized = false;
     this.hintOpen = true;
     this.hintIsAuto = isAuto;
+    this.idleOfferVisible = false;
+    this.spotlightError = '';
     this.render();
   }
 
@@ -482,6 +687,7 @@ export class MissionBarUI {
   }
 
   showSuccessFeedback() {
+    this.spotlight.hide();
     this.successFeedbackVisible = true;
     this.minimized = false;
     this.render();
@@ -494,13 +700,96 @@ export class MissionBarUI {
     this.render();
   }
 
+  showSinglePreviewComplete() {
+    this.spotlight.hide();
+    this.successFeedbackVisible = false;
+    this.modalVisible = false;
+    this.singlePreviewDone = true;
+    this.minimized = false;
+    this.render();
+  }
+
   destroy() {
+    this.spotlight.hide();
+    if (this.boundMobileOutsideTap) {
+      window.removeEventListener('pointerdown', this.boundMobileOutsideTap, true);
+      this.boundMobileOutsideTap = null;
+    }
     this.host.remove();
+  }
+
+  private markCopied(key: string) {
+    this.copiedKey = key;
+    if (this.copiedTimer !== null) window.clearTimeout(this.copiedTimer);
+    this.copiedTimer = window.setTimeout(() => {
+      this.copiedKey = null;
+      this.render();
+    }, 1500);
+    this.render();
+  }
+
+  private renderRichText(text: string, prefix: string): string {
+    const tokens = parseCopyableTokens(text);
+    return tokens
+      .map((tok, i) => {
+        if (tok.type === 'text') return this.escapeHtml(tok.value);
+        const key = `${prefix}-${i}`;
+        const isCopied = this.copiedKey === key;
+        const safeVal = this.escapeHtml(tok.value);
+        return `<button type="button" class="copy-chip ${isCopied ? 'copied' : ''}" data-copy-val="${safeVal}" data-copy-key="${key}">${
+          isCopied ? '✓ Tersalin' : `${safeVal} ⧉`
+        }</button>`;
+      })
+      .join('');
+  }
+
+  private autoFillDemoAccount(): boolean {
+    const setNativeValue = (input: HTMLInputElement, val: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (setter) {
+        setter.call(input, val);
+      } else {
+        input.value = val;
+      }
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input')).filter((el) => {
+      if (el.closest('#utest-root, #utest-picker-root')) return false;
+      if (el.disabled || el.readOnly) return false;
+      const st = window.getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden') return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+
+    const passInput = inputs.find((el) => el.type === 'password');
+    const userInput = inputs.find((el) => {
+      if (el.type === 'password' || el.type === 'hidden' || el.type === 'checkbox' || el.type === 'radio') {
+        return false;
+      }
+      if (el.type === 'email') return true;
+      const hint = `${el.name} ${el.id} ${el.placeholder} ${el.getAttribute('autocomplete') || ''}`.toLowerCase();
+      return /email|user|login|akun|nama/.test(hint) || el.type === 'text';
+    });
+
+    let filled = false;
+    if (userInput && this.demoAccount.email) {
+      setNativeValue(userInput, this.demoAccount.email);
+      filled = true;
+    }
+    if (passInput && this.demoAccount.password) {
+      setNativeValue(passInput, this.demoAccount.password);
+      filled = true;
+    }
+    return filled;
   }
 
   render() {
     const existing = this.shadow.querySelectorAll('.wrap, .modal-backdrop');
     existing.forEach((el) => el.remove());
+    this.spotlight.ensureMounted();
 
     if (!this.mission) return;
 
@@ -514,7 +803,7 @@ export class MissionBarUI {
           ${
             m.postSeqEnabled
               ? `
-            <div class="modal-prompt">${m.postSeqPrompt}</div>
+            <div class="modal-prompt">${this.escapeHtml(m.postSeqPrompt)}</div>
             <div class="seq-grid">
               ${[1, 2, 3, 4, 5, 6, 7]
                 .map(
@@ -530,7 +819,7 @@ export class MissionBarUI {
           ${
             m.postTextEnabled
               ? `
-            <div class="modal-prompt-text">${m.postTextPrompt}</div>
+            <div class="modal-prompt-text">${this.escapeHtml(m.postTextPrompt)}</div>
             <textarea class="textarea" rows="3" id="utest-feedback-input" placeholder="Tulis singkat (opsional)..."></textarea>
           `
               : ''
@@ -564,7 +853,7 @@ export class MissionBarUI {
     wrap.className = `wrap ${this.dockCorner === 'bottom-left' ? 'left' : 'right'} ${
       this.minimized ? 'minimized' : ''
     }`;
-    if (this.dragOffset) {
+    if (this.dragOffset && window.innerWidth >= 640) {
       wrap.style.left = `${this.dragOffset.x}px`;
       wrap.style.top = `${this.dragOffset.y}px`;
       wrap.style.right = 'auto';
@@ -575,7 +864,11 @@ export class MissionBarUI {
       const pill = document.createElement('button');
       pill.type = 'button';
       pill.className = 'pill';
-      pill.textContent = `Task ${this.mission.orderIndex}/${this.totalMissions} • Buka`;
+      const isMobile = window.innerWidth < 640;
+      const shortInstr = this.mission.instruction.replace(/`/g, '').slice(0, 42);
+      pill.textContent = isMobile
+        ? `Task ${this.mission.orderIndex}/${this.totalMissions} • ${shortInstr} ▲`
+        : `Task ${this.mission.orderIndex}/${this.totalMissions} • Buka`;
       pill.addEventListener('click', () => {
         this.minimized = false;
         this.render();
@@ -602,15 +895,62 @@ export class MissionBarUI {
       return;
     }
 
+    if (this.singlePreviewDone) {
+      card.innerHTML = `
+        <div class="preview-banner"><span>MODE PREVIEW</span><button type="button" class="preview-exit" id="utest-exit-preview">Tutup</button></div>
+        <div class="single-done">
+          <div class="single-done-title">✓ Uji Task Selesai</div>
+          <div class="single-done-actions">
+            <button type="button" class="btn-secondary" id="utest-restart-preview">Ulangi</button>
+            <button type="button" class="btn-primary" id="utest-close-single">Tutup</button>
+          </div>
+        </div>
+      `;
+      wrap.appendChild(card);
+      this.shadow.appendChild(wrap);
+      card.querySelector('#utest-restart-preview')?.addEventListener('click', () => {
+        this.callbacks.onRestartSinglePreview();
+      });
+      card.querySelector('#utest-exit-preview')?.addEventListener('click', () => {
+        this.callbacks.onExitPreview();
+      });
+      card.querySelector('#utest-close-single')?.addEventListener('click', () => {
+        this.callbacks.onExitPreview();
+      });
+      return;
+    }
+
     const m = this.mission;
+    const cfg = normalizeGuardrailConfig(m.guardrailConfig);
     const hasCtx = m.contextText.trim().length > 0;
     const ctxOpen = hasCtx ? this.getContextOpen(m.id) : false;
-    const hasHint = m.hintText.trim().length > 0 || this.hintOpen;
+    const hasHint = m.hintText.trim().length > 0 || this.hintOpen || cfg.visualHintEnabled;
+    const showResetBtn =
+      Boolean(m.startUrl.trim()) &&
+      normalizeUrl(window.location.pathname) !== normalizeUrl(m.startUrl);
+
+    const completedCheckpoints = cfg.checkpoints.filter((cp) =>
+      this.completedCheckpointIds.has(cp.id),
+    );
+    const canVisualHint =
+      cfg.visualHintEnabled &&
+      Boolean(
+        cfg.visualHintSelector.trim() ||
+          ((m.successType === 'element_click' ||
+            m.successType === 'element_visible' ||
+            m.successType === 'click_text' ||
+            m.successType === 'text_visible') &&
+            m.successValue.trim()),
+      );
 
     card.innerHTML = `
       ${
         this.isPreview
-          ? `<div class="preview-banner"><span>MODE PREVIEW</span><button type="button" class="preview-exit" id="utest-exit-preview">Keluar</button></div>`
+          ? `<div class="preview-banner"><span>MODE PREVIEW</span><button type="button" class="preview-exit" id="utest-exit-preview">Keluar</button></div>${
+              this.previewDebugStatus
+                ? `<div class="preview-debug ${this.previewDebugStatus.startsWith('✓') ? 'ok' : ''}">${this.escapeHtml(this.previewDebugStatus)}</div>`
+                : ''
+            }`
           : ''
       }
       <div class="header" id="utest-drag-handle">
@@ -619,6 +959,11 @@ export class MissionBarUI {
           <span class="title">${this.escapeHtml(m.title)}</span>
         </div>
         <div class="header-actions">
+          ${
+            showResetBtn
+              ? `<button type="button" class="icon-btn" id="utest-reset-btn" title="Kembali ke Awal Task">↺</button>`
+              : ''
+          }
           ${
             this.demoAccount.enabled
               ? `<button type="button" class="icon-btn" id="utest-demo-btn" title="Akun Demo">🔑</button>`
@@ -641,65 +986,116 @@ export class MissionBarUI {
               ctxOpen ? 'Tutup ▲' : 'Buka ▼'
             }</button>
           </div>
-          ${ctxOpen ? `<div class="ctx-body">${this.escapeHtml(m.contextText)}</div>` : ''}
+          ${ctxOpen ? `<div class="ctx-body">${this.renderRichText(m.contextText, 'ctx')}</div>` : ''}
         </div>
       `
           : ''
       }
 
       <div class="body">
-        <p class="instruction">${this.escapeHtml(m.instruction)}</p>
+        <p class="instruction">${this.renderRichText(m.instruction, 'instr')}</p>
 
         ${
-          this.offPathVisible
+          this.briefingPending
             ? `
-          <div class="offpath">
-            <span>Di luar halaman tugas</span>
-            <button type="button" class="btn-return" id="utest-return-btn">↩ Kembali</button>
+          <div class="footer">
+            <span style="font-size:11.5px;color:#71717A;">Baca skenario dulu, lalu mulai.</span>
+            <button type="button" class="btn-primary" id="utest-start-briefing">Mulai Task</button>
           </div>
         `
-            : ''
-        }
+            : `
+          ${
+            cfg.checkpoints.length > 0
+              ? `
+            <div class="checkpoints">
+              ${cfg.checkpoints
+                .map((cp) => {
+                  const done = completedCheckpoints.some((c) => c.id === cp.id);
+                  return `<div class="cp-item ${done ? 'done' : ''}"><span>${done ? '✓' : '○'}</span><span>${this.escapeHtml(cp.label)}</span></div>`;
+                })
+                .join('')}
+            </div>
+          `
+              : ''
+          }
 
-        ${
-          this.hintOpen
-            ? `
-          <div class="hint-box">
-            ${this.hintIsAuto ? '<span class="hint-auto">Otomatis</span>' : ''}
-            <span>${this.escapeHtml(m.hintText || 'Perhatikan tombol atau menu utama di halaman ini.')}</span>
+          ${
+            this.offPathVisible
+              ? `
+            <div class="offpath">
+              <span>Di luar halaman tugas</span>
+              <button type="button" class="btn-return" id="utest-return-btn">↩ Kembali</button>
+            </div>
+          `
+              : ''
+          }
+
+          ${
+            this.idleOfferVisible && !this.hintOpen
+              ? `
+            <div class="idle-offer">
+              <span>Butuh petunjuk?</span>
+              <button type="button" class="btn-return" id="utest-idle-hint-btn">💡 Lihat Petunjuk</button>
+            </div>
+          `
+              : ''
+          }
+
+          ${
+            this.hintOpen
+              ? `
+            <div class="hint-box">
+              ${this.hintIsAuto ? '<span class="hint-auto">Otomatis</span>' : ''}
+              <span>${this.escapeHtml(m.hintText || 'Perhatikan tombol atau menu utama di halaman ini.')}</span>
+              ${
+                canVisualHint
+                  ? `<div class="hint-spot-row"><button type="button" class="btn-spot" id="utest-spot-btn">🎯 Tunjukkan Lokasi</button>${
+                      this.spotlightError
+                        ? `<span class="spot-err">${this.escapeHtml(this.spotlightError)}</span>`
+                        : ''
+                    }</div>`
+                  : ''
+              }
+            </div>
+          `
+              : ''
+          }
+
+          ${
+            this.demoOpen && this.demoAccount.enabled
+              ? `
+            <div class="demo-box">
+              ${this.demoAccount.note ? `<div class="demo-note">${this.escapeHtml(this.demoAccount.note)}</div>` : ''}
+              <div class="demo-row"><span>Email</span><button type="button" class="demo-copy ${this.copiedKey === 'demo-email' ? 'copied' : ''}" id="utest-copy-email">${this.copiedKey === 'demo-email' ? '✓ Tersalin' : this.escapeHtml(this.demoAccount.email)}</button></div>
+              <div class="demo-row"><span>Password</span><button type="button" class="demo-copy ${this.copiedKey === 'demo-pass' ? 'copied' : ''}" id="utest-copy-pass">${this.copiedKey === 'demo-pass' ? '✓ Tersalin' : this.escapeHtml(this.demoAccount.password)}</button></div>
+              <div class="demo-row" style="margin-top:2px;">
+                <span class="demo-note">${this.escapeHtml(this.autoFillStatus)}</span>
+                <button type="button" class="btn-secondary" id="utest-autofill-btn" style="padding:3px 8px;font-size:11px;">Isi Otomatis</button>
+              </div>
+            </div>
+          `
+              : ''
+          }
+
+          <div class="footer">
+            <div class="footer-left">
+              ${
+                m.successType === 'manual'
+                  ? `<button type="button" class="btn-primary" id="utest-done-btn">Selesai</button>`
+                  : ''
+              }
+              ${
+                hasHint
+                  ? `<button type="button" class="btn-secondary" id="utest-hint-btn">💡 Petunjuk</button>`
+                  : ''
+              }
+            </div>
+            <button type="button" class="btn-link ${this.skipConfirm ? 'danger' : ''}" id="utest-skip-btn">
+              ${this.skipConfirm ? 'Yakin lewati?' : 'Lewati'}
+            </button>
           </div>
         `
-            : ''
         }
-
-        ${
-          this.demoOpen && this.demoAccount.enabled
-            ? `
-          <div class="demo-box">
-            <div class="demo-row"><span>Email</span><button type="button" class="demo-copy" id="utest-copy-email">${this.escapeHtml(this.demoAccount.email)}</button></div>
-            <div class="demo-row"><span>Password</span><button type="button" class="demo-copy" id="utest-copy-pass">${this.escapeHtml(this.demoAccount.password)}</button></div>
-          </div>
-        `
-            : ''
-        }
-
-        <div class="footer">
-          <div class="footer-left">
-            ${
-              m.successType === 'manual'
-                ? `<button type="button" class="btn-primary" id="utest-done-btn">Selesai</button>`
-                : ''
-            }
-            ${
-              hasHint
-                ? `<button type="button" class="btn-secondary" id="utest-hint-btn">💡 Petunjuk</button>`
-                : ''
-            }
-          </div>
-          <button type="button" class="btn-link ${this.skipConfirm ? 'danger' : ''}" id="utest-skip-btn">
-            ${this.skipConfirm ? 'Yakin lewati?' : 'Lewati'}
-          </button>
-        </div>
       </div>
     `;
 
@@ -722,32 +1118,73 @@ export class MissionBarUI {
       this.render();
     });
 
+    card.querySelector('#utest-reset-btn')?.addEventListener('click', () => {
+      this.callbacks.onResetToStartUrl();
+    });
+
     card.querySelector('#utest-ctx-toggle')?.addEventListener('click', () => {
       this.toggleContextOpen(m.id);
     });
 
+    card.querySelector('#utest-start-briefing')?.addEventListener('click', () => {
+      this.briefingPending = false;
+      this.render();
+      this.callbacks.onStartBriefing();
+    });
+
+    card.querySelectorAll<HTMLButtonElement>('[data-copy-val]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.dataset.copyVal || '';
+        const key = btn.dataset.copyKey || '';
+        navigator.clipboard?.writeText(val);
+        this.markCopied(key);
+      });
+    });
+
     card.querySelector('#utest-demo-btn')?.addEventListener('click', () => {
       this.demoOpen = !this.demoOpen;
+      this.autoFillStatus = '';
       this.render();
     });
 
     card.querySelector('#utest-copy-email')?.addEventListener('click', () => {
       navigator.clipboard?.writeText(this.demoAccount.email);
+      this.markCopied('demo-email');
     });
     card.querySelector('#utest-copy-pass')?.addEventListener('click', () => {
       navigator.clipboard?.writeText(this.demoAccount.password);
+      this.markCopied('demo-pass');
+    });
+    card.querySelector('#utest-autofill-btn')?.addEventListener('click', () => {
+      const ok = this.autoFillDemoAccount();
+      this.autoFillStatus = ok ? '✓ Terisi' : 'Form login tidak ditemukan';
+      this.render();
     });
 
     card.querySelector('#utest-hint-btn')?.addEventListener('click', () => {
       if (!this.hintOpen) {
         this.hintOpen = true;
         this.hintIsAuto = false;
+        this.idleOfferVisible = false;
         this.callbacks.onHintOpened('manual');
         this.render();
       } else {
         this.hintOpen = false;
+        this.spotlight.hide();
         this.render();
       }
+    });
+
+    card.querySelector('#utest-idle-hint-btn')?.addEventListener('click', () => {
+      this.idleOfferVisible = false;
+      this.hintOpen = true;
+      this.hintIsAuto = true;
+      this.callbacks.onAcceptIdleHint();
+      this.render();
+    });
+
+    card.querySelector('#utest-spot-btn')?.addEventListener('click', () => {
+      this.callbacks.onTriggerVisualHint();
     });
 
     card.querySelector('#utest-return-btn')?.addEventListener('click', () => {
@@ -776,6 +1213,7 @@ export class MissionBarUI {
     if (dragHandle) {
       dragHandle.addEventListener('pointerdown', (ev) => {
         if ((ev.target as HTMLElement).closest('button')) return;
+        if (window.innerWidth < 640) return;
         const rect = wrap.getBoundingClientRect();
         const startX = ev.clientX - rect.left;
         const startY = ev.clientY - rect.top;

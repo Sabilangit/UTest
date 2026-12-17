@@ -1,4 +1,5 @@
-import type { HintSource } from '@utest/shared';
+import { normalizeGuardrailConfig, type HintSource } from '@utest/shared';
+import { matchesClickText } from './element-watcher.js';
 import type { RunnerMission } from './types.js';
 
 export interface GuardrailCallbacks {
@@ -6,6 +7,7 @@ export interface GuardrailCallbacks {
   onAutoHint: (source: HintSource, detail?: string) => void;
   onOffPath: (url: string) => void;
   onBackOnPath: () => void;
+  onIdleOffer?: () => void;
 }
 
 export class GuardrailEngine {
@@ -15,18 +17,86 @@ export class GuardrailEngine {
   private offPathUrls = new Set<string>();
   private lastValidUrl: string = window.location.pathname + window.location.search;
 
+  private idleTimer: number | null = null;
+  private idleOffered = false;
+  private idleCheckHintUsed: (() => boolean) | null = null;
+  private idleBoundReset: ((ev: Event) => void) | null = null;
+
   constructor(callbacks: GuardrailCallbacks) {
     this.callbacks = callbacks;
   }
 
   setMission(mission: RunnerMission | null) {
-    this.mission = mission;
+    this.stopIdleWatch();
+    this.mission = mission
+      ? { ...mission, guardrailConfig: normalizeGuardrailConfig(mission.guardrailConfig) }
+      : null;
     this.offPathUrls.clear();
+    this.idleOffered = false;
     this.lastValidUrl = window.location.pathname + window.location.search;
   }
 
   getLastValidUrl(): string {
     return this.lastValidUrl;
+  }
+
+  startIdleWatch(isHintAlreadyUsed: () => boolean) {
+    this.stopIdleWatch();
+    if (!this.mission) return;
+    const cfg = this.mission.guardrailConfig;
+    if (!cfg.smartFrictionEnabled || !cfg.idleHintSeconds || cfg.idleHintSeconds <= 0) {
+      return;
+    }
+
+    this.idleCheckHintUsed = isHintAlreadyUsed;
+    this.idleBoundReset = (ev: Event) => {
+      const path = ev.composedPath?.() ?? [];
+      if (
+        path.some(
+          (n) => n instanceof Element && (n.id === 'utest-root' || n.id === 'utest-picker-root'),
+        )
+      ) {
+        return;
+      }
+      this.resetIdleTimer();
+    };
+
+    for (const evt of ['click', 'keydown', 'input', 'scroll'] as const) {
+      window.addEventListener(evt, this.idleBoundReset, { capture: true, passive: true });
+    }
+    this.resetIdleTimer();
+  }
+
+  resetIdleTimer() {
+    if (this.idleTimer !== null) {
+      window.clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    if (!this.mission || this.idleOffered) return;
+    const cfg = this.mission.guardrailConfig;
+    if (!cfg.smartFrictionEnabled || cfg.idleHintSeconds <= 0) return;
+
+    this.idleTimer = window.setTimeout(() => {
+      this.idleTimer = null;
+      if (this.idleOffered) return;
+      if (this.idleCheckHintUsed?.()) return;
+      this.idleOffered = true;
+      this.callbacks.onIdleOffer?.();
+    }, cfg.idleHintSeconds * 1000);
+  }
+
+  stopIdleWatch() {
+    if (this.idleTimer !== null) {
+      window.clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    if (this.idleBoundReset) {
+      for (const evt of ['click', 'keydown', 'input', 'scroll'] as const) {
+        window.removeEventListener(evt, this.idleBoundReset, true);
+      }
+      this.idleBoundReset = null;
+    }
+    this.idleCheckHintUsed = null;
   }
 
   checkStrictGuard(target: Element): boolean {
@@ -48,14 +118,20 @@ export class GuardrailEngine {
       if (this.mission.successType === 'element_click' && this.mission.successValue) {
         allowed.push(this.mission.successValue);
       }
-      if (allowed.length > 0) {
-        violated = !allowed.some((sel) => {
+      const matchesClickTextTarget =
+        this.mission.successType === 'click_text' &&
+        Boolean(this.mission.successValue) &&
+        matchesClickText(target, this.mission.successValue);
+
+      if (allowed.length > 0 || matchesClickTextTarget) {
+        const matchedSelector = allowed.some((sel) => {
           try {
             return Boolean(target.closest(sel));
           } catch {
             return false;
           }
         });
+        violated = !matchedSelector && !matchesClickTextTarget;
       }
     }
 
@@ -65,10 +141,7 @@ export class GuardrailEngine {
       if (showToast) {
         this.lastToastAt = now;
       }
-      this.callbacks.onStrictGuardBlocked(
-        target,
-        showToast ? cfg.strictGuardMessage : '',
-      );
+      this.callbacks.onStrictGuardBlocked(target, showToast ? cfg.strictGuardMessage : '');
       this.callbacks.onAutoHint('auto_strict_guard', target.tagName);
       return true;
     }

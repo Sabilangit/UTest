@@ -1,4 +1,8 @@
-import type { MissionGuardrailConfig } from '@utest/shared';
+import {
+  GUARDRAIL_PRESETS,
+  normalizeGuardrailConfig,
+  type MissionGuardrailConfig,
+} from '@utest/shared';
 import { Crosshair } from 'lucide-react';
 import { CollapsibleSection } from './CollapsibleSection.js';
 
@@ -6,17 +10,46 @@ interface GuardrailEditorProps {
   config: MissionGuardrailConfig;
   onChange: (next: MissionGuardrailConfig) => void;
   onPickSelector: () => void;
+  onPickAllowedUrls: () => void;
   pickingGuardrail?: boolean;
+  pickingUrls?: boolean;
 }
 
 export function GuardrailEditor({
-  config,
+  config: rawConfig,
   onChange,
   onPickSelector,
+  onPickAllowedUrls,
   pickingGuardrail = false,
+  pickingUrls = false,
 }: GuardrailEditorProps) {
+  const config = normalizeGuardrailConfig(rawConfig);
   const anyActive =
     config.strictGuardEnabled || config.smartFrictionEnabled || config.offPathGuardEnabled;
+
+  const applyPreset = (presetKey: keyof typeof GUARDRAIL_PRESETS) => {
+    const preset = GUARDRAIL_PRESETS[presetKey].config;
+    if (presetKey === 'off') {
+      onChange({
+        ...config,
+        strictGuardEnabled: false,
+        smartFrictionEnabled: false,
+        offPathGuardEnabled: false,
+      });
+      return;
+    }
+    onChange({
+      ...config,
+      ...preset,
+      blockedSelectors: config.blockedSelectors,
+      allowedSelectors: config.allowedSelectors,
+      allowedUrlPatterns: config.allowedUrlPatterns,
+      visualHintSelector: config.visualHintSelector,
+      autoNavigateStartUrl: config.autoNavigateStartUrl,
+      showBriefingBeforeStart: config.showBriefingBeforeStart,
+      checkpoints: config.checkpoints,
+    });
+  };
 
   return (
     <CollapsibleSection
@@ -25,6 +58,21 @@ export function GuardrailEditor({
       badgeVariant={anyActive ? 'active' : 'optional'}
     >
       <div className="space-y-4 text-sm">
+        {/* Preset 1-Klik */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-zinc-500">Preset:</span>
+          {(['off', 'balanced', 'strict'] as const).map((key) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => applyPreset(key)}
+              className="px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+            >
+              {GUARDRAIL_PRESETS[key].label}
+            </button>
+          ))}
+        </div>
+
         {/* Mode A: Strict Guard */}
         <div className="border border-zinc-200 rounded-md p-3 space-y-2.5">
           <label className="flex items-center justify-between cursor-pointer">
@@ -122,7 +170,7 @@ export function GuardrailEditor({
             />
           </label>
           {config.smartFrictionEnabled && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">
               <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer">
                 <input
                   type="checkbox"
@@ -166,6 +214,25 @@ export function GuardrailEditor({
                   className="w-full px-2.5 py-1 text-xs tabular-nums border border-zinc-200 rounded-md"
                 />
               </div>
+              <div>
+                <label className="block text-xs text-zinc-600 mb-1">
+                  Diam Terlalu Lama (dtk)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={600}
+                  value={config.idleHintSeconds}
+                  onChange={(e) =>
+                    onChange({
+                      ...config,
+                      idleHintSeconds: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  placeholder="0 = Off"
+                  className="w-full px-2.5 py-1 text-xs tabular-nums border border-zinc-200 rounded-md"
+                />
+              </div>
             </div>
           )}
         </div>
@@ -184,10 +251,21 @@ export function GuardrailEditor({
             />
           </label>
           {config.offPathGuardEnabled && (
-            <div className="pt-1">
-              <label className="block text-xs text-zinc-600 mb-1">
-                Pola URL Diizinkan (1 per baris)
-              </label>
+            <div className="pt-1 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="block text-xs text-zinc-600">
+                  Pola URL Diizinkan (1 per baris)
+                </label>
+                <button
+                  type="button"
+                  onClick={onPickAllowedUrls}
+                  disabled={pickingUrls}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer"
+                >
+                  <Crosshair className="w-3 h-3" />
+                  {pickingUrls ? 'Menunggu...' : 'Pilih URL'}
+                </button>
+              </div>
               <textarea
                 rows={2}
                 value={config.allowedUrlPatterns.join('\n')}

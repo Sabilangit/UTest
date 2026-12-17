@@ -78,9 +78,168 @@ export const DEFAULT_GUARDRAIL_CONFIG: MissionGuardrailConfig = {
   triggerOnRageClick: true,
   deadClickThreshold: 2,
   maxClicksBeforeHint: 0,
+  idleHintSeconds: 0,
   offPathGuardEnabled: false,
   allowedUrlPatterns: [],
+  visualHintEnabled: false,
+  visualHintSelector: '',
+  autoNavigateStartUrl: true,
+  showBriefingBeforeStart: false,
+  checkpoints: [],
 };
+
+export function normalizeGuardrailConfig(
+  raw?: Partial<MissionGuardrailConfig> | null,
+): MissionGuardrailConfig {
+  return {
+    ...DEFAULT_GUARDRAIL_CONFIG,
+    ...(raw ?? {}),
+    blockedSelectors: Array.isArray(raw?.blockedSelectors) ? raw.blockedSelectors : [],
+    allowedSelectors: Array.isArray(raw?.allowedSelectors) ? raw.allowedSelectors : [],
+    allowedUrlPatterns: Array.isArray(raw?.allowedUrlPatterns) ? raw.allowedUrlPatterns : [],
+    checkpoints: Array.isArray(raw?.checkpoints) ? raw.checkpoints : [],
+    idleHintSeconds:
+      typeof raw?.idleHintSeconds === 'number' && raw.idleHintSeconds >= 0
+        ? raw.idleHintSeconds
+        : DEFAULT_GUARDRAIL_CONFIG.idleHintSeconds,
+    visualHintEnabled:
+      typeof raw?.visualHintEnabled === 'boolean'
+        ? raw.visualHintEnabled
+        : DEFAULT_GUARDRAIL_CONFIG.visualHintEnabled,
+    visualHintSelector:
+      typeof raw?.visualHintSelector === 'string'
+        ? raw.visualHintSelector
+        : DEFAULT_GUARDRAIL_CONFIG.visualHintSelector,
+    autoNavigateStartUrl:
+      typeof raw?.autoNavigateStartUrl === 'boolean'
+        ? raw.autoNavigateStartUrl
+        : DEFAULT_GUARDRAIL_CONFIG.autoNavigateStartUrl,
+    showBriefingBeforeStart:
+      typeof raw?.showBriefingBeforeStart === 'boolean'
+        ? raw.showBriefingBeforeStart
+        : DEFAULT_GUARDRAIL_CONFIG.showBriefingBeforeStart,
+  };
+}
+
+export const GUARDRAIL_PRESETS = {
+  off: {
+    label: 'Bebas',
+    config: { ...DEFAULT_GUARDRAIL_CONFIG },
+  },
+  balanced: {
+    label: 'Ramah Pemula',
+    config: {
+      ...DEFAULT_GUARDRAIL_CONFIG,
+      smartFrictionEnabled: true,
+      triggerOnRageClick: true,
+      deadClickThreshold: 2,
+      idleHintSeconds: 35,
+      offPathGuardEnabled: true,
+    },
+  },
+  strict: {
+    label: 'Terarah Ketat',
+    config: {
+      ...DEFAULT_GUARDRAIL_CONFIG,
+      strictGuardEnabled: true,
+      strictGuardMode: 'block_list' as const,
+      smartFrictionEnabled: true,
+      triggerOnRageClick: true,
+      deadClickThreshold: 2,
+      idleHintSeconds: 25,
+      offPathGuardEnabled: true,
+      visualHintEnabled: true,
+    },
+  },
+};
+
+export interface TaskPresetDef extends StudyTemplateMission {
+  id: string;
+  label: string;
+}
+
+export const TASK_PRESETS: TaskPresetDef[] = [
+  {
+    id: 'login',
+    label: 'Login ke Akun',
+    title: 'Masuk ke Akun',
+    contextText: 'Anda pengguna baru yang ingin masuk memakai akun demo yang tersedia.',
+    instruction: 'Masuk ke aplikasi menggunakan kredensial pada tombol Akun Demo.',
+    hintText: 'Klik ikon kunci Akun Demo lalu tekan Isi Otomatis atau salin email dan password.',
+    startUrl: '/login',
+    successType: 'url_contains',
+    successValue: '/dashboard',
+    guardrailConfig: {
+      ...DEFAULT_GUARDRAIL_CONFIG,
+      smartFrictionEnabled: true,
+      idleHintSeconds: 30,
+    },
+  },
+  {
+    id: 'search_filter',
+    label: 'Cari & Filter Item',
+    title: 'Cari dan Filter Produk',
+    contextText: 'Anda sedang mencari item tertentu di halaman katalog.',
+    instruction: 'Cari produk atau terapkan filter kategori yang sesuai hingga hasilnya tampil.',
+    hintText: 'Gunakan kolom pencarian atau pilih filter di bagian atas katalog.',
+    startUrl: '/products',
+    successType: 'text_visible',
+    successValue: 'Menampilkan hasil',
+    guardrailConfig: {
+      ...DEFAULT_GUARDRAIL_CONFIG,
+      smartFrictionEnabled: true,
+      triggerOnRageClick: true,
+      deadClickThreshold: 2,
+    },
+  },
+  {
+    id: 'submit_form',
+    label: 'Isi & Kirim Form',
+    title: 'Lengkapi Formulir',
+    contextText: 'Anda diminta mengisi data singkat pada formulir yang tersedia.',
+    instruction: 'Isi seluruh kolom wajib lalu klik tombol kirim atau simpan.',
+    hintText: 'Pastikan semua kolom bertanda wajib terisi sebelum menekan Simpan.',
+    startUrl: '/form',
+    successType: 'text_visible',
+    successValue: 'Berhasil disimpan',
+    guardrailConfig: {
+      ...DEFAULT_GUARDRAIL_CONFIG,
+      smartFrictionEnabled: true,
+      idleHintSeconds: 35,
+    },
+  },
+  {
+    id: 'checkout',
+    label: 'Proses Checkout',
+    title: 'Selesaikan Pemesanan',
+    contextText: 'Barang sudah dipilih dan Anda ingin menuntaskan pembayaran.',
+    instruction: 'Buka halaman checkout dan selesaikan pesanan hingga konfirmasi muncul.',
+    hintText: 'Klik tombol Checkout lalu tekan Konfirmasi Pesanan.',
+    startUrl: '/checkout',
+    successType: 'url_contains',
+    successValue: '/order-confirmed',
+    guardrailConfig: {
+      ...DEFAULT_GUARDRAIL_CONFIG,
+      offPathGuardEnabled: true,
+      allowedUrlPatterns: ['/cart', '/checkout', '/order-confirmed'],
+    },
+  },
+  {
+    id: 'find_info',
+    label: 'Temukan Informasi',
+    title: 'Temukan Informasi Penting',
+    contextText: 'Anda ingin mengetahui detail layanan sebelum mendaftar.',
+    instruction: 'Cari bagian informasi yang diminta lalu klik tombol konfirmasi Selesai.',
+    hintText: 'Periksa menu navigasi utama atau bagian FAQ di halaman.',
+    startUrl: '/',
+    successType: 'manual',
+    successValue: '',
+    guardrailConfig: {
+      ...DEFAULT_GUARDRAIL_CONFIG,
+      showBriefingBeforeStart: true,
+    },
+  },
+];
 
 export interface StudyTemplateMission {
   title: string;

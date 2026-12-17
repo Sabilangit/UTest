@@ -5,6 +5,7 @@ import {
   STUDY_TEMPLATES,
   createPickerSessionSchema,
   createStudySchema,
+  normalizeGuardrailConfig,
   updateStudySchema,
   updateStudyStatusSchema,
 } from '@utest/shared';
@@ -164,7 +165,10 @@ studyRoutes.get('/:studyId', async (c) => {
   return c.json({
     study: {
       ...study,
-      missions: studyMissions,
+      missions: studyMissions.map((m) => ({
+        ...m,
+        guardrailConfig: normalizeGuardrailConfig(m.guardrailConfig),
+      })),
       surveyQuestions: studyQuestions,
       snippets: buildSnippets(study.id),
       shareUrl: `${appBase}/t/${study.shortCode}`,
@@ -329,6 +333,20 @@ studyRoutes.post('/:studyId/preview', async (c) => {
   const { error, study } = await getOwnedStudy(c, studyId, user.sub);
   if (error || !study) return error;
 
+  const body = (await c.req.json().catch(() => ({}))) as { missionId?: string } | null;
+  const requestedMissionId = typeof body?.missionId === 'string' ? body.missionId : undefined;
+
+  const studyMissions = await db
+    .select()
+    .from(missions)
+    .where(eq(missions.studyId, study.id))
+    .orderBy(asc(missions.orderIndex));
+
+  const foundIdx = requestedMissionId
+    ? studyMissions.findIndex((m) => m.id === requestedMissionId)
+    : 0;
+  const missionIdx = foundIdx >= 0 ? foundIdx : 0;
+
   const previewToken = `prev_${crypto.randomBytes(16).toString('hex')}`;
   await db
     .update(studies)
@@ -343,13 +361,32 @@ studyRoutes.post('/:studyId/preview', async (c) => {
     participantProfile: {},
     sessionToken: previewToken,
     status: 'in_progress',
-    currentMissionIndex: 0,
+    currentMissionIndex: missionIdx,
   });
+
+  const targetMission = studyMissions[missionIdx];
+  let directTargetUrl: string | undefined;
+  if (targetMission) {
+    try {
+      const targetUrl = targetMission.startUrl.startsWith('http')
+        ? new URL(targetMission.startUrl)
+        : new URL(targetMission.startUrl || '/', study.baseUrl);
+      targetUrl.searchParams.set('utest_session', previewToken);
+      targetUrl.searchParams.set('utest_preview', '1');
+      if (requestedMissionId) {
+        targetUrl.searchParams.set('utest_single_task', '1');
+      }
+      directTargetUrl = targetUrl.toString();
+    } catch {
+      directTargetUrl = undefined;
+    }
+  }
 
   const appBase = env.APP_URL.replace(/\/$/, '');
   return c.json({
     previewToken,
     welcomePreviewUrl: `${appBase}/t/${study.shortCode}?previewToken=${previewToken}`,
+    directTargetUrl,
   });
 });
 
@@ -392,6 +429,7 @@ studyRoutes.post('/:studyId/picker-session', async (c) => {
   resolvedUrl.searchParams.set('utest_picker', '1');
   resolvedUrl.searchParams.set('utest_picker_token', entry.token);
   resolvedUrl.searchParams.set('utest_study_id', study.id);
+  resolvedUrl.searchParams.set('utest_picker_purpose', parsed.data.purpose);
 
   return c.json({
     pickerToken: entry.token,
@@ -420,5 +458,6 @@ studyRoutes.get('/:studyId/picker-session/:pickerToken', async (c) => {
     pageUrl: entry.pageUrl,
     elementTag: entry.elementTag,
     elementText: entry.elementText,
+    payload: entry.payload,
   });
 });

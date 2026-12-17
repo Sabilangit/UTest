@@ -3,11 +3,12 @@ import { and, asc, eq } from 'drizzle-orm';
 import {
   DEFAULT_GUARDRAIL_CONFIG,
   createMissionSchema,
+  normalizeGuardrailConfig,
   reorderMissionsSchema,
   syncSurveyQuestionsSchema,
   updateMissionSchema,
 } from '@utest/shared';
-import { db } from '../db/index.js';
+import { db, ensureMissionEnumValues } from '../db/index.js';
 import { missions, surveyQuestions } from '../db/schema.js';
 import { requireAuth, type AuthVariables } from '../middleware/auth.js';
 import { apiError } from '../utils/api-error.js';
@@ -31,6 +32,7 @@ missionRoutes.post('/:studyId/missions', async (c) => {
     });
   }
 
+  await ensureMissionEnumValues();
   const existing = await db
     .select({ id: missions.id })
     .from(missions)
@@ -46,7 +48,7 @@ missionRoutes.post('/:studyId/missions', async (c) => {
       contextText: data.contextText ?? '',
       instruction: data.instruction,
       hintText: data.hintText ?? '',
-      guardrailConfig: data.guardrailConfig ?? DEFAULT_GUARDRAIL_CONFIG,
+      guardrailConfig: normalizeGuardrailConfig(data.guardrailConfig ?? DEFAULT_GUARDRAIL_CONFIG),
       startUrl: data.startUrl,
       successType: data.successType ?? 'url_contains',
       successValue: data.successValue ?? '',
@@ -57,7 +59,15 @@ missionRoutes.post('/:studyId/missions', async (c) => {
     })
     .returning();
 
-  return c.json({ mission: created }, 201);
+  return c.json(
+    {
+      mission: {
+        ...created,
+        guardrailConfig: normalizeGuardrailConfig(created.guardrailConfig),
+      },
+    },
+    201,
+  );
 });
 
 missionRoutes.put('/:studyId/missions/reorder', async (c) => {
@@ -103,12 +113,18 @@ missionRoutes.patch('/:studyId/missions/:missionId', async (c) => {
     });
   }
 
+  await ensureMissionEnumValues();
+  const patchPayload = {
+    ...parsed.data,
+    ...(parsed.data.guardrailConfig
+      ? { guardrailConfig: normalizeGuardrailConfig(parsed.data.guardrailConfig) }
+      : {}),
+    updatedAt: new Date(),
+  };
+
   const [updated] = await db
     .update(missions)
-    .set({
-      ...parsed.data,
-      updatedAt: new Date(),
-    })
+    .set(patchPayload)
     .where(and(eq(missions.id, missionId), eq(missions.studyId, study.id)))
     .returning();
 
@@ -116,7 +132,84 @@ missionRoutes.patch('/:studyId/missions/:missionId', async (c) => {
     return apiError(c, 404, 'NOT_FOUND', 'Task tidak ditemukan.');
   }
 
-  return c.json({ mission: updated });
+  return c.json({
+    mission: {
+      ...updated,
+      guardrailConfig: normalizeGuardrailConfig(updated.guardrailConfig),
+    },
+  });
+});
+
+missionRoutes.post('/:studyId/missions/:missionId/duplicate', async (c) => {
+  const user = c.get('user');
+  const { studyId, missionId } = c.req.param();
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
+
+  await ensureMissionEnumValues();
+
+  const existing = await db
+    .select()
+    .from(missions)
+    .where(eq(missions.studyId, study.id))
+    .orderBy(asc(missions.orderIndex));
+
+  const origIdx = existing.findIndex((m) => m.id === missionId);
+  if (origIdx === -1) {
+    return apiError(c, 404, 'NOT_FOUND', 'Task tidak ditemukan.');
+  }
+
+  const orig = existing[origIdx];
+  const [cloned] = await db
+    .insert(missions)
+    .values({
+      studyId: study.id,
+      orderIndex: origIdx + 2,
+      title: `${orig.title} (Salinan)`,
+      contextText: orig.contextText,
+      instruction: orig.instruction,
+      hintText: orig.hintText,
+      guardrailConfig: normalizeGuardrailConfig(orig.guardrailConfig),
+      startUrl: orig.startUrl,
+      successType: orig.successType,
+      successValue: orig.successValue,
+      postSeqEnabled: orig.postSeqEnabled,
+      postSeqPrompt: orig.postSeqPrompt,
+      postTextEnabled: orig.postTextEnabled,
+      postTextPrompt: orig.postTextPrompt,
+    })
+    .returning();
+
+  const reordered = [
+    ...existing.slice(0, origIdx + 1),
+    cloned,
+    ...existing.slice(origIdx + 1),
+  ];
+
+  for (let i = 0; i < reordered.length; i++) {
+    if (reordered[i].orderIndex !== i + 1) {
+      await db
+        .update(missions)
+        .set({ orderIndex: i + 1 })
+        .where(eq(missions.id, reordered[i].id));
+      reordered[i] = { ...reordered[i], orderIndex: i + 1 };
+    }
+  }
+
+  return c.json(
+    {
+      mission: {
+        ...cloned,
+        orderIndex: origIdx + 2,
+        guardrailConfig: normalizeGuardrailConfig(cloned.guardrailConfig),
+      },
+      missions: reordered.map((m) => ({
+        ...m,
+        guardrailConfig: normalizeGuardrailConfig(m.guardrailConfig),
+      })),
+    },
+    201,
+  );
 });
 
 missionRoutes.delete('/:studyId/missions/:missionId', async (c) => {
