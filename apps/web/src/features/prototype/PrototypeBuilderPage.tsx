@@ -58,6 +58,7 @@ import {
   type CanvasPickMode,
 } from './components/PrototypeCanvasEditor.js';
 import { PrototypeImportPanel } from './components/PrototypeImportPanel.js';
+import { QueuedScreenImage } from './components/QueuedScreenImage.js';
 
 interface PrototypeStudyResponse {
   prototypeConfig: PrototypeConfig;
@@ -274,6 +275,9 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
       queryClient.invalidateQueries({ queryKey: ['study', studyId] });
       toast('Task baru ditambahkan');
     },
+    onError: (err) => {
+      toast(err instanceof ApiError ? err.message : 'Gagal menambahkan task', 'error');
+    },
   });
 
   const duplicateMissionMutation = useMutation({
@@ -291,6 +295,9 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
       queryClient.invalidateQueries({ queryKey: ['study', studyId] });
       toast('Task berhasil diduplikasi');
     },
+    onError: (err) => {
+      toast(err instanceof ApiError ? err.message : 'Gagal menduplikasi task', 'error');
+    },
   });
 
   const deleteMissionMutation = useMutation({
@@ -302,6 +309,9 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
       queryClient.invalidateQueries({ queryKey: ['study', studyId] });
       toast('Task dihapus');
     },
+    onError: (err) => {
+      toast(err instanceof ApiError ? err.message : 'Gagal menghapus task', 'error');
+    },
   });
 
   const reorderMissionsMutation = useMutation({
@@ -311,6 +321,9 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
         body: JSON.stringify({ orderedIds }),
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['study', studyId] }),
+    onError: (err) => {
+      toast(err instanceof ApiError ? err.message : 'Gagal mengubah urutan task', 'error');
+    },
   });
 
   const statusMutation = useMutation({
@@ -405,11 +418,15 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
     if (targetIdx < 0 || targetIdx >= screens.length) return;
     const next = [...screens];
     [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
-    await apiFetch(`/api/studies/${studyId}/prototype/screens/reorder`, {
-      method: 'PUT',
-      body: JSON.stringify({ orderedIds: next.map((s) => s.id) }),
-    });
-    refreshPrototype();
+    try {
+      await apiFetch(`/api/studies/${studyId}/prototype/screens/reorder`, {
+        method: 'PUT',
+        body: JSON.stringify({ orderedIds: next.map((s) => s.id) }),
+      });
+      refreshPrototype();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : 'Gagal mengurutkan screen', 'error');
+    }
   };
 
   const moveMission = (idx: number, dir: -1 | 1) => {
@@ -512,6 +529,10 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
             <button
               type="button"
               onClick={async () => {
+                if (studyDraft.missions.length === 0) {
+                  toast('Tambahkan minimal 1 task sebelum membuka Preview', 'error');
+                  return;
+                }
                 try {
                   if (anyDirty) await handleSaveAll();
                   const res = await apiFetch<{ welcomePreviewUrl: string }>(
@@ -519,8 +540,11 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                     { method: 'POST' },
                   );
                   window.open(res.welcomePreviewUrl, '_blank', 'noopener');
-                } catch {
-                  toast('Gagal memulai Mode Preview', 'error');
+                } catch (err) {
+                  toast(
+                    err instanceof ApiError ? err.message : 'Gagal memulai Mode Preview',
+                    'error',
+                  );
                 }
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-violet-700 hover:bg-violet-50 cursor-pointer"
@@ -634,14 +658,21 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                     id="proto-viewport-preset"
                     value={prototypeConfig.viewportPreset}
                     onChange={async (e) => {
-                      await apiFetch(`/api/studies/${studyId}/prototype/config`, {
-                        method: 'PATCH',
-                        body: JSON.stringify({
-                          viewportPreset: e.target.value as PrototypeViewportPreset,
-                        }),
-                      });
-                      refreshPrototype();
-                      toast('Preset layar diperbarui');
+                      try {
+                        await apiFetch(`/api/studies/${studyId}/prototype/config`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({
+                            viewportPreset: e.target.value as PrototypeViewportPreset,
+                          }),
+                        });
+                        refreshPrototype();
+                        toast('Preset layar diperbarui');
+                      } catch (err) {
+                        toast(
+                          err instanceof ApiError ? err.message : 'Gagal memperbarui preset layar',
+                          'error',
+                        );
+                      }
                     }}
                     className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md bg-white"
                   >
@@ -695,10 +726,10 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                       key={scr.id}
                       className="border border-zinc-200 rounded-lg p-2.5 flex items-start gap-3 bg-zinc-50/40"
                     >
-                      <img
+                      <QueuedScreenImage
                         src={scr.imageUrl}
                         alt={scr.name}
-                        className="w-14 h-20 object-cover rounded border border-zinc-200 bg-white shrink-0"
+                        className="w-14 h-20 rounded border border-zinc-200 bg-white shrink-0"
                       />
                       <div className="flex-1 min-w-0 space-y-1.5">
                         <div className="flex items-center justify-between gap-1">
@@ -735,11 +766,18 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                             type="button"
                             onClick={async () => {
                               const nextScroll = scr.scrollDirection === 'vertical' ? 'none' : 'vertical';
-                              await apiFetch(`/api/studies/${studyId}/prototype/screens/${scr.id}`, {
-                                method: 'PATCH',
-                                body: JSON.stringify({ scrollDirection: nextScroll }),
-                              });
-                              refreshPrototype();
+                              try {
+                                await apiFetch(`/api/studies/${studyId}/prototype/screens/${scr.id}`, {
+                                  method: 'PATCH',
+                                  body: JSON.stringify({ scrollDirection: nextScroll }),
+                                });
+                                refreshPrototype();
+                              } catch (err) {
+                                toast(
+                                  err instanceof ApiError ? err.message : 'Gagal mengubah mode scroll',
+                                  'error',
+                                );
+                              }
                             }}
                             className={`px-2 py-0.5 text-[10.5px] rounded border cursor-pointer ${
                               scr.scrollDirection === 'vertical'
@@ -752,11 +790,18 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                           <button
                             type="button"
                             onClick={async () => {
-                              await apiFetch(`/api/studies/${studyId}/prototype/screens/${scr.id}`, {
-                                method: 'DELETE',
-                              });
-                              refreshPrototype();
-                              toast('Screen dihapus');
+                              try {
+                                await apiFetch(`/api/studies/${studyId}/prototype/screens/${scr.id}`, {
+                                  method: 'DELETE',
+                                });
+                                refreshPrototype();
+                                toast('Screen dihapus');
+                              } catch (err) {
+                                toast(
+                                  err instanceof ApiError ? err.message : 'Gagal menghapus screen',
+                                  'error',
+                                );
+                              }
                             }}
                             className="ml-auto p-1 rounded border border-zinc-200 bg-white text-zinc-500 hover:text-rose-700 cursor-pointer"
                             aria-label={`Hapus screen ${scr.name}`}
@@ -944,11 +989,12 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                 })}
                 <button
                   type="button"
+                  disabled={addMissionMutation.isPending}
                   onClick={() => addMissionMutation.mutate()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-dashed border-zinc-300 text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-dashed border-zinc-300 text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  Tambah Task
+                  {addMissionMutation.isPending ? 'Menambahkan...' : 'Tambah Task'}
                 </button>
               </div>
 
@@ -963,12 +1009,19 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                         <button
                           type="button"
                           onClick={async () => {
-                            if (missionDirty) await saveMissionMutation.mutateAsync(missionDraft);
-                            const res = await apiFetch<{ directTargetUrl?: string; welcomePreviewUrl: string }>(
-                              `/api/studies/${studyId}/preview`,
-                              { method: 'POST', body: JSON.stringify({ missionId: missionDraft.id }) },
-                            );
-                            window.open(res.directTargetUrl || res.welcomePreviewUrl, '_blank', 'noopener');
+                            try {
+                              if (missionDirty) await saveMissionMutation.mutateAsync(missionDraft);
+                              const res = await apiFetch<{ directTargetUrl?: string; welcomePreviewUrl: string }>(
+                                `/api/studies/${studyId}/preview`,
+                                { method: 'POST', body: JSON.stringify({ missionId: missionDraft.id }) },
+                              );
+                              window.open(res.directTargetUrl || res.welcomePreviewUrl, '_blank', 'noopener');
+                            } catch (err) {
+                              toast(
+                                err instanceof ApiError ? err.message : 'Gagal membuka Uji Task',
+                                'error',
+                              );
+                            }
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white text-violet-700 hover:bg-violet-50 cursor-pointer"
                         >
@@ -1425,26 +1478,47 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                   onCancelPick={() => setPickMode(null)}
                   highlightedHotspotIds={highlightedHotspotIds}
                   onCreateHotspot={async (input) => {
-                    await apiFetch(`/api/studies/${studyId}/prototype/hotspots`, {
-                      method: 'POST',
-                      body: JSON.stringify(input),
-                    });
-                    refreshPrototype();
-                    toast('Hotspot ditambahkan');
+                    try {
+                      await apiFetch(`/api/studies/${studyId}/prototype/hotspots`, {
+                        method: 'POST',
+                        body: JSON.stringify(input),
+                      });
+                      refreshPrototype();
+                      toast('Hotspot ditambahkan');
+                    } catch (err) {
+                      toast(
+                        err instanceof ApiError ? err.message : 'Gagal menambahkan hotspot',
+                        'error',
+                      );
+                    }
                   }}
                   onUpdateHotspot={async (hotspotId, patch) => {
-                    await apiFetch(`/api/studies/${studyId}/prototype/hotspots/${hotspotId}`, {
-                      method: 'PATCH',
-                      body: JSON.stringify(patch),
-                    });
-                    refreshPrototype();
+                    try {
+                      await apiFetch(`/api/studies/${studyId}/prototype/hotspots/${hotspotId}`, {
+                        method: 'PATCH',
+                        body: JSON.stringify(patch),
+                      });
+                      refreshPrototype();
+                    } catch (err) {
+                      toast(
+                        err instanceof ApiError ? err.message : 'Gagal memperbarui hotspot',
+                        'error',
+                      );
+                    }
                   }}
                   onDeleteHotspot={async (hotspotId) => {
-                    await apiFetch(`/api/studies/${studyId}/prototype/hotspots/${hotspotId}`, {
-                      method: 'DELETE',
-                    });
-                    refreshPrototype();
-                    toast('Hotspot dihapus');
+                    try {
+                      await apiFetch(`/api/studies/${studyId}/prototype/hotspots/${hotspotId}`, {
+                        method: 'DELETE',
+                      });
+                      refreshPrototype();
+                      toast('Hotspot dihapus');
+                    } catch (err) {
+                      toast(
+                        err instanceof ApiError ? err.message : 'Gagal menghapus hotspot',
+                        'error',
+                      );
+                    }
                   }}
                 />
               ) : (

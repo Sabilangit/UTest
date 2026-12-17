@@ -19,6 +19,7 @@ import {
   surveyQuestions,
 } from '../db/schema.js';
 import {
+  PROTOTYPE_SCREEN_META_COLUMNS,
   serializeHotspotRow,
   serializeScreenRow,
   verifyPrototypeSyncToken,
@@ -44,9 +45,14 @@ async function requireSyncClaims(authHeader: string | undefined) {
   return verifyPrototypeSyncToken(token);
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 publicPrototypeRoutes.get('/screens/:screenId/image', async (c) => {
-  await ensurePrototypeSchema();
   const { screenId } = c.req.param();
+  if (!UUID_REGEX.test(screenId)) {
+    return apiError(c, 404, 'NOT_FOUND', 'Screen tidak ditemukan.');
+  }
+
   const [screen] = await db
     .select({
       imageBytes: prototypeScreens.imageBytes,
@@ -62,6 +68,8 @@ publicPrototypeRoutes.get('/screens/:screenId/image', async (c) => {
   return c.body(new Uint8Array(screen.imageBytes), 200, {
     'Content-Type': screen.mimeType || 'image/png',
     'Cache-Control': 'public, max-age=31536000, immutable',
+    'CDN-Cache-Control': 'public, max-age=31536000, immutable',
+    'Vercel-CDN-Cache-Control': 'public, max-age=31536000, immutable',
   });
 });
 
@@ -97,7 +105,7 @@ publicPrototypeRoutes.get('/config', async (c) => {
     .where(eq(surveyQuestions.studyId, study.id));
 
   const screens = await db
-    .select()
+    .select(PROTOTYPE_SCREEN_META_COLUMNS)
     .from(prototypeScreens)
     .where(eq(prototypeScreens.studyId, study.id))
     .orderBy(asc(prototypeScreens.orderIndex));

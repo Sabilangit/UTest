@@ -141,6 +141,8 @@ export function PrototypePlayerPage() {
   const [submittingState, setSubmittingState] = useState(false);
   const [singlePreviewDone, setSinglePreviewDone] = useState(false);
   const [missRipple, setMissRipple] = useState<{ x: number; y: number; key: number } | null>(null);
+  const [screenImgRetry, setScreenImgRetry] = useState(0);
+  const [overlayImgRetry, setOverlayImgRetry] = useState(0);
 
   // Telemetry refs
   const missionStartMsRef = useRef<number>(Date.now());
@@ -349,6 +351,14 @@ export function PrototypePlayerPage() {
       setToastMsg('Butuh bantuan? Petunjuk dibuka otomatis.');
     }, activeCfg.idleHintSeconds * 1000);
   }, [activeCfg, postModal, recordHintOpened]);
+
+  useEffect(() => {
+    setScreenImgRetry(0);
+  }, [currentScreenId]);
+
+  useEffect(() => {
+    setOverlayImgRetry(0);
+  }, [overlayScreenId]);
 
   useEffect(() => {
     resetIdleTimer();
@@ -671,9 +681,18 @@ export function PrototypePlayerPage() {
             style={{ aspectRatio: `${activeScreen.width} / ${activeScreen.height}` }}
           >
             <img
-              src={activeScreen.imageUrl}
+              src={
+                screenImgRetry > 0
+                  ? `${activeScreen.imageUrl}?r=${screenImgRetry}`
+                  : activeScreen.imageUrl
+              }
               alt={activeScreen.name}
               draggable={false}
+              onError={() => {
+                if (screenImgRetry < 1) {
+                  window.setTimeout(() => setScreenImgRetry((r) => r + 1), 800);
+                }
+              }}
               className="w-full h-full object-fill block select-none"
             />
 
@@ -733,9 +752,18 @@ export function PrototypePlayerPage() {
                 }}
               >
                 <img
-                  src={overlayScreen.imageUrl}
+                  src={
+                    overlayImgRetry > 0
+                      ? `${overlayScreen.imageUrl}?r=${overlayImgRetry}`
+                      : overlayScreen.imageUrl
+                  }
                   alt={overlayScreen.name}
                   draggable={false}
+                  onError={() => {
+                    if (overlayImgRetry < 1) {
+                      window.setTimeout(() => setOverlayImgRetry((r) => r + 1), 800);
+                    }
+                  }}
                   className="w-full h-full object-fill block select-none"
                 />
                 {overlayHotspots.map((hs) => (

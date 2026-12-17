@@ -46,7 +46,25 @@ export async function verifyPrototypeSyncToken(token: string): Promise<SyncToken
   }
 }
 
-export function serializeScreenRow(row: typeof prototypeScreens.$inferSelect) {
+export const PROTOTYPE_SCREEN_META_COLUMNS = {
+  id: prototypeScreens.id,
+  studyId: prototypeScreens.studyId,
+  figmaNodeId: prototypeScreens.figmaNodeId,
+  name: prototypeScreens.name,
+  orderIndex: prototypeScreens.orderIndex,
+  width: prototypeScreens.width,
+  height: prototypeScreens.height,
+  scrollDirection: prototypeScreens.scrollDirection,
+  fixedTopPx: prototypeScreens.fixedTopPx,
+  fixedBottomPx: prototypeScreens.fixedBottomPx,
+  mimeType: prototypeScreens.mimeType,
+  createdAt: prototypeScreens.createdAt,
+  updatedAt: prototypeScreens.updatedAt,
+};
+
+export function serializeScreenRow(
+  row: Omit<typeof prototypeScreens.$inferSelect, 'imageBytes'>,
+) {
   return {
     id: row.id,
     studyId: row.studyId,

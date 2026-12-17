@@ -10,10 +10,11 @@ export function buildPoolConfig(databaseUrl: string): pg.PoolConfig {
     connectionString: databaseUrl,
   };
 
-  if (process.env.VERCEL === '1') {
-    config.max = 3;
-    config.idleTimeoutMillis = 10_000;
+  if (Boolean(process.env.VERCEL)) {
+    config.max = 1;
+    config.idleTimeoutMillis = 2_000;
     config.connectionTimeoutMillis = 10_000;
+    config.allowExitOnIdle = true;
   }
 
   try {
@@ -43,6 +44,10 @@ export function buildPoolConfig(databaseUrl: string): pg.PoolConfig {
 
 export const pool = new Pool(buildPoolConfig(env.DATABASE_URL));
 
+pool.on('error', (err) => {
+  console.error('Postgres pool error:', err);
+});
+
 export const db = drizzle(pool, { schema });
 
 export async function checkDbConnection(): Promise<boolean> {
@@ -63,6 +68,20 @@ let missionEnumReady: Promise<void> | null = null;
 export function ensureMissionEnumValues(): Promise<void> {
   if (!missionEnumReady) {
     missionEnumReady = (async () => {
+      try {
+        const { rows } = await pool.query<{ cnt: number }>(`
+          SELECT COUNT(*)::int AS cnt
+          FROM pg_enum e
+          JOIN pg_type t ON t.oid = e.enumtypid
+          WHERE t.typname = 'mission_success_type'
+            AND e.enumlabel IN ('text_visible', 'click_text', 'screen_reached', 'hotspot_click')
+        `);
+        if (Number(rows[0]?.cnt ?? 0) >= 4) return;
+      } catch {
+        missionEnumReady = null;
+        return;
+      }
+
       try {
         await pool.query(
           `ALTER TYPE "public"."mission_success_type" ADD VALUE IF NOT EXISTS 'text_visible'`,
@@ -92,6 +111,20 @@ let prototypeSchemaReady: Promise<void> | null = null;
 export function ensurePrototypeSchema(): Promise<void> {
   if (!prototypeSchemaReady) {
     prototypeSchemaReady = (async () => {
+      try {
+        const { rows } = await pool.query<{ ready: boolean }>(`
+          SELECT (
+            to_regclass('public.prototype_screens') IS NOT NULL
+            AND to_regclass('public.prototype_hotspots') IS NOT NULL
+          ) AS ready
+        `);
+        await ensureMissionEnumValues();
+        if (Boolean(rows[0]?.ready)) return;
+      } catch {
+        prototypeSchemaReady = null;
+        return;
+      }
+
       try {
         await ensureMissionEnumValues();
         await pool.query(`

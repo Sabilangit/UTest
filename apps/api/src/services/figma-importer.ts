@@ -275,23 +275,35 @@ export async function importFromFigmaRestApi(params: {
     })
     .slice(0, FRAME_LIMIT);
 
-  // Fetch rendered image URLs in chunks of 20
+  // Fetch rendered image URLs in chunks of 20; wide desktop frames use scale=1 to keep payload compact
   const imageUrls = new Map<string, string>();
-  for (let i = 0; i < sortedFrames.length; i += 20) {
-    const chunk = sortedFrames.slice(i, i + 20);
-    const idsParam = chunk.map((f) => encodeURIComponent(f.id)).join(',');
-    const imgRes = await fetchFigmaJson<{ images?: Record<string, string | null> }>(
-      `https://api.figma.com/v1/images/${parsedUrl.fileKey}?ids=${idsParam}&format=png&scale=1.5`,
-      params.accessToken,
-    );
-    for (const [nodeId, url] of Object.entries(imgRes.images ?? {})) {
-      if (url) imageUrls.set(nodeId, url);
+  const scaleGroups = [
+    {
+      scale: '1',
+      frames: sortedFrames.filter((f) => (f.absoluteBoundingBox?.width ?? 0) >= 900),
+    },
+    {
+      scale: '1.5',
+      frames: sortedFrames.filter((f) => (f.absoluteBoundingBox?.width ?? 0) < 900),
+    },
+  ];
+  for (const group of scaleGroups) {
+    for (let i = 0; i < group.frames.length; i += 20) {
+      const chunk = group.frames.slice(i, i + 20);
+      const idsParam = chunk.map((f) => encodeURIComponent(f.id)).join(',');
+      const imgRes = await fetchFigmaJson<{ images?: Record<string, string | null> }>(
+        `https://api.figma.com/v1/images/${parsedUrl.fileKey}?ids=${idsParam}&format=png&scale=${group.scale}`,
+        params.accessToken,
+      );
+      for (const [nodeId, url] of Object.entries(imgRes.images ?? {})) {
+        if (url) imageUrls.set(nodeId, url);
+      }
     }
   }
 
   const downloadedBuffers = new Map<string, { buf: Buffer; mimeType: string }>();
-  for (let i = 0; i < sortedFrames.length; i += 4) {
-    const batch = sortedFrames.slice(i, i + 4);
+  for (let i = 0; i < sortedFrames.length; i += 8) {
+    const batch = sortedFrames.slice(i, i + 8);
     await Promise.all(
       batch.map(async (frame) => {
         const url = imageUrls.get(frame.id);

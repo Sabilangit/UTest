@@ -13,6 +13,7 @@ import { prototypeHotspots, prototypeScreens, studies } from '../db/schema.js';
 import { requireAuth, type AuthVariables } from '../middleware/auth.js';
 import { FigmaImportError, importFromFigmaRestApi } from '../services/figma-importer.js';
 import {
+  PROTOTYPE_SCREEN_META_COLUMNS,
   serializeHotspotRow,
   serializeScreenRow,
   signPrototypeSyncToken,
@@ -32,7 +33,7 @@ prototypeRoutes.get('/:studyId/prototype', async (c) => {
   if (error || !study) return error;
 
   const screens = await db
-    .select()
+    .select(PROTOTYPE_SCREEN_META_COLUMNS)
     .from(prototypeScreens)
     .where(eq(prototypeScreens.studyId, study.id))
     .orderBy(asc(prototypeScreens.orderIndex));
@@ -132,7 +133,7 @@ prototypeRoutes.post('/:studyId/prototype/screens', async (c) => {
       imageBytes: buf,
       mimeType: file.type || 'image/png',
     })
-    .returning();
+    .returning(PROTOTYPE_SCREEN_META_COLUMNS);
 
   await db
     .update(studies)
@@ -164,7 +165,7 @@ prototypeRoutes.put('/:studyId/prototype/screens/reorder', async (c) => {
   }
 
   const screens = await db
-    .select()
+    .select(PROTOTYPE_SCREEN_META_COLUMNS)
     .from(prototypeScreens)
     .where(eq(prototypeScreens.studyId, study.id))
     .orderBy(asc(prototypeScreens.orderIndex));
@@ -189,7 +190,7 @@ prototypeRoutes.patch('/:studyId/prototype/screens/:screenId', async (c) => {
     .update(prototypeScreens)
     .set({ ...parsed.data, updatedAt: new Date() })
     .where(and(eq(prototypeScreens.id, screenId), eq(prototypeScreens.studyId, study.id)))
-    .returning();
+    .returning(PROTOTYPE_SCREEN_META_COLUMNS);
 
   if (!updated) return apiError(c, 404, 'NOT_FOUND', 'Screen tidak ditemukan.');
   return c.json({ screen: serializeScreenRow(updated) });

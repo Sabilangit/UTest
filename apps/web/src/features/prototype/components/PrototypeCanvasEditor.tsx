@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   PrototypeActionType,
   PrototypeHotspotDto,
@@ -63,8 +63,13 @@ export function PrototypeCanvasEditor({
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
   const [dragCurrent, setDragCurrent] = useState<{ x: number; y: number } | null>(null);
   const [selectedHotspotId, setSelectedHotspotId] = useState<string | null>(null);
+  const [imgRetry, setImgRetry] = useState(0);
 
   const activeScreen = screens.find((s) => s.id === activeScreenId) ?? screens[0] ?? null;
+
+  useEffect(() => {
+    setImgRetry(0);
+  }, [activeScreen?.id]);
   const screenHotspots = activeScreen
     ? hotspots.filter((h) => h.screenId === activeScreen.id)
     : [];
@@ -221,9 +226,14 @@ export function PrototypeCanvasEditor({
           }}
         >
           <img
-            src={activeScreen.imageUrl}
+            src={imgRetry > 0 ? `${activeScreen.imageUrl}?r=${imgRetry}` : activeScreen.imageUrl}
             alt={activeScreen.name}
             draggable={false}
+            onError={() => {
+              if (imgRetry < 1) {
+                window.setTimeout(() => setImgRetry((r) => r + 1), 800);
+              }
+            }}
             className="w-full h-full object-fill block pointer-events-none"
           />
 
