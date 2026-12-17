@@ -6,6 +6,7 @@ import {
   type PickerPurpose,
   type PickerRichPayload,
 } from '@utest/shared';
+import { nativeAddListener, nativeFetch, nativeRemoveListener } from './modules/native-dom.js';
 import { generateStableSelector } from './modules/selector-gen.js';
 import { ICONS } from './ui/icons.js';
 import { TopLayerHostManager } from './ui/top-layer.js';
@@ -304,11 +305,18 @@ const CLICK_RESOLVE_SELECTOR =
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .flow-panel.is-hidden, .highlight.is-hidden { display: none; }
+    .flow-target-val { color: #FAFAFA; }
+    .flow-status-ok { color: #6EE7B7; }
   `;
+  let shellDynamicSheet: CSSStyleSheet | null = null;
+  let hlDynamicSheet: CSSStyleSheet | null = null;
   if ('adoptedStyleSheets' in shadow && typeof CSSStyleSheet !== 'undefined') {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(css);
-    shadow.adoptedStyleSheets = [sheet];
+    shellDynamicSheet = new CSSStyleSheet();
+    hlDynamicSheet = new CSSStyleSheet();
+    shadow.adoptedStyleSheets = [sheet, shellDynamicSheet, hlDynamicSheet];
   } else {
     const style = document.createElement('style');
     style.textContent = css;
@@ -316,7 +324,7 @@ const CLICK_RESOLVE_SELECTOR =
   }
 
   const highlight = document.createElement('div');
-  highlight.className = 'highlight';
+  highlight.className = 'highlight is-hidden';
   const highlightTag = document.createElement('div');
   highlightTag.className = 'highlight-tag';
   highlight.appendChild(highlightTag);
@@ -329,10 +337,42 @@ const CLICK_RESOLVE_SELECTOR =
   const toolbar = document.createElement('div');
   toolbar.className = 'toolbar';
   const flowPanel = document.createElement('div');
-  flowPanel.className = 'flow-panel';
-  flowPanel.style.display = 'none';
+  flowPanel.className = 'flow-panel is-hidden';
   shell.appendChild(toolbar);
   shell.appendChild(flowPanel);
+
+  const hideHighlight = () => {
+    highlight.classList.add('is-hidden');
+    if (hlDynamicSheet) {
+      hlDynamicSheet.replaceSync('');
+    } else {
+      highlight.style.display = 'none';
+    }
+  };
+
+  const setHighlightRect = (rect: DOMRect) => {
+    highlight.classList.remove('is-hidden');
+    const tagTop = rect.top < 28 ? `${rect.height + 4}px` : '-22px';
+    if (hlDynamicSheet) {
+      hlDynamicSheet.replaceSync(
+        `.highlight { display: block; top: ${rect.top}px; left: ${rect.left}px; width: ${rect.width}px; height: ${rect.height}px; } .highlight-tag { top: ${tagTop}; }`,
+      );
+    } else {
+      highlight.style.display = 'block';
+      highlight.style.top = `${rect.top}px`;
+      highlight.style.left = `${rect.left}px`;
+      highlight.style.width = `${rect.width}px`;
+      highlight.style.height = `${rect.height}px`;
+      highlightTag.style.top = tagTop;
+    }
+  };
+
+  const setFlowPanelVisible = (visible: boolean) => {
+    flowPanel.classList.toggle('is-hidden', !visible);
+    if (!shellDynamicSheet) {
+      flowPanel.style.display = visible ? 'flex' : 'none';
+    }
+  };
 
   const topLayer = new TopLayerHostManager(host);
   topLayer.mount();
@@ -376,20 +416,38 @@ const CLICK_RESOLVE_SELECTOR =
       const clampedX = Math.max(8, Math.min(window.innerWidth - w - 8, dragPos.x));
       const clampedY = Math.max(8, Math.min(window.innerHeight - h - 8, dragPos.y));
       dragPos = { x: clampedX, y: clampedY };
-      shell.style.left = `${clampedX}px`;
-      shell.style.top = `${clampedY}px`;
-      shell.style.bottom = 'auto';
-      shell.style.transform = 'none';
+      if (shellDynamicSheet) {
+        shellDynamicSheet.replaceSync(
+          `.shell { left: ${clampedX}px; top: ${clampedY}px; bottom: auto; transform: none; }`,
+        );
+      } else {
+        shell.style.left = `${clampedX}px`;
+        shell.style.top = `${clampedY}px`;
+        shell.style.bottom = 'auto';
+        shell.style.transform = 'none';
+      }
     } else if (dockPos === 'bottom') {
-      shell.style.left = '50%';
-      shell.style.top = 'auto';
-      shell.style.bottom = '12px';
-      shell.style.transform = 'translateX(-50%)';
+      if (shellDynamicSheet) {
+        shellDynamicSheet.replaceSync(
+          `.shell { left: 50%; top: auto; bottom: 12px; transform: translateX(-50%); }`,
+        );
+      } else {
+        shell.style.left = '50%';
+        shell.style.top = 'auto';
+        shell.style.bottom = '12px';
+        shell.style.transform = 'translateX(-50%)';
+      }
     } else {
-      shell.style.left = '50%';
-      shell.style.top = '12px';
-      shell.style.bottom = 'auto';
-      shell.style.transform = 'translateX(-50%)';
+      if (shellDynamicSheet) {
+        shellDynamicSheet.replaceSync(
+          `.shell { left: 50%; top: 12px; bottom: auto; transform: translateX(-50%); }`,
+        );
+      } else {
+        shell.style.left = '50%';
+        shell.style.top = '12px';
+        shell.style.bottom = 'auto';
+        shell.style.transform = 'translateX(-50%)';
+      }
     }
   };
 
@@ -534,8 +592,8 @@ const CLICK_RESOLVE_SELECTOR =
       onHistoryChange();
       return r;
     };
-    window.addEventListener('popstate', onHistoryChange);
-    window.addEventListener('hashchange', onHistoryChange);
+    nativeAddListener(window, 'popstate', onHistoryChange);
+    nativeAddListener(window, 'hashchange', onHistoryChange);
     routePollTimer = window.setInterval(recordCurrentUrlIfNeeded, 400);
     recordCurrentUrlIfNeeded();
   }
@@ -658,25 +716,20 @@ const CLICK_RESOLVE_SELECTOR =
     if (!isPickingActive()) return;
     const path = e.composedPath?.() ?? [];
     if (path.includes(host)) {
-      highlight.style.display = 'none';
+      hideHighlight();
       return;
     }
     const target = e.target as Element | null;
     if (!target || target === host || host.contains(target)) {
-      highlight.style.display = 'none';
+      hideHighlight();
       return;
     }
     const rect = target.getBoundingClientRect();
-    highlight.style.display = 'block';
-    highlight.style.top = `${rect.top}px`;
-    highlight.style.left = `${rect.left}px`;
-    highlight.style.width = `${rect.width}px`;
-    highlight.style.height = `${rect.height}px`;
+    setHighlightRect(rect);
 
     const shortText = getCleanElementLabel(target).slice(0, 28);
     const tagName = target.tagName.toLowerCase();
     highlightTag.textContent = shortText ? `<${tagName}> ${shortText}` : `<${tagName}>`;
-    highlightTag.style.top = rect.top < 28 ? `${rect.height + 4}px` : '-22px';
   };
 
   const interceptPointerBeforeApp = (e: Event) => {
@@ -769,7 +822,7 @@ const CLICK_RESOLVE_SELECTOR =
         checkInputValue: false,
       });
       pinPickMode = false;
-      highlight.style.display = 'none';
+      hideHighlight();
       saveFlow(flowState);
     } else if (purpose === 'record_flow' && flowState.phase === 'confirm') {
       flowState.customFinalMode = 'custom_element';
@@ -777,7 +830,7 @@ const CLICK_RESOLVE_SELECTOR =
       flowState.customText = pickedText;
       flowState.finalStepId = null;
       pickMode = false;
-      highlight.style.display = 'none';
+      hideHighlight();
       saveFlow(flowState);
     } else if (purpose === 'guardrail_selector') {
       if (!multiSelectors.includes(pickedSelector)) {
@@ -805,17 +858,17 @@ const CLICK_RESOLVE_SELECTOR =
     if (purpose === 'record_flow') {
       window.history.pushState = origPush;
       window.history.replaceState = origReplace;
-      window.removeEventListener('popstate', onHistoryChange);
-      window.removeEventListener('hashchange', onHistoryChange);
+      nativeRemoveListener(window, 'popstate', onHistoryChange);
+      nativeRemoveListener(window, 'hashchange', onHistoryChange);
     }
-    window.removeEventListener('mousemove', onMouseMove, true);
-    window.removeEventListener('pointerdown', interceptPointerBeforeApp, true);
-    window.removeEventListener('mousedown', interceptPointerBeforeApp, true);
-    window.removeEventListener('mouseup', interceptPointerBeforeApp, true);
-    window.removeEventListener('click', onClick, true);
-    window.removeEventListener('input', onInputCapture, true);
-    window.removeEventListener('change', onInputCapture, true);
-    window.removeEventListener('resize', onResize);
+    nativeRemoveListener(window, 'mousemove', onMouseMove as EventListener, true);
+    nativeRemoveListener(window, 'pointerdown', interceptPointerBeforeApp, true);
+    nativeRemoveListener(window, 'mousedown', interceptPointerBeforeApp, true);
+    nativeRemoveListener(window, 'mouseup', interceptPointerBeforeApp, true);
+    nativeRemoveListener(window, 'click', onClick as EventListener, true);
+    nativeRemoveListener(window, 'input', onInputCapture, true);
+    nativeRemoveListener(window, 'change', onInputCapture, true);
+    nativeRemoveListener(window, 'resize', onResize);
     topLayer.destroy();
   };
 
@@ -830,7 +883,7 @@ const CLICK_RESOLVE_SELECTOR =
     autoCloseDelayMs = 900,
   ) => {
     try {
-      const res = await fetch(`${apiOrigin}/api/public/picker/select`, {
+      const res = await nativeFetch(`${apiOrigin}/api/public/picker/select`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -890,14 +943,14 @@ const CLICK_RESOLVE_SELECTOR =
           if (dragPos) {
             sessionStorage.setItem(POS_KEY, JSON.stringify(dragPos));
           }
-          window.removeEventListener('pointermove', onMove);
-          window.removeEventListener('pointerup', onUp);
-          window.removeEventListener('pointercancel', onUp);
+          nativeRemoveListener(window, 'pointermove', onMove as EventListener);
+          nativeRemoveListener(window, 'pointerup', onUp);
+          nativeRemoveListener(window, 'pointercancel', onUp);
         };
 
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
-        window.addEventListener('pointercancel', onUp);
+        nativeAddListener(window, 'pointermove', onMove as EventListener);
+        nativeAddListener(window, 'pointerup', onUp);
+        nativeAddListener(window, 'pointercancel', onUp);
       });
     }
 
@@ -927,7 +980,7 @@ const CLICK_RESOLVE_SELECTOR =
   };
 
   function renderFlowConfirmPanel() {
-    flowPanel.style.display = 'flex';
+    setFlowPanelVisible(true);
     const steps = flowState.steps;
     const finalStep =
       flowState.customFinalMode === 'step'
@@ -1007,8 +1060,8 @@ const CLICK_RESOLVE_SELECTOR =
       </div>
 
       <div class="flow-foot">
-        <span>${Math.min(10, includedCheckpoints.length)} checkpoint wajib • Target: <strong style="color:#FAFAFA;">${escapeHtml(finalDesc)}</strong></span>
-        ${statusMessage ? `<span style="color:#6EE7B7;">${escapeHtml(statusMessage)}</span>` : ''}
+        <span>${Math.min(10, includedCheckpoints.length)} checkpoint wajib • Target: <strong class="flow-target-val">${escapeHtml(finalDesc)}</strong></span>
+        ${statusMessage ? `<span class="flow-status-ok">${escapeHtml(statusMessage)}</span>` : ''}
       </div>
     `;
 
@@ -1023,7 +1076,7 @@ const CLICK_RESOLVE_SELECTOR =
       flowState.customFinalMode = 'current_url';
       flowState.finalStepId = null;
       pickMode = false;
-      highlight.style.display = 'none';
+      hideHighlight();
       saveFlow(flowState);
       renderToolbar();
     });
@@ -1040,7 +1093,7 @@ const CLICK_RESOLVE_SELECTOR =
       flowState.phase = 'recording';
       pickMode = false;
       pinPickMode = false;
-      highlight.style.display = 'none';
+      hideHighlight();
       saveFlow(flowState);
       renderToolbar();
     });
@@ -1070,7 +1123,7 @@ const CLICK_RESOLVE_SELECTOR =
         flowState.customFinalMode = 'step';
         flowState.finalStepId = step.id;
         pickMode = false;
-        highlight.style.display = 'none';
+        hideHighlight();
         saveFlow(flowState);
         renderToolbar();
       });
@@ -1088,7 +1141,7 @@ const CLICK_RESOLVE_SELECTOR =
   }
 
   function renderToolbar() {
-    flowPanel.style.display = 'none';
+    setFlowPanelVisible(false);
 
     if (purpose === 'record_flow') {
       if (flowState.phase === 'ready') {
@@ -1139,14 +1192,14 @@ const CLICK_RESOLVE_SELECTOR =
         bindCommonChrome();
         toolbar.querySelector('#rec-pin')?.addEventListener('click', () => {
           pinPickMode = !pinPickMode;
-          if (!pinPickMode) highlight.style.display = 'none';
+          if (!pinPickMode) hideHighlight();
           renderToolbar();
         });
         toolbar.querySelector('#rec-stop')?.addEventListener('click', () => {
           recordCurrentUrlIfNeeded();
           pinPickMode = false;
           pickMode = false;
-          highlight.style.display = 'none';
+          hideHighlight();
           flowState.phase = 'confirm';
 
           if (
@@ -1341,7 +1394,7 @@ const CLICK_RESOLVE_SELECTOR =
       });
       toolbar.querySelector('#mode-nav')?.addEventListener('click', () => {
         pickMode = false;
-        highlight.style.display = 'none';
+        hideHighlight();
         renderToolbar();
       });
       toolbar.querySelector('#btn-undo-sel')?.addEventListener('click', () => {
@@ -1412,7 +1465,7 @@ const CLICK_RESOLVE_SELECTOR =
     });
     toolbar.querySelector('#mode-nav')?.addEventListener('click', () => {
       pickMode = false;
-      highlight.style.display = 'none';
+      hideHighlight();
       renderToolbar();
     });
     toolbar.querySelector('#btn-parent')?.addEventListener('click', () => {
@@ -1468,13 +1521,13 @@ const CLICK_RESOLVE_SELECTOR =
     applyShellPosition();
   }
 
-  window.addEventListener('mousemove', onMouseMove, true);
-  window.addEventListener('pointerdown', interceptPointerBeforeApp, true);
-  window.addEventListener('mousedown', interceptPointerBeforeApp, true);
-  window.addEventListener('mouseup', interceptPointerBeforeApp, true);
-  window.addEventListener('click', onClick, true);
-  window.addEventListener('input', onInputCapture, true);
-  window.addEventListener('change', onInputCapture, true);
-  window.addEventListener('resize', onResize);
+  nativeAddListener(window, 'mousemove', onMouseMove as EventListener, true);
+  nativeAddListener(window, 'pointerdown', interceptPointerBeforeApp, true);
+  nativeAddListener(window, 'mousedown', interceptPointerBeforeApp, true);
+  nativeAddListener(window, 'mouseup', interceptPointerBeforeApp, true);
+  nativeAddListener(window, 'click', onClick as EventListener, true);
+  nativeAddListener(window, 'input', onInputCapture, true);
+  nativeAddListener(window, 'change', onInputCapture, true);
+  nativeAddListener(window, 'resize', onResize);
   renderToolbar();
 })();

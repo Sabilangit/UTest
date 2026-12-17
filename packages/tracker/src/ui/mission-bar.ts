@@ -4,6 +4,7 @@ import {
   parseCopyableTokens,
   type HintSource,
 } from '@utest/shared';
+import { nativeAddListener, nativeRemoveListener } from '../modules/native-dom.js';
 import type { RunnerDemoAccount, RunnerMission } from '../modules/types.js';
 import { ICONS } from './icons.js';
 import { SpotlightOverlay } from './spotlight.js';
@@ -64,6 +65,8 @@ export class MissionBarUI {
   private feedbackDraft = '';
   private selectedSeq: number | null = null;
   private dragOffset: { x: number; y: number } | null = null;
+  private previewCpOpen = false;
+  private dynamicSheet: CSSStyleSheet | null = null;
   private boundMobileOutsideTap: ((e: PointerEvent) => void) | null = null;
   private boundMobileInputFocus: ((e: FocusEvent) => void) | null = null;
 
@@ -101,7 +104,7 @@ export class MissionBarUI {
       this.minimized = true;
       this.render();
     };
-    window.addEventListener('pointerdown', this.boundMobileOutsideTap, {
+    nativeAddListener(window, 'pointerdown', this.boundMobileOutsideTap as EventListener, {
       capture: true,
       passive: true,
     });
@@ -128,7 +131,7 @@ export class MissionBarUI {
         this.render();
       }
     };
-    window.addEventListener('focusin', this.boundMobileInputFocus, {
+    nativeAddListener(window, 'focusin', this.boundMobileInputFocus as EventListener, {
       capture: true,
       passive: true,
     });
@@ -173,6 +176,7 @@ export class MissionBarUI {
         box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.22);
         animation: utest-pulse 1.3s ease-in-out infinite;
       }
+      .spotlight-box.is-hidden { display: none; }
       .spotlight-label {
         position: absolute;
         top: -24px;
@@ -261,6 +265,28 @@ export class MissionBarUI {
         text-overflow: ellipsis;
       }
       .preview-debug.ok { color: #047857; background: #ECFDF5; }
+      .preview-cp-summary {
+        background: #FAFAFA;
+        border-bottom: 1px solid #E4E4E7;
+        padding: 4px 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .preview-cp-toggle {
+        background: none;
+        border: none;
+        padding: 0;
+        font-size: 10.5px;
+        font-weight: 500;
+        color: #3F3F46;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .preview-cp-toggle:hover { color: #18181B; }
       .preview-cp-list {
         background: #FAFAFA;
         border-bottom: 1px solid #E4E4E7;
@@ -285,6 +311,11 @@ export class MissionBarUI {
         cursor: pointer;
       }
       .preview-cp-reset:hover { background: #F4F4F5; }
+      .briefing-note { font-size: 11.5px; color: #52525B; }
+      .inline-actions { display: flex; gap: 4px; }
+      .btn-xs { padding: 4px 7px; font-size: 11px; }
+      .btn-autofill { padding: 3px 8px; font-size: 11px; }
+      .demo-row-actions { margin-top: 2px; }
       .modal-err {
         margin-top: 8px;
         background: #FFF1F2;
@@ -678,7 +709,8 @@ export class MissionBarUI {
     if ('adoptedStyleSheets' in this.shadow && typeof CSSStyleSheet !== 'undefined') {
       const sheet = new CSSStyleSheet();
       sheet.replaceSync(css);
-      this.shadow.adoptedStyleSheets = [sheet];
+      this.dynamicSheet = new CSSStyleSheet();
+      this.shadow.adoptedStyleSheets = [sheet, this.dynamicSheet];
     } else {
       const style = document.createElement('style');
       style.textContent = css;
@@ -829,14 +861,23 @@ export class MissionBarUI {
     this.render();
   }
 
+  private applyDynamicStyles(progressPct: number, dragOffset: { x: number; y: number } | null) {
+    if (!this.dynamicSheet) return;
+    const dragRule =
+      dragOffset && window.innerWidth >= 640
+        ? `.wrap.dragged { left: ${dragOffset.x}px; top: ${dragOffset.y}px; right: auto; bottom: auto; }`
+        : '';
+    this.dynamicSheet.replaceSync(`.progress-fill { width: ${progressPct}%; } ${dragRule}`);
+  }
+
   destroy() {
     this.spotlight.hide();
     if (this.boundMobileOutsideTap) {
-      window.removeEventListener('pointerdown', this.boundMobileOutsideTap, true);
+      nativeRemoveListener(window, 'pointerdown', this.boundMobileOutsideTap as EventListener, true);
       this.boundMobileOutsideTap = null;
     }
     if (this.boundMobileInputFocus) {
-      window.removeEventListener('focusin', this.boundMobileInputFocus, true);
+      nativeRemoveListener(window, 'focusin', this.boundMobileInputFocus as EventListener, true);
       this.boundMobileInputFocus = null;
     }
     this.topLayer.destroy();
@@ -984,10 +1025,11 @@ export class MissionBarUI {
     }
 
     const wrap = document.createElement('div');
+    const isDragged = Boolean(this.dragOffset && window.innerWidth >= 640);
     wrap.className = `wrap ${this.dockCorner === 'bottom-left' ? 'left' : 'right'} ${
       this.minimized ? 'minimized' : ''
-    }`;
-    if (this.dragOffset && window.innerWidth >= 640) {
+    } ${isDragged ? 'dragged' : ''}`;
+    if (isDragged && !this.dynamicSheet && this.dragOffset) {
       wrap.style.left = `${this.dragOffset.x}px`;
       wrap.style.top = `${this.dragOffset.y}px`;
       wrap.style.right = 'auto';
@@ -1082,9 +1124,10 @@ export class MissionBarUI {
       100,
       Math.max(0, Math.round((m.orderIndex / Math.max(1, this.totalMissions)) * 100)),
     );
+    this.applyDynamicStyles(progressPct, this.dragOffset);
 
     card.innerHTML = `
-      <div class="progress-track" aria-hidden="true"><div class="progress-fill" style="width:${progressPct}%;"></div></div>
+      <div class="progress-track" aria-hidden="true"><div class="progress-fill"></div></div>
       ${
         this.isPreview
           ? `<div class="preview-banner"><span>MODE PREVIEW</span><button type="button" class="preview-exit" id="utest-exit-preview">Keluar</button></div>${
@@ -1093,12 +1136,16 @@ export class MissionBarUI {
                 : ''
             }${
               cfg.checkpoints.length > 0
-                ? `<div class="preview-cp-list">${cfg.checkpoints
-                    .map((cp) => {
-                      const done = completedCheckpoints.some((c) => c.id === cp.id);
-                      return `<span class="preview-cp-item ${done ? 'done' : ''}">${done ? ICONS.check : '○'} ${this.escapeHtml(cp.label)}</span>`;
-                    })
-                    .join('')}<button type="button" class="preview-cp-reset" id="utest-reset-cp-btn">Reset Langkah</button></div>`
+                ? `<div class="preview-cp-summary"><button type="button" class="preview-cp-toggle" id="utest-preview-cp-toggle">Checklist ${completedCheckpoints.length}/${cfg.checkpoints.length} ${this.previewCpOpen ? '▴' : '▾'}</button><button type="button" class="preview-cp-reset" id="utest-reset-cp-btn">Reset Langkah</button></div>${
+                    this.previewCpOpen
+                      ? `<div class="preview-cp-list">${cfg.checkpoints
+                          .map((cp) => {
+                            const done = completedCheckpoints.some((c) => c.id === cp.id);
+                            return `<span class="preview-cp-item ${done ? 'done' : ''}">${done ? ICONS.check : '○'} ${this.escapeHtml(cp.label)}</span>`;
+                          })
+                          .join('')}</div>`
+                      : ''
+                  }`
                 : ''
             }`
           : ''
@@ -1149,7 +1196,7 @@ export class MissionBarUI {
           this.briefingPending
             ? `
           <div class="footer">
-            <span style="font-size:11.5px;color:#52525B;">Baca skenario dulu, lalu mulai.</span>
+            <span class="briefing-note">Baca skenario dulu, lalu mulai.</span>
             <button type="button" class="btn-primary" id="utest-start-briefing">Mulai Task</button>
           </div>
         `
@@ -1174,8 +1221,8 @@ export class MissionBarUI {
               ? `
             <div class="offpath">
               <span>Di luar halaman tugas</span>
-              <div style="display:flex;gap:4px;">
-                ${m.startUrl.trim() ? `<button type="button" class="btn-secondary" id="utest-offpath-reset-btn" style="padding:4px 7px;font-size:11px;">Mulai Ulang</button>` : ''}
+              <div class="inline-actions">
+                ${m.startUrl.trim() ? `<button type="button" class="btn-secondary btn-xs" id="utest-offpath-reset-btn">Mulai Ulang</button>` : ''}
                 <button type="button" class="btn-return" id="utest-return-btn">${ICONS.cornerUpLeft} Kembali</button>
               </div>
             </div>
@@ -1188,8 +1235,8 @@ export class MissionBarUI {
               ? `
             <div class="idle-offer">
               <span>Butuh petunjuk?</span>
-              <div style="display:flex;gap:4px;">
-                ${m.startUrl.trim() ? `<button type="button" class="btn-secondary" id="utest-idle-reset-btn" style="padding:4px 7px;font-size:11px;">Mulai Ulang</button>` : ''}
+              <div class="inline-actions">
+                ${m.startUrl.trim() ? `<button type="button" class="btn-secondary btn-xs" id="utest-idle-reset-btn">Mulai Ulang</button>` : ''}
                 <button type="button" class="btn-return" id="utest-idle-hint-btn">${ICONS.lightbulb} Lihat Petunjuk</button>
               </div>
             </div>
@@ -1224,9 +1271,9 @@ export class MissionBarUI {
               ${this.demoAccount.note ? `<div class="demo-note">${this.escapeHtml(this.demoAccount.note)}</div>` : ''}
               <div class="demo-row"><span>Email</span><button type="button" class="demo-copy ${this.copiedKey === 'demo-email' ? 'copied' : ''}" id="utest-copy-email">${this.copiedKey === 'demo-email' ? `${ICONS.check} Tersalin` : this.escapeHtml(this.demoAccount.email)}</button></div>
               <div class="demo-row"><span>Password</span><button type="button" class="demo-copy ${this.copiedKey === 'demo-pass' ? 'copied' : ''}" id="utest-copy-pass">${this.copiedKey === 'demo-pass' ? `${ICONS.check} Tersalin` : this.escapeHtml(this.demoAccount.password)}</button></div>
-              <div class="demo-row" style="margin-top:2px;">
+              <div class="demo-row demo-row-actions">
                 <span class="demo-note">${this.escapeHtml(this.autoFillStatus)}</span>
-                <button type="button" class="btn-secondary" id="utest-autofill-btn" style="padding:3px 8px;font-size:11px;">Isi Otomatis</button>
+                <button type="button" class="btn-secondary btn-autofill" id="utest-autofill-btn">Isi Otomatis</button>
               </div>
             </div>
           `
@@ -1276,6 +1323,10 @@ export class MissionBarUI {
 
     card.querySelector('#utest-reset-btn')?.addEventListener('click', () => {
       this.callbacks.onResetToStartUrl();
+    });
+    card.querySelector('#utest-preview-cp-toggle')?.addEventListener('click', () => {
+      this.previewCpOpen = !this.previewCpOpen;
+      this.render();
     });
     card.querySelector('#utest-reset-cp-btn')?.addEventListener('click', () => {
       this.callbacks.onResetCheckpoints();
@@ -1389,22 +1440,27 @@ export class MissionBarUI {
             x: Math.max(8, Math.min(window.innerWidth - rect.width - 8, moveEv.clientX - startX)),
             y: Math.max(8, Math.min(window.innerHeight - rect.height - 8, moveEv.clientY - startY)),
           };
-          wrap.style.left = `${this.dragOffset.x}px`;
-          wrap.style.top = `${this.dragOffset.y}px`;
-          wrap.style.right = 'auto';
-          wrap.style.bottom = 'auto';
+          wrap.classList.add('dragged');
+          if (this.dynamicSheet) {
+            this.applyDynamicStyles(progressPct, this.dragOffset);
+          } else {
+            wrap.style.left = `${this.dragOffset.x}px`;
+            wrap.style.top = `${this.dragOffset.y}px`;
+            wrap.style.right = 'auto';
+            wrap.style.bottom = 'auto';
+          }
         };
 
         const onUp = () => {
           this.topLayer.setPaused(false);
-          window.removeEventListener('pointermove', onMove);
-          window.removeEventListener('pointerup', onUp);
-          window.removeEventListener('pointercancel', onUp);
+          nativeRemoveListener(window, 'pointermove', onMove as EventListener);
+          nativeRemoveListener(window, 'pointerup', onUp);
+          nativeRemoveListener(window, 'pointercancel', onUp);
         };
 
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
-        window.addEventListener('pointercancel', onUp);
+        nativeAddListener(window, 'pointermove', onMove as EventListener);
+        nativeAddListener(window, 'pointerup', onUp);
+        nativeAddListener(window, 'pointercancel', onUp);
       });
     }
   }

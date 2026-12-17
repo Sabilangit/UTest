@@ -1,3 +1,5 @@
+import { nativeAddListener, nativeFetch, nativeRemoveListener } from './native-dom.js';
+
 export interface ClickEventPayload {
   missionId: string | null;
   pageUrl: string;
@@ -23,6 +25,12 @@ export class BeaconQueue {
   private apiOrigin: string;
   private sessionToken: string;
   private isPreview: boolean;
+  private boundVis = () => {
+    if (document.visibilityState === 'hidden') {
+      this.flush(true);
+    }
+  };
+  private boundHide = () => this.flush(true);
 
   constructor(apiOrigin: string, sessionToken: string, isPreview: boolean) {
     this.apiOrigin = apiOrigin;
@@ -32,12 +40,8 @@ export class BeaconQueue {
 
   start() {
     this.timer = window.setInterval(() => this.flush(false), 3000);
-    window.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') {
-        this.flush(true);
-      }
-    });
-    window.addEventListener('pagehide', () => this.flush(true));
+    nativeAddListener(window, 'visibilitychange', this.boundVis);
+    nativeAddListener(window, 'pagehide', this.boundHide);
   }
 
   push(ev: ClickEventPayload) {
@@ -62,7 +66,7 @@ export class BeaconQueue {
       return;
     }
 
-    fetch(url, {
+    nativeFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
@@ -72,6 +76,8 @@ export class BeaconQueue {
 
   stop() {
     this.flush(true);
+    nativeRemoveListener(window, 'visibilitychange', this.boundVis);
+    nativeRemoveListener(window, 'pagehide', this.boundHide);
     if (this.timer !== null) {
       window.clearInterval(this.timer);
       this.timer = null;

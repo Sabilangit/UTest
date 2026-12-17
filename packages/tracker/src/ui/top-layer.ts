@@ -1,3 +1,5 @@
+import { nativeAddListener, nativeRemoveListener } from '../modules/native-dom.js';
+
 const HOST_CSS_TEXT = [
   'all: initial !important',
   'position: fixed !important',
@@ -102,7 +104,7 @@ export class TopLayerHostManager {
     }
 
     for (const evt of BUBBLE_STOP_EVENTS) {
-      this.host.addEventListener(evt, this.boundStopBubble, false);
+      nativeAddListener(this.host, evt, this.boundStopBubble, false);
     }
 
     this.promote(false);
@@ -163,8 +165,8 @@ export class TopLayerHostManager {
       attributeFilter: ['open', 'popover'],
     });
 
-    document.addEventListener('toggle', this.boundToggle, true);
-    document.addEventListener('close', this.boundDialogClose, true);
+    nativeAddListener(document, 'toggle', this.boundToggle, true);
+    nativeAddListener(document, 'close', this.boundDialogClose, true);
   }
 
   setPaused(paused: boolean) {
@@ -177,7 +179,24 @@ export class TopLayerHostManager {
     }
   }
 
+  private static hostSheetMounted = false;
+
   private applyHostStyles() {
+    if ('adoptedStyleSheets' in document && typeof CSSStyleSheet !== 'undefined') {
+      if (!TopLayerHostManager.hostSheetMounted) {
+        try {
+          const sheet = new CSSStyleSheet();
+          sheet.replaceSync(`#utest-root, #utest-picker-root { ${HOST_CSS_TEXT} }`);
+          document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+          TopLayerHostManager.hostSheetMounted = true;
+          return;
+        } catch {
+          // fallback below if adoptedStyleSheets rejects
+        }
+      } else {
+        return;
+      }
+    }
     if (this.host.style.cssText !== HOST_CSS_TEXT) {
       this.host.style.cssText = HOST_CSS_TEXT;
     }
@@ -261,10 +280,10 @@ export class TopLayerHostManager {
       this.observer.disconnect();
       this.observer = null;
     }
-    document.removeEventListener('toggle', this.boundToggle, true);
-    document.removeEventListener('close', this.boundDialogClose, true);
+    nativeRemoveListener(document, 'toggle', this.boundToggle, true);
+    nativeRemoveListener(document, 'close', this.boundDialogClose, true);
     for (const evt of BUBBLE_STOP_EVENTS) {
-      this.host.removeEventListener(evt, this.boundStopBubble, false);
+      nativeRemoveListener(this.host, evt, this.boundStopBubble, false);
     }
 
     if (supportsPopover(this.host)) {

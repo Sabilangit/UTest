@@ -15,6 +15,7 @@ import {
   matchesClickText,
 } from './modules/element-watcher.js';
 import { GuardrailEngine } from './modules/guardrail.js';
+import { nativeAddListener, nativeFetch, nativeRemoveListener } from './modules/native-dom.js';
 import { RouteWatcher } from './modules/route-watcher.js';
 import { ReplayRecorder } from './modules/rrweb-recorder.js';
 import type { RunnerConfigResponse, RunnerMission } from './modules/types.js';
@@ -45,7 +46,7 @@ async function fetchWithRetry(
   let lastErr: unknown = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      const res = await fetch(url, init);
+      const res = await nativeFetch(url, init);
       if (res.status < 500 || attempt === maxAttempts) {
         return res;
       }
@@ -203,7 +204,7 @@ async function fetchWithRetry(
       saveMissionState();
     }
   };
-  document.addEventListener('visibilitychange', onVisibilityChange);
+  nativeAddListener(document, 'visibilitychange', onVisibilityChange);
 
   const getCurrentFullUrl = () =>
     window.location.pathname + window.location.search + window.location.hash;
@@ -236,7 +237,7 @@ async function fetchWithRetry(
       saveMissionState();
     }
     if (config.isPreview) return;
-    fetch(`${apiOrigin}/api/public/sessions/mission-hint`, {
+    nativeFetch(`${apiOrigin}/api/public/sessions/mission-hint`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -532,27 +533,35 @@ async function fetchWithRetry(
     return true;
   };
 
-  const navigateOrSetup = (rawTarget: string) => {
-    const targetNorm = normalizeRouteUrl(rawTarget);
-    if (rawTarget.trim() && getCurrentRouteUrl() !== targetNorm) {
+  const normalizePathOnly = (p: string): string => {
+    const clean = p || '/';
+    return clean.length > 1 && clean.endsWith('/') ? clean.slice(0, -1) : clean;
+  };
+
+  const navigateOrSetup = (rawTarget: string): boolean => {
+    const trimmed = rawTarget.trim();
+    if (trimmed) {
       try {
-        const targetUrl = new URL(resolveAppUrl(rawTarget));
-        if (
-          targetUrl.origin === window.location.origin &&
-          targetUrl.pathname === window.location.pathname &&
-          targetUrl.search === window.location.search
-        ) {
-          window.location.hash = targetUrl.hash;
-        } else {
+        const targetUrl = new URL(resolveAppUrl(trimmed));
+        const sameOrigin = targetUrl.origin === window.location.origin;
+        const samePath =
+          normalizePathOnly(targetUrl.pathname) === normalizePathOnly(window.location.pathname);
+        const sameSearch = targetUrl.search === window.location.search;
+        if (!sameOrigin || !samePath || !sameSearch) {
           window.location.assign(targetUrl.toString());
-          return;
+          return true;
+        }
+        if (targetUrl.hash !== window.location.hash) {
+          window.location.hash = targetUrl.hash;
         }
       } catch {
-        window.location.assign(resolveAppUrl(rawTarget));
-        return;
+        window.location.assign(resolveAppUrl(trimmed));
+        return true;
       }
     }
+    stateLocked = false;
     setupMission();
+    return false;
   };
 
   const completeMission = (status: 'success' | 'give_up') => {
@@ -633,9 +642,9 @@ async function fetchWithRetry(
 
       if (currentIdx >= config.missions.length) {
         clearActiveSessionStorage();
-        document.removeEventListener('visibilitychange', onVisibilityChange);
-        window.removeEventListener('input', onInputOrChange, true);
-        window.removeEventListener('change', onInputOrChange, true);
+        nativeRemoveListener(document, 'visibilitychange', onVisibilityChange);
+        nativeRemoveListener(window, 'input', onInputOrChange, true);
+        nativeRemoveListener(window, 'change', onInputOrChange, true);
         routeWatcher.stop();
         clickTracker.stop();
         replay?.stop();
@@ -648,7 +657,6 @@ async function fetchWithRetry(
       activeMission = config.missions[currentIdx];
       mState = loadMissionState(activeMission);
       saveMissionState();
-      stateLocked = false;
 
       const nextCfg = normalizeGuardrailConfig(activeMission.guardrailConfig);
       if (nextCfg.autoNavigateStartUrl && activeMission.startUrl.trim()) {
@@ -656,6 +664,7 @@ async function fetchWithRetry(
         return;
       }
 
+      stateLocked = false;
       setupMission();
     };
 
@@ -744,15 +753,14 @@ async function fetchWithRetry(
     onRestartSinglePreview: () => {
       clearMissionState(activeMission.id);
       mState = loadMissionState(activeMission);
-      stateLocked = false;
       navigateOrSetup(activeMission.startUrl || '/');
     },
     onExitPreview: () => {
       clearActiveSessionStorage();
       clearMissionState(activeMission.id);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('input', onInputOrChange, true);
-      window.removeEventListener('change', onInputOrChange, true);
+      nativeRemoveListener(document, 'visibilitychange', onVisibilityChange);
+      nativeRemoveListener(window, 'input', onInputOrChange, true);
+      nativeRemoveListener(window, 'change', onInputOrChange, true);
       routeWatcher.stop();
       clickTracker.stop();
       ui.destroy();
@@ -889,6 +897,7 @@ async function fetchWithRetry(
 
   const routeWatcher = new RouteWatcher((nextUrl) => {
     if (stateLocked || !mState.briefingStarted) return;
+    clickTracker.ensureStarted();
     const cpAdvanced = evaluateCheckpoints();
     guardrail.checkOffPath(nextUrl);
     checkUrlSuccess(nextUrl);
@@ -913,8 +922,8 @@ async function fetchWithRetry(
       checkPassiveSuccess();
     }
   };
-  window.addEventListener('input', onInputOrChange, true);
-  window.addEventListener('change', onInputOrChange, true);
+  nativeAddListener(window, 'input', onInputOrChange, true);
+  nativeAddListener(window, 'change', onInputOrChange, true);
 
   const clickTracker = new ClickTracker(
     beacon,

@@ -1,3 +1,5 @@
+import { nativeAddListener, nativeRemoveListener } from './native-dom.js';
+
 export class RouteWatcher {
   private lastUrl: string;
   private timer: number | null = null;
@@ -30,16 +32,16 @@ export class RouteWatcher {
       this.boundCheck();
     };
 
-    window.addEventListener('popstate', this.boundCheck);
-    window.addEventListener('hashchange', this.boundCheck);
+    nativeAddListener(window, 'popstate', this.boundCheck);
+    nativeAddListener(window, 'hashchange', this.boundCheck);
     this.timer = window.setInterval(this.boundCheck, 500);
   }
 
   stop() {
     history.pushState = this.origPush;
     history.replaceState = this.origReplace;
-    window.removeEventListener('popstate', this.boundCheck);
-    window.removeEventListener('hashchange', this.boundCheck);
+    nativeRemoveListener(window, 'popstate', this.boundCheck);
+    nativeRemoveListener(window, 'hashchange', this.boundCheck);
     if (this.timer !== null) {
       window.clearInterval(this.timer);
       this.timer = null;

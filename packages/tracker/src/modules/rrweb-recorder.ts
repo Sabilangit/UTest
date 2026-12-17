@@ -1,5 +1,6 @@
 import { record } from 'rrweb';
 import { gzipSync } from 'fflate';
+import { nativeFetch } from './native-dom.js';
 
 const MAX_REPLAY_BYTES = 5 * 1024 * 1024;
 const MAX_DURATION_MS = 30 * 60 * 1000;
@@ -84,7 +85,7 @@ export class ReplayRecorder {
       lastTimestampMs: lastTs,
     };
 
-    fetch(`${this.apiOrigin}/api/public/ingest/replay`, {
+    nativeFetch(`${this.apiOrigin}/api/public/ingest/replay`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

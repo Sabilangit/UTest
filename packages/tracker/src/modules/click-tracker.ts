@@ -1,5 +1,6 @@
 import { BeaconQueue } from './beacon-queue.js';
 import { GuardrailEngine } from './guardrail.js';
+import { nativeAddListener, nativeRemoveListener } from './native-dom.js';
 import { generateStableSelector } from './selector-gen.js';
 
 const INTERACTIVE_SELECTOR =
@@ -39,11 +40,16 @@ export class ClickTracker {
   }
 
   start() {
-    window.addEventListener('click', this.boundHandler, true);
+    nativeRemoveListener(window, 'click', this.boundHandler as EventListener, true);
+    nativeAddListener(window, 'click', this.boundHandler as EventListener, true);
+  }
+
+  ensureStarted() {
+    this.start();
   }
 
   stop() {
-    window.removeEventListener('click', this.boundHandler, true);
+    nativeRemoveListener(window, 'click', this.boundHandler as EventListener, true);
   }
 
   private getViewportBucket(): 'desktop' | 'tablet' | 'mobile' {

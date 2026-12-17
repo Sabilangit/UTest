@@ -31,7 +31,28 @@
     }
   };
 
+  const captureNative = () => {
+    const w = window as unknown as Record<string, unknown>;
+    if (!w.__utest_native) {
+      try {
+        Object.defineProperty(w, '__utest_native', {
+          value: {
+            add: EventTarget.prototype.addEventListener,
+            rem: EventTarget.prototype.removeEventListener,
+            fetch: window.fetch.bind(window),
+          },
+          configurable: false,
+          enumerable: false,
+          writable: false,
+        });
+      } catch {
+        // ignore if non-configurable
+      }
+    }
+  };
+
   const injectScript = (file: string, extraAttrs: Record<string, string> = {}) => {
+    captureNative();
     const s = document.createElement('script');
     s.src = `${apiOrigin}/sdk/${file}`;
     s.setAttribute('data-api-origin', apiOrigin);
@@ -45,6 +66,7 @@
 
   // Priority 1: Verify installation
   if (params.get('utest_verify') === '1') {
+    captureNative();
     const verifyStudyId = params.get('utest_study_id') || studyId;
     stripParams(['utest_verify', 'utest_study_id']);
     fetch(`${apiOrigin}/api/public/verify`, {
@@ -55,19 +77,28 @@
       .then((res) => {
         if (!res.ok) return;
         const toast = document.createElement('div');
+        toast.id = 'utest-verify-toast';
         toast.textContent = '✓ UTest terhubung!';
-        Object.assign(toast.style, {
-          position: 'fixed',
-          bottom: '20px',
-          right: '20px',
-          zIndex: '2147483647',
-          background: '#18181B',
-          color: '#FFF',
-          padding: '10px 14px',
-          borderRadius: '8px',
-          font: '500 13px/1.3 system-ui,sans-serif',
-          boxShadow: '0 8px 24px rgba(0,0,0,0.12)',
-        });
+        if ('adoptedStyleSheets' in document && typeof CSSStyleSheet !== 'undefined') {
+          const sheet = new CSSStyleSheet();
+          sheet.replaceSync(
+            '#utest-verify-toast{position:fixed;bottom:20px;right:20px;z-index:2147483647;background:#18181B;color:#FFF;padding:10px 14px;border-radius:8px;font:500 13px/1.3 system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.12);}',
+          );
+          document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+        } else {
+          Object.assign(toast.style, {
+            position: 'fixed',
+            bottom: '20px',
+            right: '20px',
+            zIndex: '2147483647',
+            background: '#18181B',
+            color: '#FFF',
+            padding: '10px 14px',
+            borderRadius: '8px',
+            font: '500 13px/1.3 system-ui,sans-serif',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.12)',
+          });
+        }
         document.body?.appendChild(toast);
         setTimeout(() => toast.remove(), 4000);
       })

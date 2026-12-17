@@ -1,5 +1,6 @@
 import { normalizeGuardrailConfig, normalizeRouteUrl, normalizeUrl, type HintSource } from '@utest/shared';
 import { matchesClickText } from './element-watcher.js';
+import { nativeAddListener, nativeRemoveListener } from './native-dom.js';
 import type { RunnerMission } from './types.js';
 
 export interface GuardrailCallbacks {
@@ -63,7 +64,7 @@ export class GuardrailEngine {
     };
 
     for (const evt of ['click', 'keydown', 'input', 'scroll'] as const) {
-      window.addEventListener(evt, this.idleBoundReset, { capture: true, passive: true });
+      nativeAddListener(window, evt, this.idleBoundReset, { capture: true, passive: true });
     }
     this.resetIdleTimer();
   }
@@ -93,7 +94,7 @@ export class GuardrailEngine {
     }
     if (this.idleBoundReset) {
       for (const evt of ['click', 'keydown', 'input', 'scroll'] as const) {
-        window.removeEventListener(evt, this.idleBoundReset, true);
+        nativeRemoveListener(window, evt, this.idleBoundReset, true);
       }
       this.idleBoundReset = null;
     }

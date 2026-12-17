@@ -1,9 +1,11 @@
 import { findElementByText, isElementVisible } from '../modules/element-watcher.js';
+import { nativeAddListener, nativeRemoveListener } from '../modules/native-dom.js';
 
 export class SpotlightOverlay {
   private shadow: ShadowRoot;
   private box: HTMLDivElement;
   private label: HTMLDivElement;
+  private posSheet: CSSStyleSheet | null = null;
   private targetEl: Element | null = null;
   private hideTimer: number | null = null;
   private rafId: number | null = null;
@@ -12,8 +14,12 @@ export class SpotlightOverlay {
   constructor(shadow: ShadowRoot) {
     this.shadow = shadow;
     this.box = document.createElement('div');
-    this.box.className = 'spotlight-box';
-    this.box.style.display = 'none';
+    this.box.className = 'spotlight-box is-hidden';
+
+    if ('adoptedStyleSheets' in this.shadow && typeof CSSStyleSheet !== 'undefined') {
+      this.posSheet = new CSSStyleSheet();
+      this.shadow.adoptedStyleSheets = [...this.shadow.adoptedStyleSheets, this.posSheet];
+    }
 
     this.label = document.createElement('div');
     this.label.className = 'spotlight-label';
@@ -26,6 +32,21 @@ export class SpotlightOverlay {
   ensureMounted() {
     if (!this.shadow.contains(this.box)) {
       this.shadow.appendChild(this.box);
+    }
+  }
+
+  private setBoxRect(top: number, left: number, width: number, height: number) {
+    this.box.classList.remove('is-hidden');
+    if (this.posSheet) {
+      this.posSheet.replaceSync(
+        `.spotlight-box { display: block; top: ${top}px; left: ${left}px; width: ${width}px; height: ${height}px; }`,
+      );
+    } else {
+      this.box.style.display = 'block';
+      this.box.style.top = `${top}px`;
+      this.box.style.left = `${left}px`;
+      this.box.style.width = `${width}px`;
+      this.box.style.height = `${height}px`;
     }
   }
 
@@ -65,11 +86,12 @@ export class SpotlightOverlay {
         return;
       }
       const rect = this.targetEl.getBoundingClientRect();
-      this.box.style.display = 'block';
-      this.box.style.top = `${Math.max(2, rect.top - 4)}px`;
-      this.box.style.left = `${Math.max(2, rect.left - 4)}px`;
-      this.box.style.width = `${rect.width + 8}px`;
-      this.box.style.height = `${rect.height + 8}px`;
+      this.setBoxRect(
+        Math.max(2, rect.top - 4),
+        Math.max(2, rect.left - 4),
+        rect.width + 8,
+        rect.height + 8,
+      );
       this.rafId = window.requestAnimationFrame(updatePosition);
     };
 
@@ -81,7 +103,7 @@ export class SpotlightOverlay {
         this.hide();
       }
     };
-    window.addEventListener('click', this.boundClick, true);
+    nativeAddListener(window, 'click', this.boundClick as EventListener, true);
 
     this.hideTimer = window.setTimeout(() => {
       this.hide();
@@ -100,10 +122,15 @@ export class SpotlightOverlay {
       this.hideTimer = null;
     }
     if (this.boundClick) {
-      window.removeEventListener('click', this.boundClick, true);
+      nativeRemoveListener(window, 'click', this.boundClick as EventListener, true);
       this.boundClick = null;
     }
     this.targetEl = null;
-    this.box.style.display = 'none';
+    this.box.classList.add('is-hidden');
+    if (this.posSheet) {
+      this.posSheet.replaceSync('.spotlight-box.is-hidden { display: none; }');
+    } else {
+      this.box.style.display = 'none';
+    }
   }
 }
