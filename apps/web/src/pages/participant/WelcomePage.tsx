@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { Clock, Compass, ShieldCheck, SkipForward } from 'lucide-react';
 import type { ProfileFieldDef, StudyStatus } from '@utest/shared';
 import { apiFetch, ApiError } from '../../api/client.js';
 import { UTestLogo } from '../../components/UTestLogo.js';
@@ -63,6 +64,7 @@ export function WelcomePage() {
 
   const study = data.study;
   const blocked = !study.isPreview && (study.status !== 'active' || study.isQuotaReached);
+  const estMinutes = Math.max(2, Math.ceil(study.missionCount * 1.5));
 
   const handleStart = async (e: FormEvent) => {
     e.preventDefault();
@@ -97,17 +99,37 @@ export function WelcomePage() {
         )}
 
         <div className="p-6 space-y-5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <UTestLogo />
-            <span className="text-xs text-zinc-500 tabular-nums">
-              {study.missionCount} Task
+            <span className="inline-flex items-center gap-1.5 text-xs text-zinc-600 bg-zinc-100 px-2.5 py-1 rounded-full tabular-nums">
+              <Clock className="w-3.5 h-3.5 text-zinc-500" />
+              {study.missionCount} Task • ~{estMinutes} mnt
             </span>
           </div>
 
           <div className="space-y-1.5">
-            <h1 className="text-lg font-semibold text-zinc-900">{study.welcomeTitle}</h1>
+            <h1 className="text-lg font-semibold text-zinc-900 tracking-tight">
+              {study.welcomeTitle}
+            </h1>
             <p className="text-sm text-zinc-600 leading-relaxed">{study.welcomeMessage}</p>
           </div>
+
+          {!blocked && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="flex items-center gap-2 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-2 text-[11.5px] text-zinc-700">
+                <Compass className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                <span>Panduan di panel pojok</span>
+              </div>
+              <div className="flex items-center gap-2 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-2 text-[11.5px] text-zinc-700">
+                <ShieldCheck className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                <span>Tidak ada jawaban salah</span>
+              </div>
+              <div className="flex items-center gap-2 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-2 text-[11.5px] text-zinc-700">
+                <SkipForward className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                <span>Bisa dilewati jika buntu</span>
+              </div>
+            </div>
+          )}
 
           {blocked ? (
             <div className="bg-zinc-50 border border-zinc-200 rounded-md p-4 text-sm text-zinc-700">
@@ -125,10 +147,14 @@ export function WelcomePage() {
 
               {study.collectParticipantName && (
                 <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">
+                  <label
+                    htmlFor="welcome-participant-name"
+                    className="block text-xs font-medium text-zinc-700 mb-1"
+                  >
                     Nama / Inisial
                   </label>
                   <input
+                    id="welcome-participant-name"
                     type="text"
                     required
                     value={participantName}
@@ -139,40 +165,48 @@ export function WelcomePage() {
                 </div>
               )}
 
-              {study.profileFields.map((field) => (
-                <div key={field.id}>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">
-                    {field.label}
-                  </label>
-                  {field.fieldType === 'select' ? (
-                    <select
-                      required={field.required}
-                      value={profile[field.id] ?? ''}
-                      onChange={(e) =>
-                        setProfile((prev) => ({ ...prev, [field.id]: e.target.value }))
-                      }
-                      className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md bg-white focus:outline-none focus:border-zinc-900"
+              {study.profileFields.map((field) => {
+                const fieldDomId = `welcome-profile-${field.id}`;
+                return (
+                  <div key={field.id}>
+                    <label
+                      htmlFor={fieldDomId}
+                      className="block text-xs font-medium text-zinc-700 mb-1"
                     >
-                      <option value="">Pilih...</option>
-                      {(field.options ?? []).map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type={field.fieldType === 'number' ? 'number' : 'text'}
-                      required={field.required}
-                      value={profile[field.id] ?? ''}
-                      onChange={(e) =>
-                        setProfile((prev) => ({ ...prev, [field.id]: e.target.value }))
-                      }
-                      className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
-                    />
-                  )}
-                </div>
-              ))}
+                      {field.label}
+                    </label>
+                    {field.fieldType === 'select' ? (
+                      <select
+                        id={fieldDomId}
+                        required={field.required}
+                        value={profile[field.id] ?? ''}
+                        onChange={(e) =>
+                          setProfile((prev) => ({ ...prev, [field.id]: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md bg-white focus:outline-none focus:border-zinc-900"
+                      >
+                        <option value="">Pilih...</option>
+                        {(field.options ?? []).map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        id={fieldDomId}
+                        type={field.fieldType === 'number' ? 'number' : 'text'}
+                        required={field.required}
+                        value={profile[field.id] ?? ''}
+                        onChange={(e) =>
+                          setProfile((prev) => ({ ...prev, [field.id]: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                      />
+                    )}
+                  </div>
+                );
+              })}
 
               <button
                 type="submit"

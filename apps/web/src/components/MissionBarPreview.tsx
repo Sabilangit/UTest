@@ -108,6 +108,11 @@ export function MissionBarPreview({
               Briefing aktif
             </span>
           )}
+          {cfg.checkpoints.length > 0 && !cfg.showCheckpointsInBar && (
+            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-700 tabular-nums">
+              {cfg.checkpoints.length} langkah tersembunyi
+            </span>
+          )}
         </div>
         <span className="tabular-nums">
           Posisi: {corner === 'bottom-right' ? 'Kanan Bawah' : 'Kiri Bawah'}
@@ -192,7 +197,7 @@ export function MissionBarPreview({
             </p>
 
             {/* Checkpoints Preview */}
-            {cfg.checkpoints.length > 0 && (
+            {cfg.checkpoints.length > 0 && cfg.showCheckpointsInBar && (
               <div className="bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-1.5 space-y-1">
                 {cfg.checkpoints.map((cp) => (
                   <div key={cp.id} className="flex items-center gap-1.5 text-[11px] text-zinc-600">

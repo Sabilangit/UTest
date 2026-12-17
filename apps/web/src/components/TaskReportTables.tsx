@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Copy, Download, Play } from 'lucide-react';
 import { apiFetch } from '../api/client.js';
@@ -69,15 +69,21 @@ const HINT_LABEL: Record<string, string> = {
 export function TaskReportTables({
   studyId,
   tasks,
+  initialTaskIdx = 0,
   onQualitativeUpdated,
 }: {
   studyId: string;
   tasks: TaskTableData[];
+  initialTaskIdx?: number;
   onQualitativeUpdated: () => void;
 }) {
   const { toast } = useToast();
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [selectedIdx, setSelectedIdx] = useState(initialTaskIdx);
   const [onlyIssues, setOnlyIssues] = useState(false);
+
+  useEffect(() => {
+    setSelectedIdx(initialTaskIdx);
+  }, [initialTaskIdx]);
 
   if (tasks.length === 0) {
     return (
@@ -119,6 +125,7 @@ export function TaskReportTables({
             <button
               key={t.missionId}
               type="button"
+              aria-pressed={active}
               onClick={() => setSelectedIdx(idx)}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border cursor-pointer transition-colors ${
                 active
@@ -207,40 +214,40 @@ export function TaskReportTables({
                 <th className="sticky left-0 z-10 bg-zinc-50 border-r border-zinc-200 px-3 py-2.5 font-medium">
                   Responden
                 </th>
-                <th className="px-3 py-2.5 font-medium">Waktu (dtk)</th>
-                <th className="px-3 py-2.5 font-medium">Klik</th>
-                <th className="px-3 py-2.5 font-medium">Salah Klik</th>
-                <th className="px-3 py-2.5 font-medium">Rage / Dead</th>
+                <th className="px-3 py-2.5 font-medium text-right">Waktu (dtk)</th>
+                <th className="px-3 py-2.5 font-medium text-right">Klik</th>
+                <th className="px-3 py-2.5 font-medium text-right">Salah Klik</th>
+                <th className="px-3 py-2.5 font-medium text-right">Rage / Dead</th>
                 <th className="px-3 py-2.5 font-medium">Petunjuk</th>
                 <th className="px-3 py-2.5 font-medium">Status</th>
-                <th className="px-3 py-2.5 font-medium">Success Rate</th>
+                <th className="px-3 py-2.5 font-medium text-right">Success Rate</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 tabular-nums">
               {task.quantitative.map((q) => {
                 const barPct = Math.min(100, Math.round((q.durationSec / task.maxDurationSec) * 100));
                 return (
-                  <tr key={q.resultId} className="hover:bg-zinc-50/70">
+                  <tr key={q.resultId} className="hover:bg-zinc-50/80 transition-colors">
                     <td className="sticky left-0 z-10 bg-white border-r border-zinc-200 px-3 py-2 font-semibold text-zinc-900">
                       {q.participantCode}
                     </td>
-                    <td className="px-3 py-2 relative min-w-[110px]">
+                    <td className="px-3 py-2 relative min-w-[110px] text-right">
                       <div
                         className="absolute inset-y-1 left-1 bg-zinc-100 rounded-sm pointer-events-none"
                         style={{ width: `calc(${barPct}% - 8px)` }}
                       />
                       <span className="relative z-10">{q.durationSec.toFixed(2)}</span>
                     </td>
-                    <td className="px-3 py-2">{q.clickCount}</td>
-                    <td className={`px-3 py-2 ${q.wrongClickCount > 0 ? 'text-rose-700 font-semibold' : ''}`}>
+                    <td className="px-3 py-2 text-right">{q.clickCount}</td>
+                    <td className={`px-3 py-2 text-right ${q.wrongClickCount > 0 ? 'text-rose-700 font-semibold' : ''}`}>
                       {q.wrongClickCount}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-2 text-right">
                       {q.rageClickCount} / {q.deadClickCount}
                     </td>
                     <td className="px-3 py-2">{HINT_LABEL[q.hintSource] ?? q.hintSource}</td>
                     <td className="px-3 py-2">{q.status}</td>
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-2 text-right">
                       <span
                         className={`px-2 py-0.5 rounded-full border text-[11px] font-medium ${
                           q.successRatePct === 100
@@ -259,15 +266,15 @@ export function TaskReportTables({
                   <td className="sticky left-0 z-10 bg-zinc-50 border-r border-zinc-200 px-3 py-2">
                     Rata-rata / Total
                   </td>
-                  <td className="px-3 py-2">{task.summary.avgDurationSec.toFixed(2)}</td>
-                  <td className="px-3 py-2">{task.summary.avgClicks}</td>
-                  <td className="px-3 py-2">{task.summary.wrongClickTotal}</td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-2 text-right">{task.summary.avgDurationSec.toFixed(2)}</td>
+                  <td className="px-3 py-2 text-right">{task.summary.avgClicks}</td>
+                  <td className="px-3 py-2 text-right">{task.summary.wrongClickTotal}</td>
+                  <td className="px-3 py-2 text-right">
                     {task.summary.rageClickTotal} / {task.summary.deadClickTotal}
                   </td>
                   <td className="px-3 py-2">—</td>
                   <td className="px-3 py-2">—</td>
-                  <td className="px-3 py-2">{task.summary.successRatePct}%</td>
+                  <td className="px-3 py-2 text-right">{task.summary.successRatePct}%</td>
                 </tr>
               )}
             </tbody>

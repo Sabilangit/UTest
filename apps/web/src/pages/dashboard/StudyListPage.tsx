@@ -8,6 +8,7 @@ import {
   FlaskConical,
   Pencil,
   Plus,
+  Search,
   Share2,
   Trash2,
 } from 'lucide-react';
@@ -44,6 +45,8 @@ export function StudyListPage({ user }: { user: AuthUser }) {
   const [shareTarget, setShareTarget] = useState<StudyListItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StudyListItem | null>(null);
   const [combinedOpen, setCombinedOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'draft' | 'paused'>('all');
 
   const { data, isLoading } = useQuery({
     queryKey: ['studies'],
@@ -100,14 +103,31 @@ export function StudyListPage({ user }: { user: AuthUser }) {
   };
 
   const studies = data?.studies ?? [];
+  const activeCount = studies.filter((s) => s.status === 'active').length;
+  const draftCount = studies.filter((s) => s.status === 'draft').length;
+  const pausedCount = studies.filter((s) => s.status === 'paused').length;
+  const totalRespondents = studies.reduce((sum, s) => sum + s.completedCount, 0);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredStudies = studies.filter((s) => {
+    if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+    if (
+      normalizedQuery &&
+      !s.title.toLowerCase().includes(normalizedQuery) &&
+      !s.baseUrl.toLowerCase().includes(normalizedQuery)
+    ) {
+      return false;
+    }
+    return true;
+  });
 
   return (
     <div className="min-h-screen bg-zinc-50">
       <AppHeader user={user} />
 
-      <main className="max-w-6xl mx-auto px-4 py-8 space-y-6">
+      <main className="max-w-6xl mx-auto px-4 py-8 space-y-5">
         <div className="flex items-center justify-between gap-4">
-          <h1 className="text-xl font-semibold text-zinc-900">Daftar Studi</h1>
+          <h1 className="text-xl font-semibold text-zinc-900 tracking-tight">Daftar Studi</h1>
           <div className="flex items-center gap-2">
             {studies.length >= 2 && (
               <button
@@ -130,6 +150,80 @@ export function StudyListPage({ user }: { user: AuthUser }) {
           </div>
         </div>
 
+        {!isLoading && studies.length > 0 && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-3">
+              <div className="bg-white border border-zinc-200 rounded-lg px-4 py-3">
+                <div className="text-[11px] font-medium text-zinc-500">Total Studi</div>
+                <div className="text-lg font-semibold text-zinc-900 tabular-nums mt-0.5">
+                  {studies.length}
+                </div>
+              </div>
+              <div className="bg-white border border-zinc-200 rounded-lg px-4 py-3">
+                <div className="text-[11px] font-medium text-zinc-500">Sedang Aktif</div>
+                <div className="text-lg font-semibold text-emerald-700 tabular-nums mt-0.5">
+                  {activeCount}
+                </div>
+              </div>
+              <div className="bg-white border border-zinc-200 rounded-lg px-4 py-3">
+                <div className="text-[11px] font-medium text-zinc-500">Total Responden</div>
+                <div className="text-lg font-semibold text-zinc-900 tabular-nums mt-0.5">
+                  {totalRespondents}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="relative flex-1 max-w-xs">
+                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari judul atau URL..."
+                  aria-label="Cari studi"
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: 'Semua', count: studies.length },
+                    { id: 'active', label: 'Aktif', count: activeCount },
+                    { id: 'draft', label: 'Draft', count: draftCount },
+                    { id: 'paused', label: 'Dijeda', count: pausedCount },
+                  ] as const
+                ).map((item) => {
+                  const active = statusFilter === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setStatusFilter(item.id)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border cursor-pointer ${
+                        active
+                          ? 'bg-zinc-900 text-white border-zinc-900'
+                          : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'
+                      }`}
+                    >
+                      <span>{item.label}</span>
+                      <span
+                        className={`text-[10.5px] tabular-nums ${
+                          active ? 'text-zinc-300' : 'text-zinc-400'
+                        }`}
+                      >
+                        {item.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
         {isLoading ? (
           <StudyListSkeleton />
         ) : studies.length === 0 ? (
@@ -139,23 +233,52 @@ export function StudyListPage({ user }: { user: AuthUser }) {
             ctaLabel="Buat Study"
             onCta={() => setCreateOpen(true)}
           />
+        ) : filteredStudies.length === 0 ? (
+          <div className="bg-white border border-zinc-200 rounded-lg p-8 text-center space-y-3">
+            <p className="text-sm text-zinc-600">Tidak ada studi yang cocok dengan filter.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setStatusFilter('all');
+              }}
+              className="px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 cursor-pointer"
+            >
+              Reset Filter
+            </button>
+          </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {studies.map((study) => {
+            {filteredStudies.map((study) => {
               const badge = STATUS_BADGE[study.status];
               const quotaPct = study.maxRespondents
                 ? Math.min(100, Math.round((study.completedCount / study.maxRespondents) * 100))
                 : null;
+              const titleLink =
+                study.status === 'draft'
+                  ? `/studies/${study.id}/edit`
+                  : `/studies/${study.id}/analytics`;
+              const susPillCls =
+                study.avgSusScore === null
+                  ? 'bg-zinc-50 text-zinc-500 border-zinc-200'
+                  : study.avgSusScore >= 68
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : study.avgSusScore >= 50
+                      ? 'bg-amber-50 text-amber-700 border-amber-200'
+                      : 'bg-rose-50 text-rose-700 border-rose-200';
               return (
                 <div
                   key={study.id}
-                  className="bg-white border border-zinc-200 hover:border-zinc-300 transition-colors rounded-lg p-5 flex flex-col justify-between gap-4"
+                  className="bg-white border border-zinc-200 utest-card-hover rounded-lg p-5 flex flex-col justify-between gap-4"
                 >
                   <div className="space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
-                      <h2 className="text-sm font-semibold text-zinc-900 line-clamp-2">
+                      <Link
+                        to={titleLink}
+                        className="text-sm font-semibold text-zinc-900 hover:underline line-clamp-2"
+                      >
                         {study.title}
-                      </h2>
+                      </Link>
                       <span
                         className={`text-[11px] font-medium px-2 py-0.5 rounded-full border shrink-0 ${badge.cls}`}
                       >
@@ -171,19 +294,20 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                           className="inline-flex items-center gap-1 text-[11px] text-emerald-700 shrink-0"
                         >
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                          Aktif
+                          Terpasang
                         </span>
                       )}
                     </div>
 
                     <div className="space-y-1.5 pt-0.5">
-                      <div className="flex items-center gap-2 text-xs text-zinc-600 tabular-nums">
+                      <div className="flex items-center justify-between gap-2 text-xs text-zinc-600 tabular-nums">
                         <span>
                           {study.completedCount}
                           {study.maxRespondents ? `/${study.maxRespondents}` : ''} Responden
                         </span>
-                        <span className="text-zinc-300">•</span>
-                        <span>
+                        <span
+                          className={`text-[11px] font-medium px-1.5 py-0.5 rounded border tabular-nums ${susPillCls}`}
+                        >
                           SUS {study.avgSusScore !== null ? study.avgSusScore.toFixed(1) : '—'}
                         </span>
                       </div>
@@ -198,7 +322,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 pt-3 border-t border-zinc-100">
+                  <div className="flex items-center gap-1.5 pt-3 border-t border-zinc-100">
                     <Link
                       to={`/studies/${study.id}/analytics`}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800"
@@ -213,32 +337,35 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                       <Pencil className="w-3.5 h-3.5" />
                       Edit
                     </Link>
-                    <button
-                      type="button"
-                      onClick={() => setShareTarget(study)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-                    >
-                      <Share2 className="w-3.5 h-3.5" />
-                      Bagikan
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => duplicateMutation.mutate(study.id)}
-                      title="Duplikat"
-                      aria-label={`Duplikat studi ${study.title}`}
-                      className="p-1.5 text-zinc-500 hover:text-zinc-900 rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(study)}
-                      title="Hapus"
-                      aria-label={`Hapus studi ${study.title}`}
-                      className="p-1.5 text-zinc-500 hover:text-rose-700 rounded-md border border-zinc-200 bg-white hover:bg-rose-50 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1 ml-auto">
+                      <button
+                        type="button"
+                        onClick={() => setShareTarget(study)}
+                        title="Bagikan"
+                        aria-label={`Bagikan studi ${study.title}`}
+                        className="p-1.5 text-zinc-500 hover:text-zinc-900 rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => duplicateMutation.mutate(study.id)}
+                        title="Duplikat"
+                        aria-label={`Duplikat studi ${study.title}`}
+                        className="p-1.5 text-zinc-500 hover:text-zinc-900 rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(study)}
+                        title="Hapus"
+                        aria-label={`Hapus studi ${study.title}`}
+                        className="p-1.5 text-zinc-500 hover:text-rose-700 hover:border-rose-200 rounded-md border border-zinc-200 bg-white hover:bg-rose-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               );

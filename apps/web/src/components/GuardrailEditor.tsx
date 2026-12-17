@@ -48,6 +48,9 @@ export function GuardrailEditor({
       autoNavigateStartUrl: config.autoNavigateStartUrl,
       showBriefingBeforeStart: config.showBriefingBeforeStart,
       checkpoints: config.checkpoints,
+      checkpointEnforce: config.checkpointEnforce,
+      checkpointOrder: config.checkpointOrder,
+      showCheckpointsInBar: config.showCheckpointsInBar,
     });
   };
 

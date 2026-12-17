@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  Award,
+  CheckCircle2,
   ChevronDown,
+  Clock,
   Download,
   FileSpreadsheet,
   Pencil,
@@ -11,6 +14,7 @@ import {
   Printer,
   Share2,
   Trash2,
+  Users,
 } from 'lucide-react';
 import type { SusInterpretation } from '@utest/shared';
 import { apiFetch, type AuthUser } from '../../api/client.js';
@@ -77,7 +81,32 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const [tab, setTab] = useState<'overview' | 'tasks' | 'sus' | 'heatmap' | 'replay'>('overview');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get('tab');
+  const tab: 'overview' | 'tasks' | 'sus' | 'heatmap' | 'replay' =
+    rawTab === 'tasks' || rawTab === 'sus' || rawTab === 'heatmap' || rawTab === 'replay'
+      ? rawTab
+      : 'overview';
+  const rawTaskIdx = Number(searchParams.get('task'));
+  const selectedTaskIdx =
+    Number.isInteger(rawTaskIdx) && rawTaskIdx >= 0 ? rawTaskIdx : 0;
+
+  const setTab = (next: 'overview' | 'tasks' | 'sus' | 'heatmap' | 'replay', taskIdx?: number) => {
+    setSearchParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        p.set('tab', next);
+        if (typeof taskIdx === 'number') {
+          p.set('task', String(taskIdx));
+        } else if (next !== 'tasks') {
+          p.delete('task');
+        }
+        return p;
+      },
+      { replace: true },
+    );
+  };
+
   const [shareOpen, setShareOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [deleteSessionTarget, setDeleteSessionTarget] = useState<SessionListItem | null>(null);
@@ -148,7 +177,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     <div className="min-h-screen bg-zinc-50 pb-16">
       <AppHeader user={user} />
 
-      <div className="bg-white border-b border-zinc-200">
+      <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-zinc-200">
         <div className="max-w-6xl mx-auto px-4 min-h-14 py-2 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <Link
@@ -220,27 +249,36 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
           </div>
         </div>
 
-        <div className="max-w-6xl mx-auto px-4 border-t border-zinc-100 flex items-center gap-2 overflow-x-auto py-2">
+        <div
+          role="tablist"
+          aria-label="Navigasi analitik studi"
+          className="max-w-6xl mx-auto px-4 border-t border-zinc-100 flex items-center gap-5 overflow-x-auto"
+        >
           {[
             { id: 'overview' as const, label: 'Overview' },
-            { id: 'tasks' as const, label: 'Tabel Task' },
+            { id: 'tasks' as const, label: `Tabel Task (${tables.tasks.length})` },
             { id: 'sus' as const, label: 'SUS & Profil' },
             { id: 'heatmap' as const, label: 'Heatmap' },
             { id: 'replay' as const, label: 'Session Replay' },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer ${
-                tab === t.id
-                  ? 'bg-zinc-900 text-white'
-                  : 'bg-zinc-50 text-zinc-600 border border-zinc-200 hover:bg-zinc-100'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+          ].map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(t.id)}
+                className={`py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
+                  active
+                    ? 'border-zinc-900 text-zinc-900'
+                    : 'border-transparent text-zinc-500 hover:text-zinc-800'
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -252,28 +290,45 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
             {/* 4 KPI Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white border border-zinc-200 rounded-lg p-4">
-                <div className="text-xs text-zinc-500">Responden</div>
-                <div className="text-2xl font-semibold text-zinc-900 tabular-nums mt-1">
+                <div className="flex items-center justify-between text-xs text-zinc-500">
+                  <span>Responden</span>
+                  <Users className="w-3.5 h-3.5 text-zinc-400" />
+                </div>
+                <div className="text-2xl font-semibold text-zinc-900 tabular-nums tracking-tight mt-1">
                   {analytics.completedCount}
                   {analytics.maxRespondents ? ` / ${analytics.maxRespondents}` : ''}
                 </div>
+                <div className="text-[11px] text-zinc-500 tabular-nums mt-0.5">
+                  {analytics.totalSessions} total sesi masuk
+                </div>
               </div>
               <div className="bg-white border border-zinc-200 rounded-lg p-4">
-                <div className="text-xs text-zinc-500">Completion Rate</div>
-                <div className="text-2xl font-semibold text-zinc-900 tabular-nums mt-1">
+                <div className="flex items-center justify-between text-xs text-zinc-500">
+                  <span>Completion Rate</span>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-zinc-400" />
+                </div>
+                <div className="text-2xl font-semibold text-zinc-900 tabular-nums tracking-tight mt-1">
                   {analytics.overallCompletionRate}%
                 </div>
+                <div className="text-[11px] text-zinc-500 mt-0.5">Sesi selesai penuh</div>
               </div>
               <div className="bg-white border border-zinc-200 rounded-lg p-4">
-                <div className="text-xs text-zinc-500">Rata-rata Durasi Task</div>
-                <div className="text-2xl font-semibold text-zinc-900 tabular-nums mt-1">
+                <div className="flex items-center justify-between text-xs text-zinc-500">
+                  <span>Rata-rata Durasi Task</span>
+                  <Clock className="w-3.5 h-3.5 text-zinc-400" />
+                </div>
+                <div className="text-2xl font-semibold text-zinc-900 tabular-nums tracking-tight mt-1">
                   {analytics.avgTaskDurationSec} dtk
                 </div>
+                <div className="text-[11px] text-zinc-500 mt-0.5">Waktu aktif per task</div>
               </div>
               <div className="bg-white border border-zinc-200 rounded-lg p-4">
-                <div className="text-xs text-zinc-500">Skor SUS</div>
+                <div className="flex items-center justify-between text-xs text-zinc-500">
+                  <span>Skor SUS</span>
+                  <Award className="w-3.5 h-3.5 text-zinc-400" />
+                </div>
                 <div className="flex items-baseline gap-2 mt-1">
-                  <span className="text-2xl font-semibold text-zinc-900 tabular-nums">
+                  <span className="text-2xl font-semibold text-zinc-900 tabular-nums tracking-tight">
                     {analytics.avgSusScore !== null ? analytics.avgSusScore.toFixed(1) : '—'}
                   </span>
                   {analytics.avgSusScore !== null && analytics.susInterpretation && (
@@ -290,6 +345,11 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                       {analytics.susInterpretation.adjective}
                     </span>
                   )}
+                </div>
+                <div className="text-[11px] text-zinc-500 mt-0.5">
+                  {analytics.susInterpretation
+                    ? analytics.susInterpretation.acceptability
+                    : 'Belum ada data SUS'}
                 </div>
               </div>
             </div>
@@ -311,14 +371,19 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                 </div>
               </div>
 
-              <div className="space-y-3">
-                {analytics.funnel.map((f) => {
+              <div className="space-y-1.5">
+                {analytics.funnel.map((f, fIdx) => {
                   const tot = Math.max(1, f.totalAttempts);
-                  const uPct = (f.unassistedSuccess / tot) * 100;
-                  const aPct = (f.assistedSuccess / tot) * 100;
-                  const failPct = ((f.giveUp + f.dropOff) / tot) * 100;
+                  const uPct = Math.round((f.unassistedSuccess / tot) * 100);
+                  const aPct = Math.round((f.assistedSuccess / tot) * 100);
+                  const failPct = Math.max(0, 100 - uPct - aPct);
                   return (
-                    <div key={f.orderIndex} className="space-y-1">
+                    <button
+                      key={f.orderIndex}
+                      type="button"
+                      onClick={() => setTab('tasks', fIdx)}
+                      className="w-full text-left space-y-1 hover:bg-zinc-50 rounded-md p-2 -mx-2 transition-colors cursor-pointer"
+                    >
                       <div className="flex justify-between text-xs">
                         <span className="font-medium text-zinc-800">
                           Task {f.orderIndex}: {f.title}
@@ -328,11 +393,23 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                         </span>
                       </div>
                       <div className="h-3 w-full bg-zinc-100 rounded-full overflow-hidden flex">
-                        <div className="bg-emerald-600" style={{ width: `${uPct}%` }} />
-                        <div className="bg-amber-400" style={{ width: `${aPct}%` }} />
-                        <div className="bg-rose-500" style={{ width: `${failPct}%` }} />
+                        <div
+                          className="bg-emerald-600"
+                          style={{ width: `${(f.unassistedSuccess / tot) * 100}%` }}
+                          title={`Sukses Murni: ${f.unassistedSuccess} (${uPct}%)`}
+                        />
+                        <div
+                          className="bg-amber-400"
+                          style={{ width: `${(f.assistedSuccess / tot) * 100}%` }}
+                          title={`Sukses + Petunjuk: ${f.assistedSuccess} (${aPct}%)`}
+                        />
+                        <div
+                          className="bg-rose-500"
+                          style={{ width: `${((f.giveUp + f.dropOff) / tot) * 100}%` }}
+                          title={`Menyerah / Drop-off: ${f.giveUp + f.dropOff} (${failPct}%)`}
+                        />
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -344,6 +421,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
           <TaskReportTables
             studyId={studyId}
             tasks={tables.tasks}
+            initialTaskIdx={selectedTaskIdx}
             onQualitativeUpdated={() => {
               queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
             }}

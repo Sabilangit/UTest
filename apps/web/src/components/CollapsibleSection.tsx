@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 
 interface CollapsibleSectionProps {
   title: string;
@@ -22,15 +22,16 @@ export function CollapsibleSection({
     <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-zinc-50 transition-colors cursor-pointer"
       >
         <span className="flex items-center gap-2 text-sm font-medium text-zinc-900">
-          {open ? (
-            <ChevronDown className="w-4 h-4 text-zinc-500" />
-          ) : (
-            <ChevronRight className="w-4 h-4 text-zinc-500" />
-          )}
+          <ChevronRight
+            className={`w-4 h-4 text-zinc-500 transition-transform duration-150 ${
+              open ? 'rotate-90' : ''
+            }`}
+          />
           {title}
         </span>
         <span

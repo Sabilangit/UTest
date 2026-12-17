@@ -17,14 +17,29 @@ export function AppHeader({ user }: { user: AuthUser }) {
     navigate('/login');
   };
 
+  const initials = (user.name || user.email || 'U')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('');
+
   return (
-    <header className="bg-white border-b border-zinc-200">
+    <header className="bg-white/90 backdrop-blur-sm border-b border-zinc-200/90">
       <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between">
         <Link to="/studies" className="hover:opacity-80 transition-opacity">
           <UTestLogo />
         </Link>
         <div className="flex items-center gap-3">
-          <span className="text-xs text-zinc-500 hidden sm:inline">{user.name}</span>
+          <div className="flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="w-7 h-7 rounded-full bg-zinc-900 text-white text-[11px] font-semibold flex items-center justify-center shrink-0"
+            >
+              {initials}
+            </span>
+            <span className="text-xs font-medium text-zinc-700 hidden sm:inline">{user.name}</span>
+          </div>
           <button
             type="button"
             onClick={handleLogout}

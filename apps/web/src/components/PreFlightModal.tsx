@@ -1,4 +1,4 @@
-import { detectStartSuccessConflict } from '@utest/shared';
+import { validateMissionConfig } from '@utest/shared';
 import { CheckCircle2, AlertTriangle } from 'lucide-react';
 import type { StudyDetail } from '../api/client.js';
 import { Modal } from './Modal.js';
@@ -24,9 +24,20 @@ export function PreFlightModal({
       m.startUrl.trim() !== '' &&
       (m.successType === 'manual' || m.successValue.trim() !== ''),
   );
-  const conflictTasks = study.missions.filter((m) =>
-    Boolean(detectStartSuccessConflict(m.startUrl, m.successType, m.successValue)),
-  );
+
+  const errorTasks: string[] = [];
+  const warningTasks: string[] = [];
+  for (const m of study.missions) {
+    const issues = validateMissionConfig(m);
+    const errors = issues.filter((i) => i.severity === 'error');
+    const warnings = issues.filter((i) => i.severity === 'warning');
+    if (errors.length > 0) {
+      errorTasks.push(`Task ${m.orderIndex} (${errors[0].message})`);
+    }
+    if (warnings.length > 0) {
+      warningTasks.push(`Task ${m.orderIndex} (${warnings[0].message})`);
+    }
+  }
 
   const checks = [
     {
@@ -41,10 +52,18 @@ export function PreFlightModal({
     },
     {
       label:
-        conflictTasks.length === 0
-          ? 'URL mulai tidak bentrok dengan target sukses'
-          : `Konflik target pada: ${conflictTasks.map((m) => `Task ${m.orderIndex}`).join(', ')}`,
-      ok: conflictTasks.length === 0,
+        errorTasks.length === 0
+          ? 'Konfigurasi target & checkpoint valid'
+          : `Perlu diperbaiki: ${errorTasks.join('; ')}`,
+      ok: errorTasks.length === 0,
+      required: true,
+    },
+    {
+      label:
+        warningTasks.length === 0
+          ? 'Tidak ada konflik URL / guardrail kosong'
+          : `Periksa: ${warningTasks.join('; ')}`,
+      ok: warningTasks.length === 0,
       required: false,
     },
     {

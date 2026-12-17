@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowDown,
   ArrowLeft,
+  ArrowRight,
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronRight,
   CopyPlus,
   Crosshair,
   Eye,
@@ -22,6 +24,7 @@ import {
   TASK_PRESETS,
   detectStartSuccessConflict,
   normalizeGuardrailConfig,
+  validateMissionConfig,
   type CheckpointType,
   type MissionCheckpoint,
   type MissionSuccessType,
@@ -73,6 +76,8 @@ const SUCCESS_TYPE_LABELS: { value: MissionSuccessType; label: string }[] = [
 const CHECKPOINT_TYPE_LABELS: { value: CheckpointType; label: string }[] = [
   { value: 'url_contains', label: 'URL Mengandung' },
   { value: 'element_click', label: 'Klik Elemen' },
+  { value: 'click_text', label: 'Klik Tombol Berteks' },
+  { value: 'input_filled', label: 'Kolom Terisi' },
   { value: 'element_visible', label: 'Elemen Muncul' },
   { value: 'text_visible', label: 'Teks Muncul' },
 ];
@@ -82,7 +87,19 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawStep = Number(searchParams.get('step'));
+  const step: 1 | 2 | 3 | 4 = rawStep === 2 || rawStep === 3 || rawStep === 4 ? rawStep : 1;
+  const setStep = (next: 1 | 2 | 3 | 4) => {
+    setSearchParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        p.set('step', String(next));
+        return p;
+      },
+      { replace: true },
+    );
+  };
   const [selectedMissionId, setSelectedMissionId] = useState<string | null>(null);
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
   const [preFlightOpen, setPreFlightOpen] = useState(false);
@@ -304,11 +321,21 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                 guardrailConfig: {
                   ...cfg,
                   allowedUrlPatterns: mergedPatterns,
+                  checkpoints:
+                    Array.isArray(flow.checkpoints) && flow.checkpoints.length > 0
+                      ? flow.checkpoints.slice(0, 10)
+                      : cfg.checkpoints,
+                  checkpointOrder: flow.checkpointOrder ?? cfg.checkpointOrder,
+                  checkpointEnforce: true,
                 },
               };
             });
             setMissionDirty(true);
-            toast('Alur task berhasil direkam ke editor!');
+            toast(
+              flow.checkpoints && flow.checkpoints.length > 0
+                ? `Alur + ${flow.checkpoints.length} langkah direkam ke editor!`
+                : 'Alur task berhasil direkam ke editor!',
+            );
           }
 
           setPickerState(null);
@@ -598,6 +625,32 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
     reorderMutation.mutate(list.map((m) => m.id));
   };
 
+  const anyDirty = studyDirty || missionDirty || questionsDirty;
+
+  useEffect(() => {
+    if (!anyDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [anyDirty]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (!anyDirty) return;
+        e.preventDefault();
+        if (!saveStudyMutation.isPending && !saveMissionMutation.isPending) {
+          void handleSaveAll();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   if (isLoading || !studyDraft) {
     return (
       <div className="min-h-screen bg-zinc-50">
@@ -607,7 +660,6 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
     );
   }
 
-  const anyDirty = studyDirty || missionDirty || questionsDirty;
   const badge = STATUS_BADGE[studyDraft.status];
 
   const updateStudyField = <K extends keyof StudyDetail>(key: K, val: StudyDetail[K]) => {
@@ -653,9 +705,13 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
             >
               {badge.label}
             </span>
-            <span className="text-xs text-zinc-500 hidden md:inline shrink-0">
-              {anyDirty ? 'Belum disimpan' : 'Tersimpan'}
-            </span>
+            {anyDirty ? (
+              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 hidden md:inline shrink-0">
+                Belum disimpan
+              </span>
+            ) : (
+              <span className="text-xs text-zinc-500 hidden md:inline shrink-0">Tersimpan</span>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -706,44 +762,65 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
         </div>
 
         {/* Stepper Bar */}
-        <div className="max-w-6xl mx-auto px-4 border-t border-zinc-100 flex items-center gap-2 overflow-x-auto py-2">
+        <nav
+          aria-label="Langkah pembuatan studi"
+          className="max-w-6xl mx-auto px-4 border-t border-zinc-100 flex items-center gap-1.5 overflow-x-auto py-2"
+        >
           {[
             {
               num: 1 as const,
-              label: '1. Setup & Pasang',
+              label: 'Setup & Pasang',
               done: Boolean(studyDraft.verifiedAt),
             },
             {
               num: 2 as const,
-              label: `2. Task (${studyDraft.missions.length})`,
+              label: `Task (${studyDraft.missions.length})`,
               done: false,
             },
             {
               num: 3 as const,
-              label: '3. SUS',
+              label: 'SUS',
               done: false,
             },
             {
               num: 4 as const,
-              label: '4. Sebar',
+              label: 'Sebar',
               done: studyDraft.status === 'active',
             },
-          ].map((item) => (
-            <button
-              key={item.num}
-              type="button"
-              onClick={() => setStep(item.num)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                step === item.num
-                  ? 'bg-zinc-900 text-white'
-                  : 'bg-zinc-50 text-zinc-600 hover:bg-zinc-100 border border-zinc-200'
-              }`}
-            >
-              {item.done && <Check className="w-3.5 h-3.5 text-emerald-500" />}
-              {item.label}
-            </button>
-          ))}
-        </div>
+          ].map((item, idx, arr) => {
+            const active = step === item.num;
+            return (
+              <Fragment key={item.num}>
+                <button
+                  type="button"
+                  aria-current={active ? 'step' : undefined}
+                  onClick={() => setStep(item.num)}
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-zinc-900 text-white'
+                      : 'bg-zinc-50 text-zinc-600 hover:bg-zinc-100 border border-zinc-200'
+                  }`}
+                >
+                  <span
+                    className={`w-4 h-4 rounded-full text-[10px] font-semibold tabular-nums inline-flex items-center justify-center ${
+                      item.done
+                        ? 'bg-emerald-500 text-white'
+                        : active
+                          ? 'bg-white text-zinc-900'
+                          : 'bg-zinc-200 text-zinc-700'
+                    }`}
+                  >
+                    {item.done ? <Check className="w-2.5 h-2.5" /> : item.num}
+                  </span>
+                  {item.label}
+                </button>
+                {idx < arr.length - 1 && (
+                  <ChevronRight className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                )}
+              </Fragment>
+            );
+          })}
+        </nav>
       </div>
 
       <main className="max-w-6xl mx-auto px-4 py-6">
@@ -1138,21 +1215,13 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
 
                 {missionDraft ? (
                   <>
+                    {/* Card 1: Skenario & Instruksi */}
                     <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h2 className="text-sm font-semibold text-zinc-900">
-                          Detail Task {missionDraft.orderIndex}
+                          Skenario Task {missionDraft.orderIndex}
                         </h2>
                         <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => startVisualPicker('record_flow')}
-                            disabled={pickerState?.purpose === 'record_flow'}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-                          >
-                            <span className="w-2 h-2 rounded-full bg-rose-600" />
-                            {pickerState?.purpose === 'record_flow' ? 'Merekam...' : 'Rekam Alur'}
-                          </button>
                           <button
                             type="button"
                             onClick={handleTestSingleMission}
@@ -1234,6 +1303,26 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                           className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
                         />
                       </div>
+                    </div>
+
+                    {/* Card 2: Alur & Target Sukses */}
+                    <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold text-zinc-900">
+                          Alur & Target Sukses
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => startVisualPicker('record_flow')}
+                          disabled={pickerState?.purpose === 'record_flow'}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                        >
+                          <span className="w-2 h-2 rounded-full bg-rose-500" />
+                          {pickerState?.purpose === 'record_flow'
+                            ? 'Merekam Alur...'
+                            : 'Rekam Alur di Web'}
+                        </button>
+                      </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
@@ -1286,6 +1375,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                         <div className="space-y-1.5">
                           <label className="block text-xs font-medium text-zinc-700">
                             Target Sukses
+                            <TooltipIcon text="Pisahkan beberapa alternatif target dengan | (mis. Simpan | Kirim), kecuali URL Regex." />
                           </label>
                           <div className="flex items-center gap-2">
                             <input
@@ -1421,12 +1511,13 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                               )}
                             </div>
 
-                            <div className="pt-2 border-t border-zinc-100 space-y-2">
+                            <div className="pt-2 border-t border-zinc-100 space-y-2.5">
                               <div className="flex items-center justify-between">
                                 <span className="font-medium text-zinc-800">
-                                  Checkpoint / Sub-Langkah ({cfg.checkpoints.length}/5)
+                                  Checkpoint / Sub-Langkah ({cfg.checkpoints.length}/10)
+                                  <TooltipIcon text="Langkah tengah sebelum target akhir. Target bisa memakai | untuk beberapa alternatif." />
                                 </span>
-                                {cfg.checkpoints.length < 5 && (
+                                {cfg.checkpoints.length < 10 && (
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1435,6 +1526,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                         label: `Langkah ${cfg.checkpoints.length + 1}`,
                                         type: 'url_contains',
                                         value: '',
+                                        required: true,
                                       };
                                       updateCfg({ checkpoints: [...cfg.checkpoints, nextCp] });
                                     }}
@@ -1445,76 +1537,213 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                   </button>
                                 )}
                               </div>
+
+                              <div className="flex flex-wrap items-center gap-3 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-2">
+                                <label className="flex items-center gap-1.5 text-xs text-zinc-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={cfg.checkpointEnforce}
+                                    onChange={(e) =>
+                                      updateCfg({ checkpointEnforce: e.target.checked })
+                                    }
+                                    className="accent-zinc-900"
+                                  />
+                                  Wajibkan langkah sebelum selesai
+                                </label>
+                                <select
+                                  value={cfg.checkpointOrder}
+                                  onChange={(e) =>
+                                    updateCfg({
+                                      checkpointOrder: e.target.value as 'any' | 'strict',
+                                    })
+                                  }
+                                  aria-label="Urutan checkpoint"
+                                  className="px-2 py-1 text-xs border border-zinc-200 rounded bg-white"
+                                >
+                                  <option value="any">Urutan Bebas</option>
+                                  <option value="strict">Urutan Ketat</option>
+                                </select>
+                                <label className="flex items-center gap-1.5 text-xs text-zinc-700 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={cfg.showCheckpointsInBar}
+                                    onChange={(e) =>
+                                      updateCfg({ showCheckpointsInBar: e.target.checked })
+                                    }
+                                    className="accent-zinc-900"
+                                  />
+                                  Tampilkan langkah di Mission Bar
+                                </label>
+                              </div>
+
                               {cfg.checkpoints.map((cp, cpIdx) => (
                                 <div
                                   key={cp.id}
-                                  className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center border border-zinc-200 rounded-md p-2"
+                                  className="space-y-1.5 border border-zinc-200 rounded-md p-2"
                                 >
-                                  <input
-                                    type="text"
-                                    value={cp.label}
-                                    onChange={(e) => {
-                                      const next = [...cfg.checkpoints];
-                                      next[cpIdx] = { ...cp, label: e.target.value };
-                                      updateCfg({ checkpoints: next });
-                                    }}
-                                    placeholder="Label langkah"
-                                    className="sm:col-span-4 px-2 py-1 text-xs border border-zinc-200 rounded"
-                                  />
-                                  <select
-                                    value={cp.type}
-                                    onChange={(e) => {
-                                      const next = [...cfg.checkpoints];
-                                      next[cpIdx] = {
-                                        ...cp,
-                                        type: e.target.value as CheckpointType,
-                                      };
-                                      updateCfg({ checkpoints: next });
-                                    }}
-                                    className="sm:col-span-3 px-2 py-1 text-xs border border-zinc-200 rounded bg-white"
-                                  >
-                                    {CHECKPOINT_TYPE_LABELS.map((opt) => (
-                                      <option key={opt.value} value={opt.value}>
-                                        {opt.label}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <div className="sm:col-span-4 flex items-center gap-1">
+                                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
                                     <input
                                       type="text"
-                                      value={cp.value}
+                                      value={cp.label}
                                       onChange={(e) => {
                                         const next = [...cfg.checkpoints];
-                                        next[cpIdx] = { ...cp, value: e.target.value };
+                                        next[cpIdx] = { ...cp, label: e.target.value };
                                         updateCfg({ checkpoints: next });
                                       }}
-                                      placeholder="Target"
-                                      className="flex-1 min-w-0 px-2 py-1 text-xs font-mono border border-zinc-200 rounded"
+                                      placeholder="Label langkah"
+                                      className="sm:col-span-3 px-2 py-1 text-xs border border-zinc-200 rounded"
                                     />
-                                    <button
-                                      type="button"
-                                      onClick={() => startVisualPicker('checkpoint_target', cp.id)}
-                                      className="p-1 rounded border border-zinc-200 hover:bg-zinc-50 cursor-pointer shrink-0"
-                                      title="Pilih di Web"
-                                      aria-label={`Pilih target checkpoint ${cp.label}`}
+                                    <select
+                                      value={cp.type}
+                                      onChange={(e) => {
+                                        const next = [...cfg.checkpoints];
+                                        next[cpIdx] = {
+                                          ...cp,
+                                          type: e.target.value as CheckpointType,
+                                        };
+                                        updateCfg({ checkpoints: next });
+                                      }}
+                                      className="sm:col-span-3 px-2 py-1 text-xs border border-zinc-200 rounded bg-white"
                                     >
-                                      <Crosshair className="w-3 h-3" />
-                                    </button>
+                                      {CHECKPOINT_TYPE_LABELS.map((opt) => (
+                                        <option key={opt.value} value={opt.value}>
+                                          {opt.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <div className="sm:col-span-4 flex items-center gap-1">
+                                      <input
+                                        type="text"
+                                        value={cp.value}
+                                        onChange={(e) => {
+                                          const next = [...cfg.checkpoints];
+                                          next[cpIdx] = { ...cp, value: e.target.value };
+                                          updateCfg({ checkpoints: next });
+                                        }}
+                                        placeholder={
+                                          cp.type === 'click_text'
+                                            ? 'Teks tombol'
+                                            : cp.type === 'input_filled'
+                                              ? 'Selector input'
+                                              : 'Target'
+                                        }
+                                        className="flex-1 min-w-0 px-2 py-1 text-xs font-mono border border-zinc-200 rounded"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => startVisualPicker('checkpoint_target', cp.id)}
+                                        className="p-1 rounded border border-zinc-200 hover:bg-zinc-50 cursor-pointer shrink-0"
+                                        title="Pilih di Web"
+                                        aria-label={`Pilih target checkpoint ${cp.label}`}
+                                      >
+                                        <Crosshair className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                    <div className="sm:col-span-2 flex items-center justify-end gap-1">
+                                      <label
+                                        className="inline-flex items-center gap-1 text-[11px] text-zinc-600 cursor-pointer mr-1"
+                                        title="Wajib diselesaikan"
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          checked={cp.required !== false}
+                                          onChange={(e) => {
+                                            const next = [...cfg.checkpoints];
+                                            next[cpIdx] = { ...cp, required: e.target.checked };
+                                            updateCfg({ checkpoints: next });
+                                          }}
+                                          className="accent-zinc-900"
+                                        />
+                                        Wajib
+                                      </label>
+                                      <button
+                                        type="button"
+                                        disabled={cpIdx === 0}
+                                        onClick={() => {
+                                          const next = [...cfg.checkpoints];
+                                          [next[cpIdx - 1], next[cpIdx]] = [
+                                            next[cpIdx],
+                                            next[cpIdx - 1],
+                                          ];
+                                          updateCfg({ checkpoints: next });
+                                        }}
+                                        className="p-1 text-zinc-500 hover:text-zinc-900 disabled:opacity-30 cursor-pointer"
+                                        title="Geser naik"
+                                        aria-label={`Geser checkpoint ${cp.label} naik`}
+                                      >
+                                        <ArrowUp className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={cpIdx === cfg.checkpoints.length - 1}
+                                        onClick={() => {
+                                          const next = [...cfg.checkpoints];
+                                          [next[cpIdx], next[cpIdx + 1]] = [
+                                            next[cpIdx + 1],
+                                            next[cpIdx],
+                                          ];
+                                          updateCfg({ checkpoints: next });
+                                        }}
+                                        className="p-1 text-zinc-500 hover:text-zinc-900 disabled:opacity-30 cursor-pointer"
+                                        title="Geser turun"
+                                        aria-label={`Geser checkpoint ${cp.label} turun`}
+                                      >
+                                        <ArrowDown className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        aria-label={`Hapus checkpoint ${cp.label}`}
+                                        onClick={() =>
+                                          updateCfg({
+                                            checkpoints: cfg.checkpoints.filter(
+                                              (_, i) => i !== cpIdx,
+                                            ),
+                                          })
+                                        }
+                                        className="p-1 text-zinc-500 hover:text-rose-700 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
                                   </div>
-                                  <button
-                                    type="button"
-                                    aria-label={`Hapus checkpoint ${cp.label}`}
-                                    onClick={() =>
-                                      updateCfg({
-                                        checkpoints: cfg.checkpoints.filter((_, i) => i !== cpIdx),
-                                      })
-                                    }
-                                    className="sm:col-span-1 p-1 text-zinc-500 hover:text-rose-700 cursor-pointer"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
+                                  {cp.type === 'input_filled' && (
+                                    <input
+                                      type="text"
+                                      value={cp.expectedText || ''}
+                                      onChange={(e) => {
+                                        const next = [...cfg.checkpoints];
+                                        next[cpIdx] = { ...cp, expectedText: e.target.value };
+                                        updateCfg({ checkpoints: next });
+                                      }}
+                                      placeholder="Harus berisi teks (opsional)"
+                                      className="w-full px-2 py-1 text-xs border border-zinc-200 rounded bg-zinc-50"
+                                    />
+                                  )}
                                 </div>
                               ))}
+                              {(() => {
+                                const issues = validateMissionConfig(missionDraft).filter(
+                                  (i) => i.severity === 'error' || !i.message.startsWith('URL Mulai'),
+                                );
+                                if (issues.length === 0) return null;
+                                return (
+                                  <div className="space-y-1">
+                                    {issues.map((issue) => (
+                                      <div
+                                        key={issue.message}
+                                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs ${
+                                          issue.severity === 'error'
+                                            ? 'bg-rose-50 border-rose-200 text-rose-700'
+                                            : 'bg-amber-50 border-amber-200 text-amber-800'
+                                        }`}
+                                      >
+                                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                        <span>{issue.message}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </div>
                         </CollapsibleSection>
@@ -1745,12 +1974,45 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
             </div>
           </div>
         )}
+
+        {/* Bottom Step Navigation */}
+        <div className="mt-8 pt-4 border-t border-zinc-200 flex items-center justify-between">
+          <div>
+            {step > 1 && (
+              <button
+                type="button"
+                onClick={() => setStep((step - 1) as 1 | 2 | 3 | 4)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Sebelumnya
+              </button>
+            )}
+          </div>
+          <div>
+            {step < 4 && (
+              <button
+                type="button"
+                onClick={() => setStep((step + 1) as 1 | 2 | 3 | 4)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
+              >
+                Lanjut
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
       </main>
 
       {/* Unsaved Changes Floating Bar */}
       {anyDirty && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] sm:w-auto justify-between bg-zinc-900 text-white rounded-lg px-4 py-2.5 flex items-center gap-4 text-xs shadow-sm utest-scale-in">
-          <span>Ada perubahan belum disimpan</span>
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] sm:w-auto justify-between bg-zinc-900/95 backdrop-blur-sm border border-zinc-800 text-white rounded-lg px-4 py-2.5 flex items-center gap-4 text-xs shadow-lg utest-scale-in">
+          <div className="flex items-center gap-2">
+            <span>Ada perubahan belum disimpan</span>
+            <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-zinc-800 text-zinc-300 border border-zinc-700 rounded">
+              Ctrl+S
+            </kbd>
+          </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
