@@ -1,0 +1,317 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { and, asc, eq } from 'drizzle-orm';
+import {
+  normalizeGuardrailConfig,
+  prototypeSyncHotspotsSchema,
+  prototypeSyncInitSchema,
+  prototypeSyncScreenSchema,
+} from '@utest/shared';
+import { env } from '../config/env.js';
+import { db, ensurePrototypeSchema } from '../db/index.js';
+import {
+  missionResults,
+  missions,
+  prototypeHotspots,
+  prototypeScreens,
+  sessions,
+  studies,
+  surveyQuestions,
+} from '../db/schema.js';
+import {
+  serializeHotspotRow,
+  serializeScreenRow,
+  verifyPrototypeSyncToken,
+} from '../services/prototype-sync.js';
+import { apiError } from '../utils/api-error.js';
+
+export const publicPrototypeRoutes = new Hono();
+
+// Figma plugin iframe runs with Origin: null; sync routes authenticate via signed syncToken
+publicPrototypeRoutes.use(
+  '/sync/*',
+  cors({
+    origin: '*',
+    allowMethods: ['POST', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Authorization'],
+  }),
+);
+
+async function requireSyncClaims(authHeader: string | undefined) {
+  if (!authHeader?.startsWith('Bearer ')) return null;
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) return null;
+  return verifyPrototypeSyncToken(token);
+}
+
+publicPrototypeRoutes.get('/screens/:screenId/image', async (c) => {
+  await ensurePrototypeSchema();
+  const { screenId } = c.req.param();
+  const [screen] = await db
+    .select({
+      imageBytes: prototypeScreens.imageBytes,
+      mimeType: prototypeScreens.mimeType,
+    })
+    .from(prototypeScreens)
+    .where(eq(prototypeScreens.id, screenId));
+
+  if (!screen) {
+    return apiError(c, 404, 'NOT_FOUND', 'Screen tidak ditemukan.');
+  }
+
+  return c.body(new Uint8Array(screen.imageBytes), 200, {
+    'Content-Type': screen.mimeType || 'image/png',
+    'Cache-Control': 'public, max-age=31536000, immutable',
+  });
+});
+
+publicPrototypeRoutes.get('/config', async (c) => {
+  await ensurePrototypeSchema();
+  const sessionToken = c.req.query('sessionToken');
+  if (!sessionToken) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'sessionToken wajib diisi.');
+  }
+
+  const [session] = await db
+    .select()
+    .from(sessions)
+    .where(eq(sessions.sessionToken, sessionToken));
+  if (!session) {
+    return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+  }
+
+  const [study] = await db.select().from(studies).where(eq(studies.id, session.studyId));
+  if (!study) {
+    return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
+  }
+
+  const studyMissions = await db
+    .select()
+    .from(missions)
+    .where(eq(missions.studyId, study.id))
+    .orderBy(asc(missions.orderIndex));
+
+  const studyQuestions = await db
+    .select({ id: surveyQuestions.id })
+    .from(surveyQuestions)
+    .where(eq(surveyQuestions.studyId, study.id));
+
+  const screens = await db
+    .select()
+    .from(prototypeScreens)
+    .where(eq(prototypeScreens.studyId, study.id))
+    .orderBy(asc(prototypeScreens.orderIndex));
+
+  const hotspots = await db
+    .select()
+    .from(prototypeHotspots)
+    .where(eq(prototypeHotspots.studyId, study.id));
+
+  const appBase = env.APP_URL.replace(/\/$/, '');
+  const needsSurvey = study.enableSus || studyQuestions.length > 0;
+  const returnPath = needsSurvey
+    ? `/t/${study.shortCode}/survey?sessionToken=${encodeURIComponent(session.sessionToken)}${session.isPreview ? '&preview=1' : ''}`
+    : `/t/${study.shortCode}/thanks`;
+
+  let usedHint = false;
+  let hintSource: string = 'none';
+  const currentMission = studyMissions[session.currentMissionIndex];
+  if (!session.isPreview && currentMission) {
+    const [mr] = await db
+      .select()
+      .from(missionResults)
+      .where(
+        and(
+          eq(missionResults.sessionId, session.id),
+          eq(missionResults.missionId, currentMission.id),
+        ),
+      );
+    if (mr) {
+      usedHint = mr.usedHint;
+      hintSource = mr.hintSource;
+    }
+  }
+
+  return c.json({
+    isPreview: session.isPreview,
+    sessionToken: session.sessionToken,
+    status: session.status,
+    currentMissionIndex: session.currentMissionIndex,
+    studyTitle: study.title,
+    prototypeConfig: study.prototypeConfig ?? {
+      viewportPreset: 'auto',
+      figmaFileKey: null,
+      figmaFileName: null,
+      lastSyncedAt: null,
+    },
+    enableClickTracking: study.enableClickTracking,
+    enableSessionReplay: study.enableSessionReplay,
+    enableSus: study.enableSus,
+    demoAccount: {
+      enabled: study.demoAccountEnabled,
+      label: study.demoAccountLabel,
+      email: study.demoAccountEmail,
+      password: study.demoAccountPassword,
+      note: study.demoAccountNote,
+    },
+    missions: studyMissions.map((m) => ({
+      ...m,
+      guardrailConfig: normalizeGuardrailConfig(m.guardrailConfig),
+    })),
+    screens: screens.map(serializeScreenRow),
+    hotspots: hotspots.map(serializeHotspotRow),
+    usedHint,
+    hintSource,
+    returnUrl: `${appBase}${returnPath}`,
+  });
+});
+
+publicPrototypeRoutes.post('/sync/init', async (c) => {
+  await ensurePrototypeSchema();
+  const claims = await requireSyncClaims(c.req.header('Authorization'));
+  if (!claims) {
+    return apiError(c, 401, 'UNAUTHORIZED', 'Token Sync tidak valid atau kedaluwarsa.');
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = prototypeSyncInitSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Payload sync init tidak valid.');
+  }
+
+  const [study] = await db.select().from(studies).where(eq(studies.id, claims.studyId));
+  if (!study || study.userId !== claims.userId) {
+    return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
+  }
+
+  if (parsed.data.replaceExisting) {
+    await db.delete(prototypeScreens).where(eq(prototypeScreens.studyId, study.id));
+  }
+
+  await db
+    .update(studies)
+    .set({
+      prototypeConfig: {
+        viewportPreset: study.prototypeConfig?.viewportPreset ?? 'auto',
+        figmaFileKey: parsed.data.figmaFileKey ?? study.prototypeConfig?.figmaFileKey ?? null,
+        figmaFileName: parsed.data.figmaFileName ?? study.prototypeConfig?.figmaFileName ?? null,
+        lastSyncedAt: new Date().toISOString(),
+      },
+      updatedAt: new Date(),
+    })
+    .where(eq(studies.id, study.id));
+
+  return c.json({ ok: true, studyId: study.id });
+});
+
+publicPrototypeRoutes.post('/sync/screen', async (c) => {
+  await ensurePrototypeSchema();
+  const claims = await requireSyncClaims(c.req.header('Authorization'));
+  if (!claims) {
+    return apiError(c, 401, 'UNAUTHORIZED', 'Token Sync tidak valid atau kedaluwarsa.');
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = prototypeSyncScreenSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Payload screen tidak valid.');
+  }
+
+  const rawB64 = parsed.data.imageBase64.replace(/^data:[^;]+;base64,/, '');
+  const buf = Buffer.from(rawB64, 'base64');
+  if (buf.length === 0 || buf.length > 3 * 1024 * 1024) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Ukuran gambar screen harus <= 3 MB.');
+  }
+
+  const [created] = await db
+    .insert(prototypeScreens)
+    .values({
+      studyId: claims.studyId,
+      figmaNodeId: parsed.data.figmaNodeId,
+      name: parsed.data.name,
+      orderIndex: parsed.data.orderIndex,
+      width: parsed.data.width,
+      height: parsed.data.height,
+      scrollDirection: parsed.data.scrollDirection,
+      fixedTopPx: parsed.data.fixedTopPx,
+      fixedBottomPx: parsed.data.fixedBottomPx,
+      imageBytes: buf,
+      mimeType: parsed.data.mimeType,
+    })
+    .returning({ id: prototypeScreens.id, figmaNodeId: prototypeScreens.figmaNodeId });
+
+  return c.json({ screenId: created.id, figmaNodeId: created.figmaNodeId }, 201);
+});
+
+publicPrototypeRoutes.post('/sync/hotspots', async (c) => {
+  await ensurePrototypeSchema();
+  const claims = await requireSyncClaims(c.req.header('Authorization'));
+  if (!claims) {
+    return apiError(c, 401, 'UNAUTHORIZED', 'Token Sync tidak valid atau kedaluwarsa.');
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = prototypeSyncHotspotsSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Payload hotspot tidak valid.');
+  }
+
+  const screens = await db
+    .select({ id: prototypeScreens.id, figmaNodeId: prototypeScreens.figmaNodeId })
+    .from(prototypeScreens)
+    .where(eq(prototypeScreens.studyId, claims.studyId));
+
+  const nodeToScreenId = new Map<string, string>();
+  for (const s of screens) {
+    if (s.figmaNodeId) nodeToScreenId.set(s.figmaNodeId, s.id);
+  }
+
+  const values = parsed.data.hotspots
+    .map((h) => {
+      const screenId = nodeToScreenId.get(h.screenFigmaNodeId);
+      if (!screenId) return null;
+      return {
+        studyId: claims.studyId,
+        screenId,
+        figmaNodeId: h.figmaNodeId,
+        label: h.label,
+        xPct: h.xPct,
+        yPct: h.yPct,
+        wPct: h.wPct,
+        hPct: h.hPct,
+        actionType: h.actionType,
+        targetScreenId: h.targetFigmaNodeId
+          ? (nodeToScreenId.get(h.targetFigmaNodeId) ?? null)
+          : null,
+        transitionType: h.transitionType,
+        overlayPosition: h.overlayPosition,
+      };
+    })
+    .filter((v): v is NonNullable<typeof v> => v !== null);
+
+  if (values.length > 0) {
+    await db.insert(prototypeHotspots).values(values);
+  }
+
+  const now = new Date();
+  const [study] = await db
+    .select({ prototypeConfig: studies.prototypeConfig })
+    .from(studies)
+    .where(eq(studies.id, claims.studyId));
+
+  await db
+    .update(studies)
+    .set({
+      verifiedAt: now,
+      updatedAt: now,
+      prototypeConfig: {
+        viewportPreset: study?.prototypeConfig?.viewportPreset ?? 'auto',
+        figmaFileKey: study?.prototypeConfig?.figmaFileKey ?? null,
+        figmaFileName: study?.prototypeConfig?.figmaFileName ?? null,
+        lastSyncedAt: now.toISOString(),
+      },
+    })
+    .where(eq(studies.id, claims.studyId));
+
+  return c.json({ ok: true, hotspotCount: values.length });
+});

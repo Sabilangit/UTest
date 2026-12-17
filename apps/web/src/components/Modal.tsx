@@ -29,10 +29,12 @@ export function Modal({
 
     const panel = panelRef.current;
     if (panel) {
-      const focusable = panel.querySelector<HTMLElement>(
-        'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      );
-      (focusable ?? panel).focus();
+      const bodyEl = panel.querySelector<HTMLElement>('[data-modal-body]');
+      const focusableSelector =
+        'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+      const firstBodyFocusable = bodyEl?.querySelector<HTMLElement>(focusableSelector);
+      const fallbackFocusable = panel.querySelector<HTMLElement>(focusableSelector);
+      (firstBodyFocusable ?? fallbackFocusable ?? panel).focus();
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -72,7 +74,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4 utest-fade-in"
+      className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 utest-fade-in"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -85,9 +87,9 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`bg-white border border-zinc-200 rounded-lg w-full ${maxWidthClass} p-5 space-y-4 utest-scale-in focus:outline-none`}
+        className={`bg-white border border-zinc-200 rounded-lg w-full ${maxWidthClass} max-h-[90dvh] flex flex-col overflow-hidden shadow-lg utest-scale-in focus:outline-none`}
       >
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-zinc-100 shrink-0">
           <h2 id={titleId} className="text-base font-semibold text-zinc-900">
             {title}
           </h2>
@@ -100,7 +102,9 @@ export function Modal({
             <X className="w-4 h-4" />
           </button>
         </div>
-        {children}
+        <div data-modal-body className="p-5 overflow-y-auto space-y-4">
+          {children}
+        </div>
       </div>
     </div>
   );

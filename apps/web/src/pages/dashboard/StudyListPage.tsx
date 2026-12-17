@@ -3,16 +3,21 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BarChart3,
+  Check,
   Copy,
   FileSpreadsheet,
   FlaskConical,
+  Globe,
+  Layers,
   Pencil,
   Plus,
+  Radio,
   Search,
   Share2,
   Trash2,
+  Users,
+  X,
 } from 'lucide-react';
-import type { StudyStatus } from '@utest/shared';
 import { apiFetch, ApiError, type AuthUser, type StudyListItem } from '../../api/client.js';
 import { AppHeader } from '../../components/AppHeader.js';
 import { CombinedReportModal } from '../../components/CombinedReportModal.js';
@@ -21,14 +26,10 @@ import { EmptyState } from '../../components/EmptyState.js';
 import { Modal } from '../../components/Modal.js';
 import { ShareKitModal } from '../../components/ShareKitModal.js';
 import { StudyListSkeleton } from '../../components/Skeletons.js';
+import { StudyStatusBadge } from '../../components/StatusBadge.js';
 import { useToast } from '../../components/ToastProvider.js';
 
-const STATUS_BADGE: Record<StudyStatus, { label: string; cls: string }> = {
-  draft: { label: 'Draft', cls: 'bg-zinc-100 text-zinc-700 border-zinc-200' },
-  active: { label: 'Aktif', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  paused: { label: 'Dijeda', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
-  closed: { label: 'Ditutup', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
-};
+type SortMode = 'newest' | 'respondents' | 'sus';
 
 export function StudyListPage({ user }: { user: AuthUser }) {
   const navigate = useNavigate();
@@ -36,6 +37,8 @@ export function StudyListPage({ user }: { user: AuthUser }) {
   const { toast } = useToast();
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [targetType, setTargetType] = useState<'web' | 'prototype'>('web');
+  const [prototypeViewport, setPrototypeViewport] = useState<'auto' | 'mobile' | 'desktop'>('auto');
   const [template, setTemplate] = useState<'web_sus_3tasks' | 'blank'>('web_sus_3tasks');
   const [title, setTitle] = useState('');
   const [baseUrl, setBaseUrl] = useState('http://localhost:5500');
@@ -47,6 +50,8 @@ export function StudyListPage({ user }: { user: AuthUser }) {
   const [combinedOpen, setCombinedOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'draft' | 'paused'>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'web' | 'prototype'>('all');
+  const [sortBy, setSortBy] = useState<SortMode>('newest');
 
   const { data, isLoading } = useQuery({
     queryKey: ['studies'],
@@ -59,8 +64,10 @@ export function StudyListPage({ user }: { user: AuthUser }) {
         method: 'POST',
         body: JSON.stringify({
           title,
-          baseUrl,
-          template,
+          targetType,
+          baseUrl: targetType === 'web' ? baseUrl : '',
+          prototypeViewport,
+          template: targetType === 'web' ? template : 'blank',
           maxRespondents: maxRespondents ? Number(maxRespondents) : null,
         }),
       }),
@@ -109,23 +116,37 @@ export function StudyListPage({ user }: { user: AuthUser }) {
   const totalRespondents = studies.reduce((sum, s) => sum + s.completedCount, 0);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredStudies = studies.filter((s) => {
-    if (statusFilter !== 'all' && s.status !== statusFilter) return false;
-    if (
-      normalizedQuery &&
-      !s.title.toLowerCase().includes(normalizedQuery) &&
-      !s.baseUrl.toLowerCase().includes(normalizedQuery)
-    ) {
-      return false;
-    }
-    return true;
-  });
+  const hasActiveFilter = statusFilter !== 'all' || typeFilter !== 'all' || normalizedQuery !== '';
+  const filteredStudies = studies
+    .filter((s) => {
+      const studyType = s.targetType ?? 'web';
+      if (typeFilter !== 'all' && studyType !== typeFilter) return false;
+      if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+      if (
+        normalizedQuery &&
+        !s.title.toLowerCase().includes(normalizedQuery) &&
+        !s.baseUrl.toLowerCase().includes(normalizedQuery)
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .slice()
+    .sort((a, b) => {
+      if (sortBy === 'respondents') {
+        return b.completedCount - a.completedCount;
+      }
+      if (sortBy === 'sus') {
+        return (b.avgSusScore ?? -1) - (a.avgSusScore ?? -1);
+      }
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
 
   return (
-    <div className="min-h-screen bg-zinc-50">
+    <div className="min-h-dvh bg-zinc-50">
       <AppHeader user={user} />
 
-      <main className="max-w-6xl mx-auto px-4 py-8 space-y-5">
+      <main id="main-content" className="max-w-6xl mx-auto px-4 py-8 space-y-5">
         <div className="flex items-center justify-between gap-4">
           <h1 className="text-xl font-semibold text-zinc-900 tracking-tight">Daftar Studi</h1>
           <div className="flex items-center gap-2">
@@ -152,38 +173,73 @@ export function StudyListPage({ user }: { user: AuthUser }) {
 
         {!isLoading && studies.length > 0 && (
           <div className="space-y-3">
-            <div className="grid grid-cols-3 gap-3">
-              <div className="bg-white border border-zinc-200 rounded-lg px-4 py-3">
-                <div className="text-[11px] font-medium text-zinc-500">Total Studi</div>
-                <div className="text-lg font-semibold text-zinc-900 tabular-nums mt-0.5">
-                  {studies.length}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="bg-white border border-zinc-200 rounded-lg px-4 py-3.5 flex items-center justify-between">
+                <div>
+                  <div className="text-[11px] font-medium text-zinc-500">Total Studi</div>
+                  <div className="text-xl font-semibold text-zinc-900 tabular-nums mt-0.5">
+                    {studies.length}
+                  </div>
                 </div>
+                <FlaskConical className="w-4 h-4 text-zinc-400" aria-hidden="true" />
               </div>
-              <div className="bg-white border border-zinc-200 rounded-lg px-4 py-3">
-                <div className="text-[11px] font-medium text-zinc-500">Sedang Aktif</div>
-                <div className="text-lg font-semibold text-emerald-700 tabular-nums mt-0.5">
-                  {activeCount}
+              <div className="bg-white border border-zinc-200 rounded-lg px-4 py-3.5 flex items-center justify-between">
+                <div>
+                  <div className="text-[11px] font-medium text-zinc-500 flex items-center gap-1.5">
+                    {activeCount > 0 && (
+                      <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                    )}
+                    <span>Sedang Aktif</span>
+                  </div>
+                  <div className="text-xl font-semibold text-emerald-700 tabular-nums mt-0.5">
+                    {activeCount}
+                  </div>
                 </div>
+                <Radio className="w-4 h-4 text-zinc-400" aria-hidden="true" />
               </div>
-              <div className="bg-white border border-zinc-200 rounded-lg px-4 py-3">
-                <div className="text-[11px] font-medium text-zinc-500">Total Responden</div>
-                <div className="text-lg font-semibold text-zinc-900 tabular-nums mt-0.5">
-                  {totalRespondents}
+              <div className="bg-white border border-zinc-200 rounded-lg px-4 py-3.5 flex items-center justify-between">
+                <div>
+                  <div className="text-[11px] font-medium text-zinc-500">Total Responden</div>
+                  <div className="text-xl font-semibold text-zinc-900 tabular-nums mt-0.5">
+                    {totalRespondents}
+                  </div>
                 </div>
+                <Users className="w-4 h-4 text-zinc-400" aria-hidden="true" />
               </div>
             </div>
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="relative flex-1 max-w-xs">
-                <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari judul atau URL..."
-                  aria-label="Cari studi"
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
-                />
+              <div className="flex items-center gap-2 flex-1">
+                <div className="relative flex-1 max-w-xs">
+                  <Search
+                    className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari judul atau URL..."
+                    aria-label="Cari studi"
+                    className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Bersihkan pencarian"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                {hasActiveFilter && (
+                  <span className="text-[11px] text-zinc-500 tabular-nums whitespace-nowrap">
+                    {filteredStudies.length} dari {studies.length} studi
+                  </span>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -219,6 +275,28 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                     </button>
                   );
                 })}
+
+                <select
+                  value={typeFilter}
+                  onChange={(e) => setTypeFilter(e.target.value as 'all' | 'web' | 'prototype')}
+                  aria-label="Filter tipe studi"
+                  className="px-2.5 py-1.5 text-xs font-medium border border-zinc-200 rounded-md bg-white text-zinc-700 cursor-pointer"
+                >
+                  <option value="all">Semua Tipe</option>
+                  <option value="web">Web Live</option>
+                  <option value="prototype">Prototype Figma</option>
+                </select>
+
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortMode)}
+                  aria-label="Urutkan studi"
+                  className="px-2.5 py-1.5 text-xs font-medium border border-zinc-200 rounded-md bg-white text-zinc-700 cursor-pointer"
+                >
+                  <option value="newest">Terbaru</option>
+                  <option value="respondents">Responden</option>
+                  <option value="sus">Skor SUS</option>
+                </select>
               </div>
             </div>
           </div>
@@ -250,7 +328,6 @@ export function StudyListPage({ user }: { user: AuthUser }) {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredStudies.map((study) => {
-              const badge = STATUS_BADGE[study.status];
               const quotaPct = study.maxRespondents
                 ? Math.min(100, Math.round((study.completedCount / study.maxRespondents) * 100))
                 : null;
@@ -279,21 +356,31 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                       >
                         {study.title}
                       </Link>
-                      <span
-                        className={`text-[11px] font-medium px-2 py-0.5 rounded-full border shrink-0 ${badge.cls}`}
-                      >
-                        {badge.label}
-                      </span>
+                      <StudyStatusBadge status={study.status} />
                     </div>
 
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-mono text-zinc-500 truncate">{study.baseUrl}</p>
+                      <p className="text-xs font-mono text-zinc-500 truncate inline-flex items-center gap-1.5">
+                        {study.targetType === 'prototype' ? (
+                          <>
+                            <Layers className="w-3.5 h-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
+                            <span className="font-sans">
+                              {study.prototypeConfig?.figmaFileName || 'Prototype Figma'}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Globe className="w-3.5 h-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
+                            <span className="truncate">{study.baseUrl}</span>
+                          </>
+                        )}
+                      </p>
                       {study.verifiedAt && (
                         <span
                           title="Tracker terverifikasi"
                           className="inline-flex items-center gap-1 text-[11px] text-emerald-700 shrink-0"
                         >
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                          <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
                           Terpasang
                         </span>
                       )}
@@ -312,9 +399,18 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                         </span>
                       </div>
                       {quotaPct !== null && (
-                        <div className="h-1 w-full bg-zinc-100 rounded-full overflow-hidden">
+                        <div
+                          role="progressbar"
+                          aria-valuenow={quotaPct}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-label={`Kuota responden ${quotaPct}%`}
+                          className="h-1 w-full bg-zinc-100 rounded-full overflow-hidden"
+                        >
                           <div
-                            className="h-1 bg-zinc-900 transition-all"
+                            className={`h-1 transition-all ${
+                              quotaPct === 100 ? 'bg-emerald-600' : 'bg-zinc-900'
+                            }`}
                             style={{ width: `${quotaPct}%` }}
                           />
                         </div>
@@ -343,16 +439,17 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                         onClick={() => setShareTarget(study)}
                         title="Bagikan"
                         aria-label={`Bagikan studi ${study.title}`}
-                        className="p-1.5 text-zinc-500 hover:text-zinc-900 rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer"
+                        className="p-2 text-zinc-500 hover:text-zinc-900 rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer"
                       >
                         <Share2 className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
+                        disabled={duplicateMutation.isPending}
                         onClick={() => duplicateMutation.mutate(study.id)}
                         title="Duplikat"
                         aria-label={`Duplikat studi ${study.title}`}
-                        className="p-1.5 text-zinc-500 hover:text-zinc-900 rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer"
+                        className="p-2 text-zinc-500 hover:text-zinc-900 rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
                       >
                         <Copy className="w-3.5 h-3.5" />
                       </button>
@@ -361,7 +458,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                         onClick={() => setDeleteTarget(study)}
                         title="Hapus"
                         aria-label={`Hapus studi ${study.title}`}
-                        className="p-1.5 text-zinc-500 hover:text-rose-700 hover:border-rose-200 rounded-md border border-zinc-200 bg-white hover:bg-rose-50 cursor-pointer"
+                        className="p-2 text-zinc-500 hover:text-rose-700 hover:border-rose-200 rounded-md border border-zinc-200 bg-white hover:bg-rose-50 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -376,75 +473,170 @@ export function StudyListPage({ user }: { user: AuthUser }) {
 
       <Modal open={createOpen} title="Buat Study" onClose={() => setCreateOpen(false)}>
         {createError && (
-          <div className="px-3 py-2 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-700">
+          <div
+            role="alert"
+            className="px-3 py-2 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-700"
+          >
             {createError}
           </div>
         )}
 
         <form onSubmit={handleCreateSubmit} className="space-y-4">
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-2 rounded-lg bg-zinc-100 p-1">
             <button
               type="button"
-              onClick={() => setTemplate('web_sus_3tasks')}
-              className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
-                template === 'web_sus_3tasks'
-                  ? 'border-zinc-900 bg-zinc-50'
-                  : 'border-zinc-200 bg-white hover:bg-zinc-50'
+              aria-pressed={targetType === 'web'}
+              onClick={() => setTargetType('web')}
+              className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                targetType === 'web'
+                  ? 'bg-white text-zinc-900 shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-900'
               }`}
             >
-              <div className="text-xs font-semibold text-zinc-900">Template Web + SUS</div>
-              <div className="text-[11px] text-zinc-500 mt-0.5">3 Task + Profil + SUS</div>
+              <Globe className="w-3.5 h-3.5" />
+              Website Live
             </button>
             <button
               type="button"
-              onClick={() => setTemplate('blank')}
-              className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
-                template === 'blank'
-                  ? 'border-zinc-900 bg-zinc-50'
-                  : 'border-zinc-200 bg-white hover:bg-zinc-50'
+              aria-pressed={targetType === 'prototype'}
+              onClick={() => setTargetType('prototype')}
+              className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                targetType === 'prototype'
+                  ? 'bg-white text-zinc-900 shadow-xs'
+                  : 'text-zinc-600 hover:text-zinc-900'
               }`}
             >
-              <div className="text-xs font-semibold text-zinc-900">Kosong</div>
-              <div className="text-[11px] text-zinc-500 mt-0.5">Mulai dari awal</div>
+              <Layers className="w-3.5 h-3.5" />
+              Prototype Figma
             </button>
           </div>
 
+          {targetType === 'web' && (
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                aria-pressed={template === 'web_sus_3tasks'}
+                onClick={() => setTemplate('web_sus_3tasks')}
+                className={`relative p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                  template === 'web_sus_3tasks'
+                    ? 'border-zinc-900 bg-zinc-50'
+                    : 'border-zinc-200 bg-white hover:bg-zinc-50'
+                }`}
+              >
+                {template === 'web_sus_3tasks' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-zinc-900 text-white inline-flex items-center justify-center"
+                  >
+                    <Check className="w-2.5 h-2.5" />
+                  </span>
+                )}
+                <div className="text-xs font-semibold text-zinc-900 pr-5">Template Web + SUS</div>
+                <div className="text-[11px] text-zinc-500 mt-0.5">3 Task + Profil + SUS</div>
+              </button>
+              <button
+                type="button"
+                aria-pressed={template === 'blank'}
+                onClick={() => setTemplate('blank')}
+                className={`relative p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                  template === 'blank'
+                    ? 'border-zinc-900 bg-zinc-50'
+                    : 'border-zinc-200 bg-white hover:bg-zinc-50'
+                }`}
+              >
+                {template === 'blank' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-zinc-900 text-white inline-flex items-center justify-center"
+                  >
+                    <Check className="w-2.5 h-2.5" />
+                  </span>
+                )}
+                <div className="text-xs font-semibold text-zinc-900 pr-5">Kosong</div>
+                <div className="text-[11px] text-zinc-500 mt-0.5">Mulai dari awal</div>
+              </button>
+            </div>
+          )}
+
           <div>
-            <label className="block text-xs font-medium text-zinc-700 mb-1">Judul</label>
+            <label
+              htmlFor="create-study-title"
+              className="block text-xs font-medium text-zinc-700 mb-1"
+            >
+              Judul
+            </label>
             <input
+              id="create-study-title"
               type="text"
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Uji Alur Checkout Web"
-              className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md"
+              placeholder={
+                targetType === 'prototype'
+                  ? 'Uji Prototype Checkout App'
+                  : 'Uji Alur Checkout Web'
+              }
+              className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-zinc-700 mb-1">URL Web Target</label>
-            <input
-              type="url"
-              required
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder="https://app.contoh.com"
-              className="w-full px-3 py-2 text-sm font-mono border border-zinc-200 rounded-md"
-            />
-          </div>
+          {targetType === 'web' ? (
+            <div>
+              <label
+                htmlFor="create-study-url"
+                className="block text-xs font-medium text-zinc-700 mb-1"
+              >
+                URL Web Target
+              </label>
+              <input
+                id="create-study-url"
+                type="url"
+                required
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="https://app.contoh.com"
+                className="w-full px-3 py-2 text-base sm:text-sm font-mono border border-zinc-200 rounded-md"
+              />
+            </div>
+          ) : (
+            <div>
+              <label
+                htmlFor="create-study-viewport"
+                className="block text-xs font-medium text-zinc-700 mb-1"
+              >
+                Preset Layar Prototype
+              </label>
+              <select
+                id="create-study-viewport"
+                value={prototypeViewport}
+                onChange={(e) =>
+                  setPrototypeViewport(e.target.value as 'auto' | 'mobile' | 'desktop')
+                }
+                className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md bg-white"
+              >
+                <option value="auto">Otomatis (Ikuti Ukuran Frame)</option>
+                <option value="mobile">Mobile Frame</option>
+                <option value="desktop">Desktop Frame</option>
+              </select>
+            </div>
+          )}
 
           <div>
-            <label className="block text-xs font-medium text-zinc-700 mb-1">
+            <label
+              htmlFor="create-study-max"
+              className="block text-xs font-medium text-zinc-700 mb-1"
+            >
               Batas Responden
             </label>
             <input
+              id="create-study-max"
               type="number"
               min={1}
               max={10000}
               value={maxRespondents}
               onChange={(e) => setMaxRespondents(e.target.value)}
               placeholder="Kosongkan jika tanpa batas"
-              className="w-full px-3 py-2 text-sm tabular-nums border border-zinc-200 rounded-md"
+              className="w-full px-3 py-2 text-base sm:text-sm tabular-nums border border-zinc-200 rounded-md"
             />
           </div>
 

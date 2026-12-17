@@ -11,11 +11,13 @@
   "dependencies": {
     "@tanstack/react-query": "^5.66.0",
     "@utest/shared": "workspace:*",
+    "fflate": "^0.8.2",
     "lucide-react": "^0.475.0",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.2.0",
+    "rrweb": "^2.0.0-alpha.4",
     "rrweb-player": "^2.4.0"
   },
   "devDependencies": {

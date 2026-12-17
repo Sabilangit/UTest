@@ -2,7 +2,9 @@ import type {
   MissionGuardrailConfig,
   MissionSuccessType,
   ProfileFieldDef,
+  PrototypeConfig,
   StudyStatus,
+  StudyTargetType,
   SurveyQuestionType,
 } from '@utest/shared';
 
@@ -49,6 +51,8 @@ export interface StudyListItem {
   title: string;
   description: string;
   baseUrl: string;
+  targetType?: StudyTargetType;
+  prototypeConfig?: PrototypeConfig | null;
   status: StudyStatus;
   maxRespondents: number | null;
   verifiedAt: string | null;
@@ -96,6 +100,8 @@ export interface StudyDetail {
   description: string;
   baseUrl: string;
   targetOrigin: string;
+  targetType?: StudyTargetType;
+  prototypeConfig?: PrototypeConfig | null;
   status: StudyStatus;
   maxRespondents: number | null;
   welcomeTitle: string;

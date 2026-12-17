@@ -1,6 +1,19 @@
 import { z } from 'zod';
 
 export const studyStatusSchema = z.enum(['draft', 'active', 'paused', 'closed']);
+export const studyTargetTypeSchema = z.enum(['web', 'prototype']);
+export const prototypeViewportPresetSchema = z.enum(['auto', 'mobile', 'desktop']);
+export const prototypeScrollDirectionSchema = z.enum(['none', 'vertical']);
+export const prototypeActionTypeSchema = z.enum(['navigate', 'overlay', 'back', 'close_overlay']);
+export const prototypeTransitionTypeSchema = z.enum([
+  'instant',
+  'dissolve',
+  'slide_left',
+  'slide_right',
+  'slide_up',
+  'slide_down',
+]);
+export const prototypeOverlayPositionSchema = z.enum(['center', 'bottom', 'top_left']);
 
 export const missionSuccessTypeSchema = z.enum([
   'url_exact',
@@ -10,6 +23,8 @@ export const missionSuccessTypeSchema = z.enum([
   'element_visible',
   'text_visible',
   'click_text',
+  'screen_reached',
+  'hotspot_click',
   'manual',
 ]);
 
@@ -101,13 +116,28 @@ export const loginSchema = z.object({
   password: z.string().min(1).max(128),
 });
 
-export const createStudySchema = z.object({
-  title: z.string().min(1).max(200),
-  description: z.string().max(2000).optional().default(''),
-  baseUrl: z.string().url(),
-  template: z.enum(['blank', 'web_sus_3tasks']).optional().default('blank'),
-  maxRespondents: z.number().int().min(1).max(10000).nullable().optional().default(null),
-});
+export const createStudySchema = z
+  .object({
+    title: z.string().min(1).max(200),
+    description: z.string().max(2000).optional().default(''),
+    targetType: studyTargetTypeSchema.optional().default('web'),
+    baseUrl: z.string().optional().default(''),
+    prototypeViewport: prototypeViewportPresetSchema.optional().default('auto'),
+    template: z.enum(['blank', 'web_sus_3tasks']).optional().default('blank'),
+    maxRespondents: z.number().int().min(1).max(10000).nullable().optional().default(null),
+  })
+  .superRefine((data, ctx) => {
+    if (data.targetType === 'web') {
+      const check = z.string().url().safeParse(data.baseUrl);
+      if (!check.success) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['baseUrl'],
+          message: 'URL Web Target wajib valid.',
+        });
+      }
+    }
+  });
 
 export const updateStudySchema = z.object({
   title: z.string().min(1).max(200).optional(),
@@ -267,4 +297,80 @@ export const ingestReplaySchema = z.object({
 export const updateQualitativeSchema = z.object({
   usabilityIssue: z.string().max(255).optional(),
   researcherNote: z.string().max(5000).optional(),
+});
+
+export const prototypeConfigSchema = z.object({
+  viewportPreset: prototypeViewportPresetSchema.default('auto'),
+  figmaFileKey: z.string().max(120).nullable().optional(),
+  figmaFileName: z.string().max(200).nullable().optional(),
+  lastSyncedAt: z.string().nullable().optional(),
+});
+
+export const updateScreenSchema = z.object({
+  name: z.string().min(1).max(200).optional(),
+  scrollDirection: prototypeScrollDirectionSchema.optional(),
+  fixedTopPx: z.number().int().min(0).max(500).optional(),
+  fixedBottomPx: z.number().int().min(0).max(500).optional(),
+});
+
+export const reorderScreensSchema = z.object({
+  orderedIds: z.array(z.string().uuid()).min(1),
+});
+
+export const createHotspotSchema = z.object({
+  screenId: z.string().uuid(),
+  figmaNodeId: z.string().max(120).optional().default(''),
+  label: z.string().max(160).optional().default(''),
+  xPct: z.number().min(0).max(100),
+  yPct: z.number().min(0).max(100),
+  wPct: z.number().min(0.5).max(100),
+  hPct: z.number().min(0.5).max(100),
+  actionType: prototypeActionTypeSchema.optional().default('navigate'),
+  targetScreenId: z.string().uuid().nullable().optional().default(null),
+  transitionType: prototypeTransitionTypeSchema.optional().default('instant'),
+  overlayPosition: prototypeOverlayPositionSchema.optional().default('center'),
+});
+
+export const updateHotspotSchema = createHotspotSchema.omit({ screenId: true }).partial();
+
+export const figmaRestImportSchema = z.object({
+  figmaUrl: z.string().url().max(1000),
+  accessToken: z.string().min(8).max(255),
+});
+
+export const prototypeSyncInitSchema = z.object({
+  replaceExisting: z.boolean().optional().default(true),
+  figmaFileKey: z.string().max(120).nullable().optional().default(null),
+  figmaFileName: z.string().max(200).nullable().optional().default(null),
+});
+
+export const prototypeSyncScreenSchema = z.object({
+  figmaNodeId: z.string().min(1).max(120),
+  name: z.string().min(1).max(200),
+  orderIndex: z.number().int().min(1).max(500),
+  width: z.number().int().min(100).max(4096),
+  height: z.number().int().min(100).max(16000),
+  scrollDirection: prototypeScrollDirectionSchema.optional().default('none'),
+  fixedTopPx: z.number().int().min(0).max(500).optional().default(0),
+  fixedBottomPx: z.number().int().min(0).max(500).optional().default(0),
+  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).default('image/jpeg'),
+  imageBase64: z.string().min(1),
+});
+
+export const prototypeSyncHotspotItemSchema = z.object({
+  screenFigmaNodeId: z.string().min(1).max(120),
+  figmaNodeId: z.string().max(120).optional().default(''),
+  label: z.string().max(160).optional().default(''),
+  xPct: z.number().min(0).max(100),
+  yPct: z.number().min(0).max(100),
+  wPct: z.number().min(0.5).max(100),
+  hPct: z.number().min(0.5).max(100),
+  actionType: prototypeActionTypeSchema.optional().default('navigate'),
+  targetFigmaNodeId: z.string().max(120).nullable().optional().default(null),
+  transitionType: prototypeTransitionTypeSchema.optional().default('instant'),
+  overlayPosition: prototypeOverlayPositionSchema.optional().default('center'),
+});
+
+export const prototypeSyncHotspotsSchema = z.object({
+  hotspots: z.array(prototypeSyncHotspotItemSchema).max(1000),
 });

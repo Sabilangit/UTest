@@ -15,6 +15,8 @@ import {
   Crosshair,
   KeyRound,
   Lightbulb,
+  Monitor,
+  Smartphone,
 } from 'lucide-react';
 
 interface MissionBarPreviewProps {
@@ -24,6 +26,7 @@ interface MissionBarPreviewProps {
   contextText: string;
   instruction: string;
   hintText: string;
+  startUrl?: string;
   demoAccountEnabled: boolean;
   demoAccountLabel: string;
   demoAccountEmail: string;
@@ -73,6 +76,7 @@ export function MissionBarPreview({
   contextText,
   instruction,
   hintText,
+  startUrl = '/',
   demoAccountEnabled,
   demoAccountLabel,
   demoAccountEmail,
@@ -87,6 +91,7 @@ export function MissionBarPreview({
   const [demoOpen, setDemoOpen] = useState(false);
   const [copiedField, setCopiedField] = useState<'email' | 'pass' | null>(null);
   const [corner, setCorner] = useState<'bottom-right' | 'bottom-left'>('bottom-right');
+  const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
 
   const cfg = normalizeGuardrailConfig(guardrailConfig);
   const showHintButton = hintText.trim() !== '' || cfg.visualHintEnabled;
@@ -99,28 +104,87 @@ export function MissionBarPreview({
   };
 
   return (
-    <div className="bg-zinc-100 border border-zinc-200 rounded-lg p-4 space-y-3">
-      <div className="flex items-center justify-between text-xs text-zinc-500">
+    <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
+      {/* Preview Toolbar */}
+      <div className="px-3.5 py-2.5 border-b border-zinc-200 bg-zinc-50/70 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
         <div className="flex items-center gap-2">
-          <span className="font-medium text-zinc-700">Live Preview Mission Bar</span>
+          <span className="font-medium text-zinc-800">Live Preview</span>
           {cfg.showBriefingBeforeStart && (
             <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-700">
-              Briefing aktif
+              Briefing
             </span>
           )}
           {cfg.checkpoints.length > 0 && !cfg.showCheckpointsInBar && (
             <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-700 tabular-nums">
-              {cfg.checkpoints.length} langkah tersembunyi
+              {cfg.checkpoints.length} langkah
             </span>
           )}
         </div>
-        <span className="tabular-nums">
-          Posisi: {corner === 'bottom-right' ? 'Kanan Bawah' : 'Kiri Bawah'}
-        </span>
+
+        <div className="flex items-center gap-2">
+          <div
+            role="group"
+            aria-label="Mode tampilan preview"
+            className="inline-flex rounded border border-zinc-200 bg-white p-0.5"
+          >
+            <button
+              type="button"
+              aria-label="Tampilan Desktop"
+              aria-pressed={device === 'desktop'}
+              onClick={() => setDevice('desktop')}
+              className={`p-1 rounded cursor-pointer transition-colors ${
+                device === 'desktop' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:text-zinc-800'
+              }`}
+            >
+              <Monitor className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              aria-label="Tampilan Mobile"
+              aria-pressed={device === 'mobile'}
+              onClick={() => setDevice('mobile')}
+              className={`p-1 rounded cursor-pointer transition-colors ${
+                device === 'mobile' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:text-zinc-800'
+              }`}
+            >
+              <Smartphone className="w-3 h-3" />
+            </button>
+          </div>
+          {device === 'desktop' && (
+            <span className="text-[11px] tabular-nums hidden sm:inline">
+              {corner === 'bottom-right' ? 'Kanan' : 'Kiri'}
+            </span>
+          )}
+        </div>
       </div>
 
-      <div className={`flex ${corner === 'bottom-right' ? 'justify-end' : 'justify-start'}`}>
-        <div className="w-full max-w-[360px] bg-white border border-zinc-200 rounded-lg overflow-hidden text-zinc-900">
+      {/* Browser Frame Chrome */}
+      <div className="border-b border-zinc-200 bg-white px-3 py-1.5 flex items-center gap-2">
+        <div className="flex items-center gap-1" aria-hidden="true">
+          <span className="w-2 h-2 rounded-full bg-zinc-300" />
+          <span className="w-2 h-2 rounded-full bg-zinc-300" />
+          <span className="w-2 h-2 rounded-full bg-zinc-300" />
+        </div>
+        <div className="flex-1 min-w-0 px-2 py-0.5 rounded bg-zinc-50 border border-zinc-200/80 text-[10.5px] font-mono text-zinc-500 truncate">
+          {startUrl || '/'}
+        </div>
+      </div>
+
+      {/* Dot-Grid Stage */}
+      <div
+        className={`utest-dot-grid flex ${
+          device === 'mobile'
+            ? 'justify-center pt-6 px-3 pb-0'
+            : `p-4 pt-6 ${corner === 'bottom-right' ? 'justify-end' : 'justify-start'}`
+        }`}
+      >
+        <div
+          className={`w-full bg-white border border-zinc-200 text-zinc-900 shadow-sm overflow-hidden ${
+            device === 'mobile'
+              ? 'max-w-[320px] rounded-t-xl border-b-0'
+              : 'max-w-[360px] rounded-lg'
+          }`}
+        >
           {/* Header */}
           <div className="px-3.5 py-2.5 border-b border-zinc-200 flex items-center justify-between bg-white">
             <div className="flex items-center gap-2 min-w-0">
@@ -131,22 +195,25 @@ export function MissionBarPreview({
                 {title || 'Judul Task'}
               </span>
             </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  setCorner((c) => (c === 'bottom-right' ? 'bottom-left' : 'bottom-right'))
-                }
-                title="Pindah sudut"
-                className="p-1 rounded hover:bg-zinc-100 text-zinc-500 cursor-pointer"
-              >
-                {corner === 'bottom-right' ? (
-                  <ArrowDownLeft className="w-3.5 h-3.5" />
-                ) : (
-                  <ArrowDownRight className="w-3.5 h-3.5" />
-                )}
-              </button>
-            </div>
+            {device === 'desktop' && (
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCorner((c) => (c === 'bottom-right' ? 'bottom-left' : 'bottom-right'))
+                  }
+                  title="Pindah sudut"
+                  aria-label="Pindah sudut"
+                  className="p-1 rounded hover:bg-zinc-100 text-zinc-500 cursor-pointer"
+                >
+                  {corner === 'bottom-right' ? (
+                    <ArrowDownLeft className="w-3.5 h-3.5" />
+                  ) : (
+                    <ArrowDownRight className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Konteks Awal (Default Terbuka) */}

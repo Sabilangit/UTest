@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    * { box-sizing: border-box; font-family: Inter, system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 16px; background: #fafafa; color: #18181b; font-size: 12px; }
+    .card { background: #fff; border: 1px solid #e4e4e7; border-radius: 8px; padding: 14px; }
+    h1 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+    p { margin: 0 0 12px; color: #52525b; line-height: 1.4; }
+    label { display: block; font-size: 11px; font-weight: 500; color: #3f3f46; margin-bottom: 4px; }
+    input { width: 100%; padding: 8px 10px; border: 1px solid #e4e4e7; border-radius: 6px; font-size: 12px; margin-bottom: 10px; font-family: ui-monospace, monospace; }
+    input:focus { outline: none; border-color: #18181b; }
+    .row { display: flex; gap: 8px; }
+    button { flex: 1; padding: 9px 12px; border-radius: 6px; font-size: 12px; font-weight: 500; cursor: pointer; border: 1px solid #e4e4e7; background: #fff; color: #18181b; }
+    button.primary { background: #18181b; color: #fff; border-color: #18181b; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status { margin-top: 12px; padding: 8px 10px; border-radius: 6px; border: 1px solid #e4e4e7; background: #f4f4f5; color: #3f3f46; font-size: 11.5px; display: none; }
+    .status.show { display: block; }
+    .status.ok { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
+    .status.err { background: #fff1f2; border-color: #fecdd3; color: #be123c; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>UTest Sync</h1>
+    <p>Ekspor frame & hotspot prototype langsung ke studi UTest tanpa batas rate limit.</p>
+
+    <label for="serverUrl">URL Server UTest</label>
+    <input id="serverUrl" type="url" placeholder="https://utest.domain.com" value="http://localhost:4000" />
+
+    <label for="syncToken">Token Sync (dari Step 1 UTest)</label>
+    <input id="syncToken" type="text" placeholder="Tempel token sync..." />
+
+    <div class="row">
+      <button id="syncBtn" class="primary" type="button">Sync ke UTest</button>
+      <button id="exportBtn" type="button">Unduh JSON</button>
+    </div>
+
+    <div id="status" class="status"></div>
+  </div>
+
+  <script>
+    const serverInput = document.getElementById('serverUrl');
+    const tokenInput = document.getElementById('syncToken');
+    const syncBtn = document.getElementById('syncBtn');
+    const exportBtn = document.getElementById('exportBtn');
+    const statusEl = document.getElementById('status');
+
+    let mode = 'sync';
+
+    function setStatus(msg, variant) {
+      statusEl.textContent = msg;
+      statusEl.className = 'status show' + (variant ? ' ' + variant : '');
+    }
+
+    function setBusy(busy) {
+      syncBtn.disabled = busy;
+      exportBtn.disabled = busy;
+    }
+
+    syncBtn.addEventListener('click', () => {
+      if (!serverInput.value.trim() || !tokenInput.value.trim()) {
+        setStatus('URL Server dan Token Sync wajib diisi.', 'err');
+        return;
+      }
+      mode = 'sync';
+      setBusy(true);
+      setStatus('Membaca frame & hotspot dari Figma...');
+      parent.postMessage({ pluginMessage: { type: 'EXTRACT' } }, '*');
+    });
+
+    exportBtn.addEventListener('click', () => {
+      mode = 'download';
+      setBusy(true);
+      setStatus('Menyiapkan file .utest-proto.json...');
+      parent.postMessage({ pluginMessage: { type: 'EXTRACT' } }, '*');
+    });
+
+    window.onmessage = async (event) => {
+      const msg = event.data && event.data.pluginMessage;
+      if (!msg) return;
+
+      if (msg.type === 'ERROR') {
+        setBusy(false);
+        setStatus(msg.message, 'err');
+        return;
+      }
+
+      if (msg.type === 'PROGRESS') {
+        setStatus(`${msg.label} (${msg.current}/${msg.total})`);
+        return;
+      }
+
+      if (msg.type === 'EXTRACTED') {
+        const bundle = msg.bundle;
+        if (mode === 'download') {
+          const blob = new Blob([JSON.stringify(bundle)], { type: 'application/json' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = 'prototype.utest-proto.json';
+          a.click();
+          setBusy(false);
+          setStatus(`Berhasil mengekspor ${bundle.screens.length} screen & ${bundle.hotspots.length} hotspot.`, 'ok');
+          return;
+        }
+
+        try {
+          const base = serverInput.value.trim().replace(/\/$/, '');
+          const headers = {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + tokenInput.value.trim(),
+          };
+
+          const initRes = await fetch(base + '/api/public/prototype/sync/init', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              replaceExisting: true,
+              figmaFileKey: bundle.figmaFileKey,
+              figmaFileName: bundle.figmaFileName,
+            }),
+          });
+          if (!initRes.ok) throw new Error('Token Sync tidak valid atau kedaluwarsa.');
+
+          for (let i = 0; i < bundle.screens.length; i++) {
+            setStatus(`Mengunggah screen ${i + 1}/${bundle.screens.length}...`);
+            const scrRes = await fetch(base + '/api/public/prototype/sync/screen', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify(bundle.screens[i]),
+            });
+            if (!scrRes.ok) throw new Error('Gagal mengunggah screen ' + bundle.screens[i].name);
+          }
+
+          if (bundle.hotspots.length > 0) {
+            setStatus('Menyimpan hotspot interaksi...');
+            const hsRes = await fetch(base + '/api/public/prototype/sync/hotspots', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ hotspots: bundle.hotspots }),
+            });
+            if (!hsRes.ok) throw new Error('Gagal menyimpan hotspot.');
+          }
+
+          setStatus(`Sinkronisasi selesai: ${bundle.screens.length} screen & ${bundle.hotspots.length} hotspot.`, 'ok');
+        } catch (err) {
+          setStatus(err && err.message ? err.message : 'Gagal sinkronisasi ke UTest.', 'err');
+        } finally {
+          setBusy(false);
+        }
+      }
+    };
+  </script>
+</body>
+</html>

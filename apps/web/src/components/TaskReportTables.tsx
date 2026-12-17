@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Copy, Download, Play } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Download, Play } from 'lucide-react';
 import { apiFetch } from '../api/client.js';
 import { copyTableToClipboard } from '../utils/copyTable.js';
+import { HintSourceBadge, MissionStatusBadge, SeqScoreBadge } from './StatusBadge.js';
 import { useToast } from './ToastProvider.js';
 
 export interface TaskTableData {
@@ -66,6 +67,8 @@ const HINT_LABEL: Record<string, string> = {
   auto_off_path: 'Auto: Nyasar',
 };
 
+type SortKey = 'participantCode' | 'durationSec' | 'clickCount' | 'wrongClickCount';
+
 export function TaskReportTables({
   studyId,
   tasks,
@@ -80,6 +83,8 @@ export function TaskReportTables({
   const { toast } = useToast();
   const [selectedIdx, setSelectedIdx] = useState(initialTaskIdx);
   const [onlyIssues, setOnlyIssues] = useState(false);
+  const [sortKey, setSortKey] = useState<SortKey | null>(null);
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   useEffect(() => {
     setSelectedIdx(initialTaskIdx);
@@ -97,6 +102,48 @@ export function TaskReportTables({
   const qualRows = onlyIssues
     ? task.qualitative.filter((q) => q.autoFlags.length > 0 || q.usabilityIssue.trim() !== '')
     : task.qualitative;
+
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      if (sortDir === 'asc') {
+        setSortDir('desc');
+      } else {
+        setSortKey(null);
+        setSortDir('asc');
+      }
+    } else {
+      setSortKey(key);
+      setSortDir(key === 'participantCode' ? 'asc' : 'desc');
+    }
+  };
+
+  const sortedQuant = sortKey
+    ? task.quantitative.slice().sort((a, b) => {
+        let cmp = 0;
+        if (sortKey === 'participantCode') {
+          cmp = a.participantCode.localeCompare(b.participantCode, undefined, { numeric: true });
+        } else {
+          cmp = a[sortKey] - b[sortKey];
+        }
+        return sortDir === 'asc' ? cmp : -cmp;
+      })
+    : task.quantitative;
+
+  const renderSortIcon = (key: SortKey) => {
+    if (sortKey !== key) {
+      return <ArrowUpDown className="w-3 h-3 text-zinc-400" aria-hidden="true" />;
+    }
+    return sortDir === 'asc' ? (
+      <ArrowUp className="w-3 h-3 text-zinc-900" aria-hidden="true" />
+    ) : (
+      <ArrowDown className="w-3 h-3 text-zinc-900" aria-hidden="true" />
+    );
+  };
+
+  const getAriaSort = (key: SortKey): 'ascending' | 'descending' | 'none' => {
+    if (sortKey !== key) return 'none';
+    return sortDir === 'asc' ? 'ascending' : 'descending';
+  };
 
   const saveQualitative = async (
     resultId: string,
@@ -162,7 +209,13 @@ export function TaskReportTables({
         ].map((s) => (
           <div key={s.label} className="bg-white border border-zinc-200 rounded-lg px-3 py-2.5">
             <div className="text-[11px] text-zinc-500">{s.label}</div>
-            <div className={`text-lg font-semibold tabular-nums mt-0.5 ${s.cls}`}>{s.val}</div>
+            <div
+              className={`text-lg font-semibold tabular-nums mt-0.5 ${
+                s.val > 0 ? s.cls : 'text-zinc-400'
+              }`}
+            >
+              {s.val}
+            </div>
           </div>
         ))}
       </div>
@@ -179,7 +232,7 @@ export function TaskReportTables({
               onClick={async () => {
                 await copyTableToClipboard(
                   ['Responden', 'Waktu (dtk)', 'Klik', 'Salah Klik', 'Rage/Dead', 'Petunjuk', 'Status', 'Success Rate'],
-                  task.quantitative.map((q) => [
+                  sortedQuant.map((q) => [
                     q.participantCode,
                     q.durationSec,
                     q.clickCount,
@@ -211,12 +264,58 @@ export function TaskReportTables({
           <table className="w-full text-xs text-left border-collapse">
             <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
               <tr>
-                <th className="sticky left-0 z-10 bg-zinc-50 border-r border-zinc-200 px-3 py-2.5 font-medium">
-                  Responden
+                <th
+                  aria-sort={getAriaSort('participantCode')}
+                  className="sticky left-0 z-10 bg-zinc-50 border-r border-zinc-200 px-3 py-2.5 font-medium"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('participantCode')}
+                    className="inline-flex items-center gap-1 hover:text-zinc-900 cursor-pointer"
+                  >
+                    Responden
+                    {renderSortIcon('participantCode')}
+                  </button>
                 </th>
-                <th className="px-3 py-2.5 font-medium text-right">Waktu (dtk)</th>
-                <th className="px-3 py-2.5 font-medium text-right">Klik</th>
-                <th className="px-3 py-2.5 font-medium text-right">Salah Klik</th>
+                <th
+                  aria-sort={getAriaSort('durationSec')}
+                  className="px-3 py-2.5 font-medium text-right"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('durationSec')}
+                    className="inline-flex items-center justify-end gap-1 ml-auto hover:text-zinc-900 cursor-pointer"
+                  >
+                    Waktu (dtk)
+                    {renderSortIcon('durationSec')}
+                  </button>
+                </th>
+                <th
+                  aria-sort={getAriaSort('clickCount')}
+                  className="px-3 py-2.5 font-medium text-right"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('clickCount')}
+                    className="inline-flex items-center justify-end gap-1 ml-auto hover:text-zinc-900 cursor-pointer"
+                  >
+                    Klik
+                    {renderSortIcon('clickCount')}
+                  </button>
+                </th>
+                <th
+                  aria-sort={getAriaSort('wrongClickCount')}
+                  className="px-3 py-2.5 font-medium text-right"
+                >
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('wrongClickCount')}
+                    className="inline-flex items-center justify-end gap-1 ml-auto hover:text-zinc-900 cursor-pointer"
+                  >
+                    Salah Klik
+                    {renderSortIcon('wrongClickCount')}
+                  </button>
+                </th>
                 <th className="px-3 py-2.5 font-medium text-right">Rage / Dead</th>
                 <th className="px-3 py-2.5 font-medium">Petunjuk</th>
                 <th className="px-3 py-2.5 font-medium">Status</th>
@@ -224,43 +323,59 @@ export function TaskReportTables({
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 tabular-nums">
-              {task.quantitative.map((q) => {
-                const barPct = Math.min(100, Math.round((q.durationSec / task.maxDurationSec) * 100));
-                return (
-                  <tr key={q.resultId} className="hover:bg-zinc-50/80 transition-colors">
-                    <td className="sticky left-0 z-10 bg-white border-r border-zinc-200 px-3 py-2 font-semibold text-zinc-900">
-                      {q.participantCode}
-                    </td>
-                    <td className="px-3 py-2 relative min-w-[110px] text-right">
-                      <div
-                        className="absolute inset-y-1 left-1 bg-zinc-100 rounded-sm pointer-events-none"
-                        style={{ width: `calc(${barPct}% - 8px)` }}
-                      />
-                      <span className="relative z-10">{q.durationSec.toFixed(2)}</span>
-                    </td>
-                    <td className="px-3 py-2 text-right">{q.clickCount}</td>
-                    <td className={`px-3 py-2 text-right ${q.wrongClickCount > 0 ? 'text-rose-700 font-semibold' : ''}`}>
-                      {q.wrongClickCount}
-                    </td>
-                    <td className="px-3 py-2 text-right">
-                      {q.rageClickCount} / {q.deadClickCount}
-                    </td>
-                    <td className="px-3 py-2">{HINT_LABEL[q.hintSource] ?? q.hintSource}</td>
-                    <td className="px-3 py-2">{q.status}</td>
-                    <td className="px-3 py-2 text-right">
-                      <span
-                        className={`px-2 py-0.5 rounded-full border text-[11px] font-medium ${
-                          q.successRatePct === 100
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-rose-50 text-rose-700 border-rose-200'
+              {sortedQuant.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-4 py-6 text-center text-zinc-500">
+                    Belum ada data percobaan pada task ini.
+                  </td>
+                </tr>
+              ) : (
+                sortedQuant.map((q) => {
+                  const barPct = Math.min(100, Math.round((q.durationSec / task.maxDurationSec) * 100));
+                  return (
+                    <tr key={q.resultId} className="group hover:bg-zinc-50/80 transition-colors">
+                      <td className="sticky left-0 z-10 bg-white group-hover:bg-zinc-50 border-r border-zinc-200 px-3 py-2 font-semibold text-zinc-900 transition-colors">
+                        {q.participantCode}
+                      </td>
+                      <td className="px-3 py-2 relative min-w-[110px] text-right">
+                        <div
+                          className="absolute inset-y-1 left-1 bg-zinc-100 rounded-sm pointer-events-none"
+                          style={{ width: `calc(${barPct}% - 8px)` }}
+                        />
+                        <span className="relative z-10">{q.durationSec.toFixed(2)}</span>
+                      </td>
+                      <td className="px-3 py-2 text-right">{q.clickCount}</td>
+                      <td
+                        className={`px-3 py-2 text-right ${
+                          q.wrongClickCount > 0 ? 'text-rose-700 font-semibold' : 'text-zinc-600'
                         }`}
                       >
-                        {q.successRatePct}%
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
+                        {q.wrongClickCount}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        {q.rageClickCount} / {q.deadClickCount}
+                      </td>
+                      <td className="px-3 py-2">
+                        <HintSourceBadge source={q.hintSource} />
+                      </td>
+                      <td className="px-3 py-2">
+                        <MissionStatusBadge status={q.status} />
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        <span
+                          className={`px-2 py-0.5 rounded-full border text-[11px] font-medium ${
+                            q.successRatePct === 100
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-rose-50 text-rose-700 border-rose-200'
+                          }`}
+                        >
+                          {q.successRatePct}%
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
               {task.quantitative.length > 0 && (
                 <tr className="bg-zinc-50 font-semibold text-zinc-900 border-t border-zinc-200">
                   <td className="sticky left-0 z-10 bg-zinc-50 border-r border-zinc-200 px-3 py-2">
@@ -272,8 +387,8 @@ export function TaskReportTables({
                   <td className="px-3 py-2 text-right">
                     {task.summary.rageClickTotal} / {task.summary.deadClickTotal}
                   </td>
-                  <td className="px-3 py-2">—</td>
-                  <td className="px-3 py-2">—</td>
+                  <td className="px-3 py-2 text-zinc-400">—</td>
+                  <td className="px-3 py-2 text-zinc-400">—</td>
                   <td className="px-3 py-2 text-right">{task.summary.successRatePct}%</td>
                 </tr>
               )}
@@ -316,7 +431,7 @@ export function TaskReportTables({
                   Responden
                 </th>
                 <th className="px-3 py-2.5 font-medium">Status</th>
-                <th className="px-3 py-2.5 font-medium">SEQ</th>
+                <th className="px-3 py-2.5 font-medium text-center">SEQ</th>
                 <th className="px-3 py-2.5 font-medium">Feedback Responden</th>
                 <th className="px-3 py-2.5 font-medium min-w-[200px]">Task Issue</th>
                 <th className="px-3 py-2.5 font-medium min-w-[200px]">Catatan Peneliti</th>
@@ -324,67 +439,88 @@ export function TaskReportTables({
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100">
-              {qualRows.map((q) => (
-                <tr key={q.resultId} className="align-top hover:bg-zinc-50/70">
-                  <td className="sticky left-0 z-10 bg-white border-r border-zinc-200 px-3 py-2.5 font-semibold text-zinc-900 tabular-nums">
-                    {q.participantCode}
-                  </td>
-                  <td className="px-3 py-2.5">{q.status}</td>
-                  <td className="px-3 py-2.5 tabular-nums">{q.seqScore ?? '—'}</td>
-                  <td className="px-3 py-2.5 text-zinc-700 max-w-xs">{q.feedbackText || '—'}</td>
-                  <td className="px-3 py-2.5 space-y-1.5">
-                    {q.autoFlags.length > 0 && (
-                      <div className="flex flex-wrap gap-1">
-                        {q.autoFlags.map((flag) => (
-                          <span
-                            key={flag}
-                            className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-amber-50 text-amber-800 border border-amber-200"
-                          >
-                            {flag}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    <input
-                      type="text"
-                      defaultValue={q.usabilityIssue}
-                      onBlur={(e) => {
-                        if (e.target.value !== q.usabilityIssue) {
-                          void saveQualitative(q.resultId, { usabilityIssue: e.target.value });
-                        }
-                      }}
-                      placeholder="Label isu..."
-                      className="w-full px-2 py-1 text-xs border border-zinc-200 rounded bg-white focus:outline-none focus:border-zinc-900"
-                    />
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <textarea
-                      rows={1}
-                      defaultValue={q.researcherNote}
-                      onFocus={(e) => {
-                        e.currentTarget.rows = 3;
-                      }}
-                      onBlur={(e) => {
-                        e.currentTarget.rows = 1;
-                        if (e.target.value !== q.researcherNote) {
-                          void saveQualitative(q.resultId, { researcherNote: e.target.value });
-                        }
-                      }}
-                      placeholder="Catatan..."
-                      className="w-full px-2 py-1 text-xs border border-zinc-200 rounded bg-white resize-none focus:outline-none focus:border-zinc-900 transition-all"
-                    />
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <Link
-                      to={`/studies/${studyId}/sessions/${q.sessionId}`}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
-                    >
-                      <Play className="w-3 h-3" />
-                      Replay
-                    </Link>
+              {qualRows.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-6 text-center text-zinc-500">
+                    {onlyIssues
+                      ? 'Tidak ada baris bermasalah pada task ini.'
+                      : 'Belum ada data kualitatif pada task ini.'}
                   </td>
                 </tr>
-              ))}
+              ) : (
+                qualRows.map((q) => (
+                  <tr key={q.resultId} className="group align-top hover:bg-zinc-50/70">
+                    <td className="sticky left-0 z-10 bg-white group-hover:bg-zinc-50 border-r border-zinc-200 px-3 py-2.5 font-semibold text-zinc-900 tabular-nums transition-colors">
+                      {q.participantCode}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <MissionStatusBadge status={q.status} />
+                    </td>
+                    <td className="px-3 py-2.5 text-center">
+                      <SeqScoreBadge score={q.seqScore} />
+                    </td>
+                    <td className="px-3 py-2.5 text-zinc-700 max-w-xs">{q.feedbackText || '—'}</td>
+                    <td className="px-3 py-2.5 space-y-1.5">
+                      {q.autoFlags.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {q.autoFlags.map((flag) => (
+                            <span
+                              key={flag}
+                              className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-amber-50 text-amber-800 border border-amber-200"
+                            >
+                              {flag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <input
+                        type="text"
+                        defaultValue={q.usabilityIssue}
+                        aria-label={`Label isu untuk ${q.participantCode}`}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        onBlur={(e) => {
+                          if (e.target.value !== q.usabilityIssue) {
+                            void saveQualitative(q.resultId, { usabilityIssue: e.target.value });
+                          }
+                        }}
+                        placeholder="Label isu..."
+                        className="w-full px-2 py-1 text-xs border border-zinc-200 rounded bg-white focus:outline-none focus:border-zinc-900"
+                      />
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <textarea
+                        rows={1}
+                        defaultValue={q.researcherNote}
+                        aria-label={`Catatan peneliti untuk ${q.participantCode}`}
+                        onFocus={(e) => {
+                          e.currentTarget.rows = 3;
+                        }}
+                        onBlur={(e) => {
+                          e.currentTarget.rows = 1;
+                          if (e.target.value !== q.researcherNote) {
+                            void saveQualitative(q.resultId, { researcherNote: e.target.value });
+                          }
+                        }}
+                        placeholder="Catatan..."
+                        className="w-full px-2 py-1 text-xs border border-zinc-200 rounded bg-white resize-none focus:outline-none focus:border-zinc-900 transition-all"
+                      />
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <Link
+                        to={`/studies/${studyId}/sessions/${q.sessionId}`}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 whitespace-nowrap"
+                      >
+                        <Play className="w-3 h-3" />
+                        Replay
+                      </Link>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

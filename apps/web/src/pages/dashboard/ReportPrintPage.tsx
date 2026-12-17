@@ -2,6 +2,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Printer } from 'lucide-react';
 import { apiFetch, type AuthUser } from '../../api/client.js';
+import { formatMissionStatusText } from '../../components/StatusBadge.js';
 import type { SusAndProfileProps } from '../../components/SusReportTables.js';
 import type { TaskTableData } from '../../components/TaskReportTables.js';
 
@@ -28,7 +29,7 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
 
   if (isLoading || !data) {
     return (
-      <div className="min-h-screen bg-white p-8 max-w-4xl mx-auto space-y-4">
+      <div className="min-h-dvh bg-white p-8 max-w-4xl mx-auto space-y-4">
         <div className="h-8 w-64 animate-pulse bg-zinc-200/70 rounded" />
         <div className="h-40 w-full animate-pulse bg-zinc-200/70 rounded" />
       </div>
@@ -36,7 +37,7 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-100 print:bg-white">
+    <div className="min-h-dvh bg-zinc-100 print:bg-white">
       {/* Non-print Toolbar */}
       <div className="print:hidden bg-white border-b border-zinc-200 px-4 py-3 sticky top-0 z-20">
         <div className="max-w-4xl mx-auto flex items-center justify-between">
@@ -59,13 +60,39 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
       </div>
 
       {/* Printable Report Document */}
-      <article className="max-w-4xl mx-auto bg-white my-6 print:my-0 p-8 print:p-0 space-y-8 border border-zinc-200 print:border-none">
-        <header className="border-b border-zinc-200 pb-4">
-          <div className="text-xs text-zinc-500 uppercase tracking-wider">
-            Laporan Evaluasi Usability — UTest
+      <article
+        id="main-content"
+        className="max-w-4xl mx-auto bg-white my-6 print:my-0 p-8 print:p-0 space-y-8 border border-zinc-200 print:border-none"
+      >
+        <header className="border-b border-zinc-200 pb-4 space-y-3">
+          <div>
+            <div className="text-xs text-zinc-500 uppercase tracking-wider">
+              Laporan Evaluasi Usability — UTest
+            </div>
+            <h1 className="text-2xl font-semibold text-zinc-900 mt-1">{data.study.title}</h1>
+            <div className="text-xs font-mono text-zinc-500 mt-1">{data.study.baseUrl}</div>
           </div>
-          <h1 className="text-2xl font-semibold text-zinc-900 mt-1">{data.study.title}</h1>
-          <div className="text-xs font-mono text-zinc-500 mt-1">{data.study.baseUrl}</div>
+
+          <div className="grid grid-cols-3 gap-3 pt-1">
+            <div className="border border-zinc-200 rounded-md px-3 py-2">
+              <div className="text-[11px] text-zinc-500">Responden</div>
+              <div className="text-base font-semibold text-zinc-900 tabular-nums">
+                {data.profiles.length}
+              </div>
+            </div>
+            <div className="border border-zinc-200 rounded-md px-3 py-2">
+              <div className="text-[11px] text-zinc-500">Jumlah Task</div>
+              <div className="text-base font-semibold text-zinc-900 tabular-nums">
+                {data.tasks.length}
+              </div>
+            </div>
+            <div className="border border-zinc-200 rounded-md px-3 py-2">
+              <div className="text-[11px] text-zinc-500">Rata-rata SUS</div>
+              <div className="text-base font-semibold text-zinc-900 tabular-nums">
+                {data.sus.avgSusScore !== null ? data.sus.avgSusScore.toFixed(1) : '—'}
+              </div>
+            </div>
+          </div>
         </header>
 
         <section className="space-y-2">
@@ -111,7 +138,9 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                       <td className="border border-zinc-200 px-2.5 py-1.5">
                         {q.rageClickCount} / {q.deadClickCount}
                       </td>
-                      <td className="border border-zinc-200 px-2.5 py-1.5">{q.status}</td>
+                      <td className="border border-zinc-200 px-2.5 py-1.5">
+                        {formatMissionStatusText(q.status)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

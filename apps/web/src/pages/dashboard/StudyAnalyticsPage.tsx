@@ -6,9 +6,11 @@ import {
   Award,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   Clock,
   Download,
   FileSpreadsheet,
+  Film,
   Pencil,
   Play,
   Printer,
@@ -20,10 +22,12 @@ import type { SusInterpretation } from '@utest/shared';
 import { apiFetch, type AuthUser } from '../../api/client.js';
 import { AppHeader } from '../../components/AppHeader.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
+import { EmptyState } from '../../components/EmptyState.js';
 import { HeatmapCanvas } from '../../components/HeatmapCanvas.js';
 import { NarrativeCard } from '../../components/NarrativeCard.js';
 import { ShareKitModal } from '../../components/ShareKitModal.js';
-import { BuilderSkeleton } from '../../components/Skeletons.js';
+import { AnalyticsSkeleton, TableSkeleton } from '../../components/Skeletons.js';
+import { SessionStatusBadge, ViewportBadge } from '../../components/StatusBadge.js';
 import { SusReportTables, type SusAndProfileProps } from '../../components/SusReportTables.js';
 import { TaskReportTables, type TaskTableData } from '../../components/TaskReportTables.js';
 import { useToast } from '../../components/ToastProvider.js';
@@ -163,19 +167,31 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
 
   if (overviewQuery.isLoading || tablesQuery.isLoading || !overviewQuery.data || !tablesQuery.data) {
     return (
-      <div className="min-h-screen bg-zinc-50">
-        <AppHeader user={user} />
-        <BuilderSkeleton />
+      <div className="min-h-dvh bg-zinc-50">
+        <AppHeader user={user} breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: 'Analitik' }]} />
+        <AnalyticsSkeleton />
       </div>
     );
   }
 
   const { study, analytics } = overviewQuery.data;
   const tables = tablesQuery.data;
+  const quotaPct = analytics.maxRespondents
+    ? Math.min(100, Math.round((analytics.completedCount / analytics.maxRespondents) * 100))
+    : null;
+  const completionDotCls =
+    analytics.overallCompletionRate >= 80
+      ? 'bg-emerald-600'
+      : analytics.overallCompletionRate >= 50
+        ? 'bg-amber-500'
+        : 'bg-rose-600';
 
   return (
-    <div className="min-h-screen bg-zinc-50 pb-16">
-      <AppHeader user={user} />
+    <div className="min-h-dvh bg-zinc-50 pb-16">
+      <AppHeader
+        user={user}
+        breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: study.title }]}
+      />
 
       <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-zinc-200">
         <div className="max-w-6xl mx-auto px-4 min-h-14 py-2 flex flex-wrap items-center justify-between gap-3">
@@ -282,9 +298,18 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
         </div>
       </div>
 
-      <main className="max-w-6xl mx-auto px-4 py-6 space-y-5">
+      <main id="main-content" className="max-w-6xl mx-auto px-4 py-6 space-y-5">
         {tab === 'overview' && (
           <div className="space-y-5">
+            {analytics.totalSessions === 0 && (
+              <EmptyState
+                icon={Users}
+                message="Belum ada responden yang menyelesaikan studi ini."
+                ctaLabel="Bagikan Studi"
+                onCta={() => setShareOpen(true)}
+              />
+            )}
+
             <NarrativeCard summary={analytics.narrativeSummary} />
 
             {/* 4 KPI Cards */}
@@ -292,40 +317,72 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               <div className="bg-white border border-zinc-200 rounded-lg p-4">
                 <div className="flex items-center justify-between text-xs text-zinc-500">
                   <span>Responden</span>
-                  <Users className="w-3.5 h-3.5 text-zinc-400" />
+                  <Users className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
                 </div>
                 <div className="text-2xl font-semibold text-zinc-900 tabular-nums tracking-tight mt-1">
                   {analytics.completedCount}
                   {analytics.maxRespondents ? ` / ${analytics.maxRespondents}` : ''}
                 </div>
-                <div className="text-[11px] text-zinc-500 tabular-nums mt-0.5">
+                {quotaPct !== null && (
+                  <div
+                    role="progressbar"
+                    aria-valuenow={quotaPct}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label={`Kuota responden ${quotaPct}%`}
+                    className="h-1 w-full bg-zinc-100 rounded-full overflow-hidden mt-2"
+                  >
+                    <div
+                      className={`h-1 transition-all ${
+                        quotaPct === 100 ? 'bg-emerald-600' : 'bg-zinc-900'
+                      }`}
+                      style={{ width: `${quotaPct}%` }}
+                    />
+                  </div>
+                )}
+                <div className="text-[11px] text-zinc-500 tabular-nums mt-1">
                   {analytics.totalSessions} total sesi masuk
                 </div>
               </div>
+
               <div className="bg-white border border-zinc-200 rounded-lg p-4">
                 <div className="flex items-center justify-between text-xs text-zinc-500">
                   <span>Completion Rate</span>
-                  <CheckCircle2 className="w-3.5 h-3.5 text-zinc-400" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
                 </div>
-                <div className="text-2xl font-semibold text-zinc-900 tabular-nums tracking-tight mt-1">
-                  {analytics.overallCompletionRate}%
+                <div className="flex items-center gap-2 mt-1">
+                  {analytics.totalSessions > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className={`w-2 h-2 rounded-full ${completionDotCls}`}
+                    />
+                  )}
+                  <span className="text-2xl font-semibold text-zinc-900 tabular-nums tracking-tight">
+                    {analytics.overallCompletionRate}%
+                  </span>
                 </div>
-                <div className="text-[11px] text-zinc-500 mt-0.5">Sesi selesai penuh</div>
+                <div className="text-[11px] text-zinc-500 mt-1">Sesi selesai penuh</div>
               </div>
+
               <div className="bg-white border border-zinc-200 rounded-lg p-4">
                 <div className="flex items-center justify-between text-xs text-zinc-500">
                   <span>Rata-rata Durasi Task</span>
-                  <Clock className="w-3.5 h-3.5 text-zinc-400" />
+                  <Clock className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
                 </div>
                 <div className="text-2xl font-semibold text-zinc-900 tabular-nums tracking-tight mt-1">
                   {analytics.avgTaskDurationSec} dtk
                 </div>
-                <div className="text-[11px] text-zinc-500 mt-0.5">Waktu aktif per task</div>
+                <div className="text-[11px] text-zinc-500 mt-1">Waktu aktif per task</div>
               </div>
-              <div className="bg-white border border-zinc-200 rounded-lg p-4">
+
+              <button
+                type="button"
+                onClick={() => setTab('sus')}
+                className="bg-white border border-zinc-200 utest-card-hover rounded-lg p-4 text-left cursor-pointer"
+              >
                 <div className="flex items-center justify-between text-xs text-zinc-500">
                   <span>Skor SUS</span>
-                  <Award className="w-3.5 h-3.5 text-zinc-400" />
+                  <Award className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
                 </div>
                 <div className="flex items-baseline gap-2 mt-1">
                   <span className="text-2xl font-semibold text-zinc-900 tabular-nums tracking-tight">
@@ -346,12 +403,15 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                     </span>
                   )}
                 </div>
-                <div className="text-[11px] text-zinc-500 mt-0.5">
-                  {analytics.susInterpretation
-                    ? analytics.susInterpretation.acceptability
-                    : 'Belum ada data SUS'}
+                <div className="text-[11px] text-zinc-500 mt-1 flex items-center justify-between">
+                  <span>
+                    {analytics.susInterpretation
+                      ? analytics.susInterpretation.acceptability
+                      : 'Belum ada data SUS'}
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
                 </div>
-              </div>
+              </button>
             </div>
 
             {/* Funnel per Task */}
@@ -374,22 +434,33 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               <div className="space-y-1.5">
                 {analytics.funnel.map((f, fIdx) => {
                   const tot = Math.max(1, f.totalAttempts);
-                  const uPct = Math.round((f.unassistedSuccess / tot) * 100);
-                  const aPct = Math.round((f.assistedSuccess / tot) * 100);
-                  const failPct = Math.max(0, 100 - uPct - aPct);
+                  const uPct = f.totalAttempts > 0 ? Math.round((f.unassistedSuccess / tot) * 100) : 0;
+                  const aPct = f.totalAttempts > 0 ? Math.round((f.assistedSuccess / tot) * 100) : 0;
+                  const failCount = f.giveUp + f.dropOff;
+                  const failPct = f.totalAttempts > 0 ? Math.max(0, 100 - uPct - aPct) : 0;
                   return (
                     <button
                       key={f.orderIndex}
                       type="button"
+                      aria-label={`Task ${f.orderIndex}: ${f.title}. Murni ${uPct}%, Petunjuk ${aPct}%, Gagal ${failPct}%`}
                       onClick={() => setTab('tasks', fIdx)}
-                      className="w-full text-left space-y-1 hover:bg-zinc-50 rounded-md p-2 -mx-2 transition-colors cursor-pointer"
+                      className="w-full text-left space-y-1.5 hover:bg-zinc-50 rounded-md p-2.5 -mx-2.5 transition-colors cursor-pointer group"
                     >
-                      <div className="flex justify-between text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-medium text-zinc-800">
                           Task {f.orderIndex}: {f.title}
                         </span>
-                        <span className="text-zinc-500 tabular-nums">
-                          {f.unassistedSuccess + f.assistedSuccess}/{f.totalAttempts} selesai
+                        <span className="inline-flex items-center gap-2 text-[11px] text-zinc-500 tabular-nums">
+                          <span>
+                            Murni {uPct}% · Petunjuk {aPct}% · Gagal {failPct}%
+                          </span>
+                          <span className="font-medium text-zinc-700">
+                            ({f.unassistedSuccess + f.assistedSuccess}/{f.totalAttempts})
+                          </span>
+                          <ChevronRight
+                            className="w-3.5 h-3.5 text-zinc-400 group-hover:translate-x-0.5 transition-transform"
+                            aria-hidden="true"
+                          />
                         </span>
                       </div>
                       <div className="h-3 w-full bg-zinc-100 rounded-full overflow-hidden flex">
@@ -405,8 +476,8 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                         />
                         <div
                           className="bg-rose-500"
-                          style={{ width: `${((f.giveUp + f.dropOff) / tot) * 100}%` }}
-                          title={`Menyerah / Drop-off: ${f.giveUp + f.dropOff} (${failPct}%)`}
+                          style={{ width: `${(failCount / tot) * 100}%` }}
+                          title={`Menyerah / Drop-off: ${failCount} (${failPct}%)`}
                         />
                       </div>
                     </button>
@@ -448,59 +519,83 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
           />
         )}
 
-        {tab === 'replay' && (
-          <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
-            <div className="px-4 py-3 border-b border-zinc-200">
-              <h2 className="text-sm font-semibold text-zinc-900">Daftar Sesi Responden</h2>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left border-collapse">
-                <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
-                  <tr>
-                    <th className="px-4 py-2.5">Responden</th>
-                    <th className="px-4 py-2.5">Nama</th>
-                    <th className="px-4 py-2.5">Perangkat</th>
-                    <th className="px-4 py-2.5">Status</th>
-                    <th className="px-4 py-2.5">Skor SUS</th>
-                    <th className="px-4 py-2.5 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-100 tabular-nums">
-                  {(sessionsQuery.data?.sessions ?? []).map((s) => (
-                    <tr key={s.id} className="hover:bg-zinc-50/70">
-                      <td className="px-4 py-2.5 font-semibold text-zinc-900">
-                        {s.participantCode}
-                      </td>
-                      <td className="px-4 py-2.5">{s.participantName}</td>
-                      <td className="px-4 py-2.5">{s.viewportBucket}</td>
-                      <td className="px-4 py-2.5">{s.status}</td>
-                      <td className="px-4 py-2.5">
-                        {s.susScore !== null ? s.susScore.toFixed(1) : '—'}
-                      </td>
-                      <td className="px-4 py-2.5 text-right space-x-2">
-                        <Link
-                          to={`/studies/${studyId}/sessions/${s.id}`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-900 text-white hover:bg-zinc-800"
-                        >
-                          <Play className="w-3 h-3" />
-                          Putar
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteSessionTarget(s)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-zinc-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          Hapus
-                        </button>
-                      </td>
+        {tab === 'replay' &&
+          (sessionsQuery.isLoading ? (
+            <TableSkeleton rows={5} />
+          ) : (sessionsQuery.data?.sessions ?? []).length === 0 ? (
+            <EmptyState
+              icon={Film}
+              message="Belum ada sesi responden yang direkam."
+            />
+          ) : (
+            <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
+              <div className="px-4 py-3 border-b border-zinc-200">
+                <h2 className="text-sm font-semibold text-zinc-900">Daftar Sesi Responden</h2>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
+                    <tr>
+                      <th className="px-4 py-2.5 font-medium">Responden</th>
+                      <th className="px-4 py-2.5 font-medium">Nama</th>
+                      <th className="px-4 py-2.5 font-medium">Perangkat</th>
+                      <th className="px-4 py-2.5 font-medium">Status</th>
+                      <th className="px-4 py-2.5 font-medium">Skor SUS</th>
+                      <th className="px-4 py-2.5 font-medium text-right">Aksi</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100 tabular-nums">
+                    {(sessionsQuery.data?.sessions ?? []).map((s) => {
+                      const susPill =
+                        s.susScore === null
+                          ? 'text-zinc-400'
+                          : s.susScore >= 68
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full font-medium'
+                            : s.susScore >= 50
+                              ? 'bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full font-medium'
+                              : 'bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 rounded-full font-medium';
+                      return (
+                        <tr key={s.id} className="hover:bg-zinc-50/70">
+                          <td className="px-4 py-2.5 font-semibold text-zinc-900">
+                            {s.participantCode}
+                          </td>
+                          <td className="px-4 py-2.5 text-zinc-700">{s.participantName}</td>
+                          <td className="px-4 py-2.5">
+                            <ViewportBadge bucket={s.viewportBucket} />
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <SessionStatusBadge status={s.status} />
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <span className={susPill}>
+                              {s.susScore !== null ? s.susScore.toFixed(1) : '—'}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2.5 text-right space-x-2 whitespace-nowrap">
+                            <Link
+                              to={`/studies/${studyId}/sessions/${s.id}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-900 text-white hover:bg-zinc-800"
+                            >
+                              <Play className="w-3 h-3" />
+                              Putar
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteSessionTarget(s)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-zinc-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Hapus
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
-        )}
+          ))}
       </main>
 
       <ConfirmDialog

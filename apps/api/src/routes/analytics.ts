@@ -1,13 +1,20 @@
 import zlib from 'node:zlib';
 import { Hono } from 'hono';
 import { and, asc, eq } from 'drizzle-orm';
-import { normalizeUrl, updateQualitativeSchema, type ViewportBucket } from '@utest/shared';
+import {
+  extractScreenId,
+  normalizeUrl,
+  screenPageUrl,
+  updateQualitativeSchema,
+  type ViewportBucket,
+} from '@utest/shared';
 import { db } from '../db/index.js';
 import {
   clickEvents,
   missionResults,
   missions,
   pageSnapshots,
+  prototypeScreens,
   replayChunks,
   sessions,
 } from '../db/schema.js';
@@ -90,8 +97,8 @@ analyticsRoutes.patch('/:studyId/mission-results/:resultId/qualitative', async (
 analyticsRoutes.get('/:studyId/heatmap', async (c) => {
   const user = c.get('user');
   const { studyId } = c.req.param();
-  const { error } = await getOwnedStudy(c, studyId, user.sub);
-  if (error) return error;
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
 
   const pageUrlQuery = c.req.query('pageUrl');
   const viewportBucket = (c.req.query('viewportBucket') || 'desktop') as ViewportBucket;
@@ -109,7 +116,44 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
     .where(eq(clickEvents.studyId, studyId));
 
   const validClicks = allClicks.filter((cl) => nonPreviewIds.has(cl.sessionId));
-  const pageUrls = Array.from(new Set(validClicks.map((cl) => cl.pageUrl))).sort();
+  let pageUrls = Array.from(new Set(validClicks.map((cl) => cl.pageUrl))).sort();
+
+  let screenNames: Record<string, string> | undefined;
+  let prototypeScreenImageUrl: string | null = null;
+  let prototypeScreenDims: { w: number; h: number } | null = null;
+
+  if (study.targetType === 'prototype') {
+    const screens = await db
+      .select({
+        id: prototypeScreens.id,
+        name: prototypeScreens.name,
+        width: prototypeScreens.width,
+        height: prototypeScreens.height,
+        orderIndex: prototypeScreens.orderIndex,
+      })
+      .from(prototypeScreens)
+      .where(eq(prototypeScreens.studyId, studyId))
+      .orderBy(asc(prototypeScreens.orderIndex));
+
+    screenNames = {};
+    const orderedKeys: string[] = [];
+    for (const s of screens) {
+      const key = screenPageUrl(s.id);
+      screenNames[key] = s.name;
+      orderedKeys.push(key);
+    }
+    const extraKeys = pageUrls.filter((u) => !screenNames![u]);
+    pageUrls = [...orderedKeys, ...extraKeys];
+
+    const selectedUrl = pageUrlQuery || pageUrls[0] || '/';
+    const matchedScreenId = extractScreenId(selectedUrl);
+    const matchedScreen = screens.find((s) => s.id === matchedScreenId);
+    if (matchedScreen) {
+      prototypeScreenImageUrl = `/api/public/prototype/screens/${matchedScreen.id}/image`;
+      prototypeScreenDims = { w: matchedScreen.width, h: matchedScreen.height };
+    }
+  }
+
   const activeUrl = pageUrlQuery || pageUrls[0] || '/';
 
   const filtered = validClicks.filter(
@@ -143,6 +187,9 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
     viewportBucket,
     clicks: filtered,
     snapshot: snapshot ?? null,
+    screenNames,
+    prototypeScreenImageUrl: snapshot ? null : prototypeScreenImageUrl,
+    prototypeScreenDims: snapshot ? null : prototypeScreenDims,
   });
 });
 

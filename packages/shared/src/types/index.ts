@@ -1,5 +1,59 @@
 export type StudyStatus = 'draft' | 'active' | 'paused' | 'closed';
 
+export type StudyTargetType = 'web' | 'prototype';
+
+export type PrototypeViewportPreset = 'auto' | 'mobile' | 'desktop';
+export type PrototypeScrollDirection = 'none' | 'vertical';
+export type PrototypeActionType = 'navigate' | 'overlay' | 'back' | 'close_overlay';
+export type PrototypeTransitionType =
+  | 'instant'
+  | 'dissolve'
+  | 'slide_left'
+  | 'slide_right'
+  | 'slide_up'
+  | 'slide_down';
+export type PrototypeOverlayPosition = 'center' | 'bottom' | 'top_left';
+
+export interface PrototypeConfig {
+  viewportPreset: PrototypeViewportPreset;
+  figmaFileKey: string | null;
+  figmaFileName: string | null;
+  lastSyncedAt: string | null;
+}
+
+export interface PrototypeScreenDto {
+  id: string;
+  studyId: string;
+  figmaNodeId: string;
+  name: string;
+  orderIndex: number;
+  width: number;
+  height: number;
+  scrollDirection: PrototypeScrollDirection;
+  fixedTopPx: number;
+  fixedBottomPx: number;
+  mimeType: string;
+  imageUrl: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PrototypeHotspotDto {
+  id: string;
+  studyId: string;
+  screenId: string;
+  figmaNodeId: string;
+  label: string;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  actionType: PrototypeActionType;
+  targetScreenId: string | null;
+  transitionType: PrototypeTransitionType;
+  overlayPosition: PrototypeOverlayPosition;
+}
+
 export type MissionSuccessType =
   | 'url_exact'
   | 'url_contains'
@@ -8,6 +62,8 @@ export type MissionSuccessType =
   | 'element_visible'
   | 'text_visible'
   | 'click_text'
+  | 'screen_reached'
+  | 'hotspot_click'
   | 'manual';
 
 export type CheckpointType =

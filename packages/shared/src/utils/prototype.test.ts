@@ -1,0 +1,56 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  detectStartSuccessConflict,
+  extractScreenId,
+  normalizeHotspotBounds,
+  parseFigmaUrl,
+  screenPageUrl,
+} from '../index.js';
+
+describe('Figma prototype shared helpers', () => {
+  it('parses file, design, and proto Figma URLs with node-id', () => {
+    assert.deepEqual(
+      parseFigmaUrl('https://www.figma.com/design/abc123XYZ/Mobile-App?node-id=12-345&t=foo'),
+      { fileKey: 'abc123XYZ', nodeId: '12:345' },
+    );
+    assert.deepEqual(
+      parseFigmaUrl('https://www.figma.com/proto/FileKey99/Checkout?node-id=1-2'),
+      { fileKey: 'FileKey99', nodeId: '1:2' },
+    );
+    assert.equal(parseFigmaUrl('https://example.com/design/abc123'), null);
+    assert.equal(parseFigmaUrl('not-a-url'), null);
+  });
+
+  it('normalizes hotspot bounds within [0, 100] percentages', () => {
+    const b = normalizeHotspotBounds(
+      { x: 195, y: 400, width: 195, height: 100 },
+      { x: 100, y: 200, width: 390, height: 800 },
+    );
+    assert.equal(Math.round(b.xPct), 24);
+    assert.equal(b.yPct, 25);
+    assert.equal(b.wPct, 50);
+    assert.equal(b.hPct, 12.5);
+
+    const clamped = normalizeHotspotBounds(
+      { x: -50, y: 900, width: 500, height: 300 },
+      { x: 0, y: 0, width: 400, height: 1000 },
+    );
+    assert.equal(clamped.xPct, 0);
+    assert.equal(clamped.yPct, 90);
+    assert.equal(clamped.hPct, 10);
+  });
+
+  it('builds and extracts screen page URLs cleanly', () => {
+    const id = '11111111-2222-3333-4444-555555555555';
+    assert.equal(screenPageUrl(id), `screen:${id}`);
+    assert.equal(extractScreenId(`screen:${id}`), id);
+    assert.equal(extractScreenId('/products'), null);
+  });
+
+  it('detects start vs success conflict for screen_reached without touching web rules', () => {
+    const same = detectStartSuccessConflict('screen-1', 'screen_reached', 'screen-1');
+    assert.ok(same?.includes('Screen Mulai'));
+    assert.equal(detectStartSuccessConflict('screen-1', 'screen_reached', 'screen-2'), null);
+  });
+});

@@ -15,6 +15,68 @@ interface GuardrailEditorProps {
   pickingUrls?: boolean;
 }
 
+function ModeSwitch({
+  label,
+  checked,
+  onToggle,
+}: {
+  label: string;
+  checked: boolean;
+  onToggle: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onToggle(!checked)}
+      className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+    >
+      <span className="font-medium text-zinc-900">{label}</span>
+      <span
+        aria-hidden="true"
+        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ${
+          checked ? 'bg-zinc-900' : 'bg-zinc-200'
+        }`}
+      >
+        <span
+          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform duration-150 ${
+            checked ? 'translate-x-4.5' : 'translate-x-1'
+          }`}
+        />
+      </span>
+    </button>
+  );
+}
+
+function detectActivePreset(
+  config: MissionGuardrailConfig,
+): keyof typeof GUARDRAIL_PRESETS | null {
+  if (!config.strictGuardEnabled && !config.smartFrictionEnabled && !config.offPathGuardEnabled) {
+    return 'off';
+  }
+  const balanced = GUARDRAIL_PRESETS.balanced.config;
+  if (
+    !config.strictGuardEnabled &&
+    config.smartFrictionEnabled &&
+    config.offPathGuardEnabled &&
+    config.idleHintSeconds === balanced.idleHintSeconds &&
+    config.deadClickThreshold === balanced.deadClickThreshold
+  ) {
+    return 'balanced';
+  }
+  const strict = GUARDRAIL_PRESETS.strict.config;
+  if (
+    config.strictGuardEnabled &&
+    config.smartFrictionEnabled &&
+    config.offPathGuardEnabled &&
+    config.idleHintSeconds === strict.idleHintSeconds
+  ) {
+    return 'strict';
+  }
+  return null;
+}
+
 export function GuardrailEditor({
   config: rawConfig,
   onChange,
@@ -26,6 +88,7 @@ export function GuardrailEditor({
   const config = normalizeGuardrailConfig(rawConfig);
   const anyActive =
     config.strictGuardEnabled || config.smartFrictionEnabled || config.offPathGuardEnabled;
+  const activePreset = detectActivePreset(config);
 
   const applyPreset = (presetKey: keyof typeof GUARDRAIL_PRESETS) => {
     const preset = GUARDRAIL_PRESETS[presetKey].config;
@@ -64,31 +127,33 @@ export function GuardrailEditor({
         {/* Preset 1-Klik */}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-zinc-500">Preset:</span>
-          {(['off', 'balanced', 'strict'] as const).map((key) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => applyPreset(key)}
-              className="px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-            >
-              {GUARDRAIL_PRESETS[key].label}
-            </button>
-          ))}
+          {(['off', 'balanced', 'strict'] as const).map((key) => {
+            const selected = activePreset === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => applyPreset(key)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                  selected
+                    ? 'bg-zinc-900 text-white border-zinc-900'
+                    : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+                }`}
+              >
+                {GUARDRAIL_PRESETS[key].label}
+              </button>
+            );
+          })}
         </div>
 
         {/* Mode A: Strict Guard */}
         <div className="border border-zinc-200 rounded-md p-3 space-y-2.5">
-          <label className="flex items-center justify-between cursor-pointer">
-            <span className="font-medium text-zinc-900">Mode A — Strict Guard (Cegat Klik)</span>
-            <input
-              type="checkbox"
-              checked={config.strictGuardEnabled}
-              onChange={(e) =>
-                onChange({ ...config, strictGuardEnabled: e.target.checked })
-              }
-              className="h-4 w-4 accent-zinc-900"
-            />
-          </label>
+          <ModeSwitch
+            label="Mode A — Strict Guard (Cegat Klik)"
+            checked={config.strictGuardEnabled}
+            onToggle={(checked) => onChange({ ...config, strictGuardEnabled: checked })}
+          />
           {config.strictGuardEnabled && (
             <div className="space-y-2.5 pt-1">
               <div className="flex items-center gap-2">
@@ -161,17 +226,11 @@ export function GuardrailEditor({
 
         {/* Mode B: Smart Friction */}
         <div className="border border-zinc-200 rounded-md p-3 space-y-2.5">
-          <label className="flex items-center justify-between cursor-pointer">
-            <span className="font-medium text-zinc-900">Mode B — Smart Friction Auto-Hint</span>
-            <input
-              type="checkbox"
-              checked={config.smartFrictionEnabled}
-              onChange={(e) =>
-                onChange({ ...config, smartFrictionEnabled: e.target.checked })
-              }
-              className="h-4 w-4 accent-zinc-900"
-            />
-          </label>
+          <ModeSwitch
+            label="Mode B — Smart Friction Auto-Hint"
+            checked={config.smartFrictionEnabled}
+            onToggle={(checked) => onChange({ ...config, smartFrictionEnabled: checked })}
+          />
           {config.smartFrictionEnabled && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">
               <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer">
@@ -242,17 +301,11 @@ export function GuardrailEditor({
 
         {/* Mode C: Off-Path URL Guard */}
         <div className="border border-zinc-200 rounded-md p-3 space-y-2.5">
-          <label className="flex items-center justify-between cursor-pointer">
-            <span className="font-medium text-zinc-900">Mode C — Off-Path URL Guard</span>
-            <input
-              type="checkbox"
-              checked={config.offPathGuardEnabled}
-              onChange={(e) =>
-                onChange({ ...config, offPathGuardEnabled: e.target.checked })
-              }
-              className="h-4 w-4 accent-zinc-900"
-            />
-          </label>
+          <ModeSwitch
+            label="Mode C — Off-Path URL Guard"
+            checked={config.offPathGuardEnabled}
+            onToggle={(checked) => onChange({ ...config, offPathGuardEnabled: checked })}
+          />
           {config.offPathGuardEnabled && (
             <div className="pt-1 space-y-1.5">
               <div className="flex items-center justify-between">

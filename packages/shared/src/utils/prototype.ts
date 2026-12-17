@@ -1,0 +1,77 @@
+export interface ParsedFigmaUrl {
+  fileKey: string;
+  nodeId: string | null;
+}
+
+export interface RectBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface NormalizedHotspotBounds {
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+}
+
+/**
+ * Extracts Figma fileKey and optional node-id from standard share URLs
+ * (/file/:key, /design/:key, /proto/:key).
+ */
+export function parseFigmaUrl(rawUrl: string): ParsedFigmaUrl | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (!/^(?:www\.|embed\.)?figma\.com$/i.test(parsed.hostname)) {
+      return null;
+    }
+    const match = parsed.pathname.match(/^\/(?:file|design|proto)\/([A-Za-z0-9]+)/);
+    if (!match) return null;
+
+    const rawNode = parsed.searchParams.get('node-id');
+    const nodeId = rawNode ? rawNode.replace(/-/g, ':') : null;
+    return {
+      fileKey: match[1],
+      nodeId,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function screenPageUrl(screenId: string): string {
+  return `screen:${screenId}`;
+}
+
+export function extractScreenId(pageUrl: string): string | null {
+  if (!pageUrl.startsWith('screen:')) return null;
+  const id = pageUrl.slice('screen:'.length).trim();
+  return id || null;
+}
+
+function clampPct(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(100, Math.round(value * 1000) / 1000));
+}
+
+export function normalizeHotspotBounds(
+  box: RectBounds,
+  frameBox: RectBounds,
+): NormalizedHotspotBounds {
+  const fw = Math.max(1, frameBox.width);
+  const fh = Math.max(1, frameBox.height);
+
+  const rawX = ((box.x - frameBox.x) / fw) * 100;
+  const rawY = ((box.y - frameBox.y) / fh) * 100;
+  const rawW = (box.width / fw) * 100;
+  const rawH = (box.height / fh) * 100;
+
+  const xPct = clampPct(rawX);
+  const yPct = clampPct(rawY);
+  const wPct = clampPct(Math.min(100 - xPct, Math.max(0.5, rawW)));
+  const hPct = clampPct(Math.min(100 - yPct, Math.max(0.5, rawH)));
+
+  return { xPct, yPct, wPct, hPct };
+}

@@ -1,0 +1,149 @@
+import { asc, eq } from 'drizzle-orm';
+import { SignJWT, jwtVerify } from 'jose';
+import type {
+  PrototypeActionType,
+  PrototypeOverlayPosition,
+  PrototypeScrollDirection,
+  PrototypeTransitionType,
+} from '@utest/shared';
+import { env } from '../config/env.js';
+import { db } from '../db/index.js';
+import { prototypeHotspots, prototypeScreens } from '../db/schema.js';
+
+const SYNC_SECRET = new TextEncoder().encode(env.JWT_SECRET);
+
+export interface SyncTokenClaims {
+  purpose: 'prototype_sync';
+  studyId: string;
+  userId: string;
+}
+
+export async function signPrototypeSyncToken(studyId: string, userId: string): Promise<string> {
+  return new SignJWT({ purpose: 'prototype_sync', studyId, userId })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuedAt()
+    .setExpirationTime('15m')
+    .sign(SYNC_SECRET);
+}
+
+export async function verifyPrototypeSyncToken(token: string): Promise<SyncTokenClaims | null> {
+  try {
+    const { payload } = await jwtVerify(token, SYNC_SECRET);
+    if (
+      payload.purpose !== 'prototype_sync' ||
+      typeof payload.studyId !== 'string' ||
+      typeof payload.userId !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      purpose: 'prototype_sync',
+      studyId: payload.studyId,
+      userId: payload.userId,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function serializeScreenRow(row: typeof prototypeScreens.$inferSelect) {
+  return {
+    id: row.id,
+    studyId: row.studyId,
+    figmaNodeId: row.figmaNodeId,
+    name: row.name,
+    orderIndex: row.orderIndex,
+    width: row.width,
+    height: row.height,
+    scrollDirection: (row.scrollDirection as PrototypeScrollDirection) || 'none',
+    fixedTopPx: row.fixedTopPx,
+    fixedBottomPx: row.fixedBottomPx,
+    mimeType: row.mimeType,
+    imageUrl: `/api/public/prototype/screens/${row.id}/image`,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function serializeHotspotRow(row: typeof prototypeHotspots.$inferSelect) {
+  return {
+    id: row.id,
+    studyId: row.studyId,
+    screenId: row.screenId,
+    figmaNodeId: row.figmaNodeId,
+    label: row.label,
+    xPct: row.xPct,
+    yPct: row.yPct,
+    wPct: row.wPct,
+    hPct: row.hPct,
+    actionType: (row.actionType as PrototypeActionType) || 'navigate',
+    targetScreenId: row.targetScreenId,
+    transitionType: (row.transitionType as PrototypeTransitionType) || 'instant',
+    overlayPosition: (row.overlayPosition as PrototypeOverlayPosition) || 'center',
+  };
+}
+
+export async function clonePrototypeForStudy(
+  sourceStudyId: string,
+  targetStudyId: string,
+): Promise<{ screenIdMap: Map<string, string>; hotspotIdMap: Map<string, string> }> {
+  const screenIdMap = new Map<string, string>();
+  const hotspotIdMap = new Map<string, string>();
+
+  const screens = await db
+    .select()
+    .from(prototypeScreens)
+    .where(eq(prototypeScreens.studyId, sourceStudyId))
+    .orderBy(asc(prototypeScreens.orderIndex));
+
+  for (const s of screens) {
+    const [inserted] = await db
+      .insert(prototypeScreens)
+      .values({
+        studyId: targetStudyId,
+        figmaNodeId: s.figmaNodeId,
+        name: s.name,
+        orderIndex: s.orderIndex,
+        width: s.width,
+        height: s.height,
+        scrollDirection: s.scrollDirection,
+        fixedTopPx: s.fixedTopPx,
+        fixedBottomPx: s.fixedBottomPx,
+        imageBytes: s.imageBytes,
+        mimeType: s.mimeType,
+      })
+      .returning({ id: prototypeScreens.id });
+    screenIdMap.set(s.id, inserted.id);
+  }
+
+  const hotspots = await db
+    .select()
+    .from(prototypeHotspots)
+    .where(eq(prototypeHotspots.studyId, sourceStudyId));
+
+  for (const h of hotspots) {
+    const newScreenId = screenIdMap.get(h.screenId);
+    if (!newScreenId) continue;
+    const newTargetId = h.targetScreenId ? (screenIdMap.get(h.targetScreenId) ?? null) : null;
+    const [inserted] = await db
+      .insert(prototypeHotspots)
+      .values({
+        studyId: targetStudyId,
+        screenId: newScreenId,
+        figmaNodeId: h.figmaNodeId,
+        label: h.label,
+        xPct: h.xPct,
+        yPct: h.yPct,
+        wPct: h.wPct,
+        hPct: h.hPct,
+        actionType: h.actionType,
+        targetScreenId: newTargetId,
+        transitionType: h.transitionType,
+        overlayPosition: h.overlayPosition,
+      })
+      .returning({ id: prototypeHotspots.id });
+    hotspotIdMap.set(h.id, inserted.id);
+  }
+
+  return { screenIdMap, hotspotIdMap };
+}

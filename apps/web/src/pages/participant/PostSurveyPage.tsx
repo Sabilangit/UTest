@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Check } from 'lucide-react';
+import { Check, Loader2 } from 'lucide-react';
 import { SUS_QUESTIONS_ID } from '@utest/shared';
 import { apiFetch, ApiError, type SurveyQuestionItem } from '../../api/client.js';
 
@@ -23,6 +23,7 @@ export function PostSurveyPage() {
     Array(10).fill(null),
   );
   const [activeIndex, setActiveIndex] = useState(0);
+  const [showMissingHighlights, setShowMissingHighlights] = useState(false);
   const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -39,6 +40,11 @@ export function PostSurveyPage() {
   const answeredCount = susAnswers.filter((v) => v !== null).length;
   const allSusAnswered = !study?.enableSus || answeredCount === 10;
 
+  const jumpToQuestion = useCallback((idx: number) => {
+    setActiveIndex(idx);
+    cardRefs.current[idx]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, []);
+
   const selectSusScore = useCallback(
     (idx: number, num: number) => {
       setSusAnswers((prev) => {
@@ -46,6 +52,7 @@ export function PostSurveyPage() {
         next[idx] = num;
         return next;
       });
+      setError('');
       if (idx < 9) {
         const nextIdx = idx + 1;
         setActiveIndex(nextIdx);
@@ -67,15 +74,21 @@ export function PostSurveyPage() {
       if (e.key >= '1' && e.key <= '5') {
         e.preventDefault();
         selectSusScore(activeIndex, Number(e.key));
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        jumpToQuestion(Math.min(9, activeIndex + 1));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        jumpToQuestion(Math.max(0, activeIndex - 1));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [study?.enableSus, submitting, activeIndex, selectSusScore]);
+  }, [study?.enableSus, submitting, activeIndex, selectSusScore, jumpToQuestion]);
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-zinc-50 max-w-xl mx-auto px-4 py-10 space-y-4">
+      <div className="min-h-dvh bg-zinc-50 max-w-xl mx-auto px-4 py-10 space-y-4">
         {[1, 2, 3].map((i) => (
           <div key={i} className="h-28 animate-pulse bg-zinc-200/70 rounded-lg" />
         ))}
@@ -87,7 +100,13 @@ export function PostSurveyPage() {
     e.preventDefault();
     if (!sessionToken) return;
     if (study?.enableSus && !allSusAnswered) {
-      setError('Mohon jawab seluruh 10 pernyataan SUS.');
+      const missingCount = 10 - answeredCount;
+      const firstMissingIdx = susAnswers.findIndex((v) => v === null);
+      setShowMissingHighlights(true);
+      setError(`Masih ada ${missingCount} pernyataan SUS yang belum dijawab.`);
+      if (firstMissingIdx >= 0) {
+        jumpToQuestion(firstMissingIdx);
+      }
       return;
     }
 
@@ -112,7 +131,7 @@ export function PostSurveyPage() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-50 pb-14">
+    <div className="min-h-dvh bg-zinc-50 pb-14">
       {isPreview && (
         <div className="bg-violet-50 border-b border-violet-200 px-4 py-2 text-center text-xs font-semibold text-violet-700">
           MODE PREVIEW — Jawaban tidak disimpan
@@ -122,13 +141,42 @@ export function PostSurveyPage() {
       {/* Sticky Progress Bar */}
       {study?.enableSus && (
         <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-zinc-200">
-          <div className="max-w-xl mx-auto px-4 py-2.5 flex items-center justify-between text-xs text-zinc-600 tabular-nums">
+          <div className="max-w-xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-zinc-600 tabular-nums">
             <span className="font-medium text-zinc-900">Kuesioner Akhir</span>
-            <div className="flex items-center gap-2.5">
-              <span className="hidden sm:inline text-[11px] text-zinc-400">
-                Tekan <kbd className="px-1 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-600 font-mono">1–5</kbd> di keyboard
+
+            <div className="hidden sm:flex items-center gap-1" aria-label="Navigasi butir SUS">
+              {susAnswers.map((ans, idx) => {
+                const isCurrent = activeIndex === idx;
+                const isMissingFlagged = showMissingHighlights && ans === null;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => jumpToQuestion(idx)}
+                    aria-label={`Pernyataan ${idx + 1}${ans !== null ? ', sudah dijawab' : ''}`}
+                    className={`w-5 h-5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
+                      ans !== null
+                        ? 'bg-zinc-900 text-white'
+                        : isMissingFlagged
+                          ? 'border border-rose-400 bg-rose-50 text-rose-700'
+                          : isCurrent
+                            ? 'border border-zinc-900 bg-white text-zinc-900'
+                            : 'border border-zinc-200 bg-zinc-50 text-zinc-500 hover:bg-zinc-100'
+                    }`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="hidden md:inline text-[11px] text-zinc-400">
+                <kbd className="px-1 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-600 font-mono">
+                  1–5
+                </kbd>
               </span>
-              <span>{answeredCount} / 10 terjawab</span>
+              <span>{answeredCount} / 10</span>
             </div>
           </div>
           <div className="h-1 bg-zinc-100">
@@ -140,121 +188,156 @@ export function PostSurveyPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="max-w-xl mx-auto px-4 py-6 space-y-4">
-        {study?.enableSus &&
-          SUS_QUESTIONS_ID.map((q, idx) => {
-            const val = susAnswers[idx];
-            const isActive = activeIndex === idx;
-            return (
-              <div
-                key={q.code}
-                ref={(el) => {
-                  cardRefs.current[idx] = el;
-                }}
-                onClick={() => setActiveIndex(idx)}
-                className={`bg-white rounded-lg p-4 border transition-colors ${
-                  isActive ? 'border-zinc-900 shadow-[0_1px_4px_rgba(24,24,27,0.06)]' : 'border-zinc-200'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2 mb-3">
-                  <div className="flex items-start gap-2.5">
-                    <span className="text-xs font-semibold text-zinc-500 tabular-nums mt-0.5">
-                      {q.index}.
-                    </span>
-                    <p className="text-sm font-medium text-zinc-900 leading-snug">{q.text}</p>
+      <main id="main-content">
+        <form onSubmit={handleSubmit} className="max-w-xl mx-auto px-4 py-6 space-y-4">
+          {study?.enableSus &&
+            SUS_QUESTIONS_ID.map((q, idx) => {
+              const val = susAnswers[idx];
+              const isActive = activeIndex === idx;
+              const isMissing = showMissingHighlights && val === null;
+              return (
+                <div
+                  key={q.code}
+                  ref={(el) => {
+                    cardRefs.current[idx] = el;
+                  }}
+                  onClick={() => setActiveIndex(idx)}
+                  className={`bg-white rounded-lg p-4 border transition-colors ${
+                    isMissing
+                      ? 'border-rose-300 bg-rose-50/20'
+                      : isActive
+                        ? 'border-zinc-900 shadow-[0_1px_4px_rgba(24,24,27,0.06)]'
+                        : 'border-zinc-200'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2 mb-3">
+                    <div className="flex items-start gap-2.5">
+                      <span className="text-xs font-semibold text-zinc-500 tabular-nums mt-0.5">
+                        {q.index}.
+                      </span>
+                      <p className="text-sm font-medium text-zinc-900 leading-snug">{q.text}</p>
+                    </div>
+                    {val !== null && (
+                      <span
+                        aria-label="Sudah dijawab"
+                        className="w-5 h-5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 inline-flex items-center justify-center shrink-0"
+                      >
+                        <Check className="w-3 h-3" />
+                      </span>
+                    )}
                   </div>
-                  {val !== null && (
-                    <span
-                      aria-label="Sudah dijawab"
-                      className="w-5 h-5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 inline-flex items-center justify-center shrink-0"
-                    >
-                      <Check className="w-3 h-3" />
-                    </span>
-                  )}
-                </div>
 
+                  <div className="grid grid-cols-5 gap-2">
+                    {[1, 2, 3, 4, 5].map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        aria-pressed={val === num}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          selectSusScore(idx, num);
+                        }}
+                        className={`min-h-[44px] rounded-md border text-sm font-semibold tabular-nums transition-all active:scale-[0.97] cursor-pointer ${
+                          val === num
+                            ? 'bg-zinc-900 text-white border-zinc-900'
+                            : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
+                        }`}
+                      >
+                        {num}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex justify-between text-[11px] text-zinc-500 mt-1.5">
+                    <span>Sangat Tidak Setuju</span>
+                    <span>Sangat Setuju</span>
+                  </div>
+                </div>
+              );
+            })}
+
+          {(study?.surveyQuestions ?? []).map((q) => (
+            <div key={q.id} className="bg-white border border-zinc-200 rounded-lg p-4 space-y-2.5">
+              <label htmlFor={`custom-q-${q.id}`} className="block text-sm font-medium text-zinc-900">
+                {q.prompt}
+                {q.isRequired && <span className="text-rose-600 ml-0.5">*</span>}
+              </label>
+              {q.questionType === 'scale_5' ? (
                 <div className="grid grid-cols-5 gap-2">
-                  {[1, 2, 3, 4, 5].map((num) => (
+                  {[1, 2, 3, 4, 5].map((n) => (
                     <button
-                      key={num}
+                      key={n}
                       type="button"
-                      aria-pressed={val === num}
-                      onClick={(ev) => {
-                        ev.stopPropagation();
-                        selectSusScore(idx, num);
-                      }}
-                      className={`min-h-[44px] rounded-md border text-sm font-semibold tabular-nums transition-all active:scale-[0.97] cursor-pointer ${
-                        val === num
+                      aria-pressed={customAnswers[q.id] === String(n)}
+                      onClick={() =>
+                        setCustomAnswers((prev) => ({ ...prev, [q.id]: String(n) }))
+                      }
+                      className={`min-h-[44px] rounded-md border text-sm font-semibold tabular-nums cursor-pointer ${
+                        customAnswers[q.id] === String(n)
                           ? 'bg-zinc-900 text-white border-zinc-900'
                           : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
                       }`}
                     >
-                      {num}
+                      {n}
                     </button>
                   ))}
                 </div>
-                <div className="flex justify-between text-[11px] text-zinc-500 mt-1.5">
-                  <span>Sangat Tidak Setuju</span>
-                  <span>Sangat Setuju</span>
+              ) : q.questionType === 'multiple_choice' && (q.options ?? []).length > 0 ? (
+                <div className="space-y-2">
+                  {q.options.map((opt) => {
+                    const selected = customAnswers[q.id] === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() =>
+                          setCustomAnswers((prev) => ({ ...prev, [q.id]: opt }))
+                        }
+                        className={`w-full min-h-[44px] px-3.5 py-2 rounded-md border text-left text-sm transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-zinc-900 text-white border-zinc-900 font-medium'
+                            : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
                 </div>
-              </div>
-            );
-          })}
+              ) : (
+                <textarea
+                  id={`custom-q-${q.id}`}
+                  rows={3}
+                  required={q.isRequired}
+                  value={customAnswers[q.id] ?? ''}
+                  onChange={(e) =>
+                    setCustomAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
+                  }
+                  className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                />
+              )}
+            </div>
+          ))}
 
-        {(study?.surveyQuestions ?? []).map((q) => (
-          <div key={q.id} className="bg-white border border-zinc-200 rounded-lg p-4 space-y-2">
-            <label htmlFor={`custom-q-${q.id}`} className="block text-sm font-medium text-zinc-900">
-              {q.prompt}
-            </label>
-            {q.questionType === 'scale_5' ? (
-              <div className="grid grid-cols-5 gap-2">
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    aria-pressed={customAnswers[q.id] === String(n)}
-                    onClick={() =>
-                      setCustomAnswers((prev) => ({ ...prev, [q.id]: String(n) }))
-                    }
-                    className={`min-h-[44px] rounded-md border text-sm font-semibold tabular-nums cursor-pointer ${
-                      customAnswers[q.id] === String(n)
-                        ? 'bg-zinc-900 text-white border-zinc-900'
-                        : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
-                    }`}
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <textarea
-                id={`custom-q-${q.id}`}
-                rows={3}
-                required={q.isRequired}
-                value={customAnswers[q.id] ?? ''}
-                onChange={(e) =>
-                  setCustomAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
-                }
-                className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
-              />
-            )}
-          </div>
-        ))}
+          {error && (
+            <div
+              role="alert"
+              className="px-3 py-2.5 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-700"
+            >
+              {error}
+            </div>
+          )}
 
-        {error && (
-          <div className="px-3 py-2 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-700">
-            {error}
-          </div>
-        )}
-
-        <button
-          type="submit"
-          disabled={submitting || !allSusAnswered}
-          className="w-full py-3 text-sm font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
-        >
-          {submitting ? 'Mengirim...' : 'Kirim Jawaban'}
-        </button>
-      </form>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full py-3 text-sm font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+            {submitting ? 'Mengirim...' : 'Kirim Jawaban'}
+          </button>
+        </form>
+      </main>
     </div>
   );
 }

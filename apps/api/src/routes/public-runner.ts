@@ -136,6 +136,7 @@ publicRunnerRoutes.get('/studies/:shortCode', async (c) => {
       thankYouMessage: study.thankYouMessage,
       collectParticipantName: study.collectParticipantName,
       profileFields: study.profileFields,
+      targetType: study.targetType,
       status: study.status,
       isQuotaReached,
       isPreview,
@@ -174,7 +175,11 @@ publicRunnerRoutes.post('/sessions', async (c) => {
   }
 
   const firstMission = studyMissions[0];
+  const appBase = env.APP_URL.replace(/\/$/, '');
   const buildRedirect = (token: string, isPreview: boolean, missionIdx = 0) => {
+    if (study.targetType === 'prototype') {
+      return `${appBase}/t/${study.shortCode}/prototype?sessionToken=${encodeURIComponent(token)}${isPreview ? '&preview=1' : ''}`;
+    }
     const startMission = studyMissions[missionIdx] ?? firstMission;
     const target = startMission.startUrl.startsWith('http')
       ? new URL(startMission.startUrl)

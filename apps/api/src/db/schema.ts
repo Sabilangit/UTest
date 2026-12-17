@@ -20,6 +20,7 @@ import {
   DEFAULT_GUARDRAIL_CONFIG,
   type MissionGuardrailConfig,
   type ProfileFieldDef,
+  type PrototypeConfig,
 } from '@utest/shared';
 
 export const bytea = customType<{ data: Buffer; driverData: Buffer }>({
@@ -39,6 +40,8 @@ export const studyStatusEnum = pgEnum('study_status', [
   'closed',
 ]);
 
+export const studyTargetTypeEnum = pgEnum('study_target_type', ['web', 'prototype']);
+
 export const missionSuccessTypeEnum = pgEnum('mission_success_type', [
   'url_exact',
   'url_contains',
@@ -47,6 +50,8 @@ export const missionSuccessTypeEnum = pgEnum('mission_success_type', [
   'element_visible',
   'text_visible',
   'click_text',
+  'screen_reached',
+  'hotspot_click',
   'manual',
 ]);
 
@@ -122,6 +127,8 @@ export const studies = pgTable(
 
     baseUrl: text('base_url').notNull(),
     targetOrigin: varchar('target_origin', { length: 255 }).notNull(),
+    targetType: studyTargetTypeEnum('target_type').default('web').notNull(),
+    prototypeConfig: jsonb('prototype_config').$type<PrototypeConfig | null>().default(null),
     status: studyStatusEnum('status').default('draft').notNull(),
 
     maxRespondents: integer('max_respondents'),
@@ -429,4 +436,58 @@ export const surveyAnswers = pgTable(
   (table) => [
     uniqueIndex('survey_answers_session_question_uidx').on(table.sessionId, table.questionId),
   ],
+);
+
+// ============================================================
+// 11. PROTOTYPE SCREENS & HOTSPOTS (Figma / Prototype Mode)
+// ============================================================
+
+export const prototypeScreens = pgTable(
+  'prototype_screens',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    studyId: uuid('study_id')
+      .notNull()
+      .references(() => studies.id, { onDelete: 'cascade' }),
+    figmaNodeId: varchar('figma_node_id', { length: 120 }).default('').notNull(),
+    name: varchar('name', { length: 200 }).notNull(),
+    orderIndex: integer('order_index').notNull(),
+    width: integer('width').default(390).notNull(),
+    height: integer('height').default(844).notNull(),
+    scrollDirection: varchar('scroll_direction', { length: 16 }).default('none').notNull(),
+    fixedTopPx: integer('fixed_top_px').default(0).notNull(),
+    fixedBottomPx: integer('fixed_bottom_px').default(0).notNull(),
+    imageBytes: bytea('image_bytes').notNull(),
+    mimeType: varchar('mime_type', { length: 64 }).default('image/png').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('prototype_screens_study_order_idx').on(table.studyId, table.orderIndex)],
+);
+
+export const prototypeHotspots = pgTable(
+  'prototype_hotspots',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    studyId: uuid('study_id')
+      .notNull()
+      .references(() => studies.id, { onDelete: 'cascade' }),
+    screenId: uuid('screen_id')
+      .notNull()
+      .references(() => prototypeScreens.id, { onDelete: 'cascade' }),
+    figmaNodeId: varchar('figma_node_id', { length: 120 }).default('').notNull(),
+    label: varchar('label', { length: 160 }).default('').notNull(),
+    xPct: real('x_pct').notNull(),
+    yPct: real('y_pct').notNull(),
+    wPct: real('w_pct').notNull(),
+    hPct: real('h_pct').notNull(),
+    actionType: varchar('action_type', { length: 24 }).default('navigate').notNull(),
+    targetScreenId: uuid('target_screen_id').references(() => prototypeScreens.id, {
+      onDelete: 'set null',
+    }),
+    transitionType: varchar('transition_type', { length: 24 }).default('instant').notNull(),
+    overlayPosition: varchar('overlay_position', { length: 24 }).default('center').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('prototype_hotspots_study_screen_idx').on(table.studyId, table.screenId)],
 );

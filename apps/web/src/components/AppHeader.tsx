@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { LogOut } from 'lucide-react';
@@ -5,7 +6,18 @@ import { apiFetch, type AuthUser } from '../api/client.js';
 import { UTestLogo } from './UTestLogo.js';
 import { useToast } from './ToastProvider.js';
 
-export function AppHeader({ user }: { user: AuthUser }) {
+export interface BreadcrumbItem {
+  label: string;
+  to?: string;
+}
+
+export function AppHeader({
+  user,
+  breadcrumb,
+}: {
+  user: AuthUser;
+  breadcrumb?: BreadcrumbItem[];
+}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -25,21 +37,58 @@ export function AppHeader({ user }: { user: AuthUser }) {
     .join('');
 
   return (
-    <header className="bg-white/90 backdrop-blur-sm border-b border-zinc-200/90">
-      <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between">
-        <Link to="/studies" className="hover:opacity-80 transition-opacity">
-          <UTestLogo />
-        </Link>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
+    <header className="bg-white/95 backdrop-blur-sm border-b border-zinc-200">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-3 focus:py-1.5 focus:rounded-md focus:bg-zinc-900 focus:text-white focus:text-xs focus:font-medium"
+      >
+        Langsung ke konten
+      </a>
+      <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Link to="/studies" className="hover:opacity-80 transition-opacity shrink-0">
+            <UTestLogo />
+          </Link>
+
+          {breadcrumb && breadcrumb.length > 0 && (
+            <nav
+              aria-label="Breadcrumb"
+              className="hidden sm:flex items-center gap-2 text-xs text-zinc-400 min-w-0"
+            >
+              {breadcrumb.map((item, idx) => (
+                <Fragment key={`${item.label}-${idx}`}>
+                  <span aria-hidden="true">/</span>
+                  {item.to ? (
+                    <Link
+                      to={item.to}
+                      className="text-zinc-500 hover:text-zinc-900 transition-colors shrink-0"
+                    >
+                      {item.label}
+                    </Link>
+                  ) : (
+                    <span className="text-zinc-800 font-medium truncate max-w-[260px]">
+                      {item.label}
+                    </span>
+                  )}
+                </Fragment>
+              ))}
+            </nav>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2" title={user.email}>
             <span
               aria-hidden="true"
               className="w-7 h-7 rounded-full bg-zinc-900 text-white text-[11px] font-semibold flex items-center justify-center shrink-0"
             >
               {initials}
             </span>
-            <span className="text-xs font-medium text-zinc-700 hidden sm:inline">{user.name}</span>
+            <span className="text-xs font-medium text-zinc-700 hidden sm:inline max-w-[160px] truncate">
+              {user.name}
+            </span>
           </div>
+          <span aria-hidden="true" className="h-4 w-px bg-zinc-200" />
           <button
             type="button"
             onClick={handleLogout}

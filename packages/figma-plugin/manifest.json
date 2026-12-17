@@ -1,0 +1,13 @@
+{
+  "name": "UTest Sync",
+  "id": "utest-figma-sync-plugin",
+  "api": "1.0.0",
+  "main": "dist/code.js",
+  "ui": "dist/ui.html",
+  "documentAccess": "dynamic-page",
+  "editorType": ["figma"],
+  "networkAccess": {
+    "allowedDomains": ["*"],
+    "reasoning": "Sync prototype frames, images, and reactions to the user's UTest server."
+  }
+}

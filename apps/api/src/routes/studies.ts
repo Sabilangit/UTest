@@ -9,7 +9,7 @@ import {
   updateStudySchema,
   updateStudyStatusSchema,
 } from '@utest/shared';
-import { db } from '../db/index.js';
+import { db, ensurePrototypeSchema } from '../db/index.js';
 import { missions, sessions, studies, surveyQuestions } from '../db/schema.js';
 import { env } from '../config/env.js';
 import { requireAuth, type AuthVariables } from '../middleware/auth.js';
@@ -17,6 +17,7 @@ import { apiError } from '../utils/api-error.js';
 import { getOwnedStudy } from '../utils/study-access.js';
 import { buildSnippets } from '../services/snippets.js';
 import { createPickerSession, getPickerSession } from '../services/picker-store.js';
+import { clonePrototypeForStudy } from '../services/prototype-sync.js';
 
 export const studyRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -66,6 +67,8 @@ studyRoutes.get('/', async (c) => {
         title: study.title,
         description: study.description,
         baseUrl: study.baseUrl,
+        targetType: study.targetType,
+        prototypeConfig: study.prototypeConfig,
         status: study.status,
         maxRespondents: study.maxRespondents,
         verifiedAt: study.verifiedAt,
@@ -92,9 +95,20 @@ studyRoutes.post('/', async (c) => {
     });
   }
 
-  const { title, description, baseUrl, template, maxRespondents } = parsed.data;
-  const tpl = STUDY_TEMPLATES[template];
-  const targetOrigin = extractOrigin(baseUrl);
+  await ensurePrototypeSchema();
+  const {
+    title,
+    description,
+    targetType,
+    baseUrl,
+    prototypeViewport,
+    template,
+    maxRespondents,
+  } = parsed.data;
+  const isPrototype = targetType === 'prototype';
+  const tpl = STUDY_TEMPLATES[isPrototype ? 'blank' : template];
+  const effectiveBaseUrl = isPrototype ? 'https://prototype.utest.local' : baseUrl;
+  const targetOrigin = isPrototype ? extractOrigin(env.APP_URL) : extractOrigin(effectiveBaseUrl);
 
   let shortCode = generateShortCode();
   for (let i = 0; i < 5; i++) {
@@ -113,8 +127,17 @@ studyRoutes.post('/', async (c) => {
       shortCode,
       title: title.trim(),
       description: description.trim(),
-      baseUrl,
+      baseUrl: effectiveBaseUrl,
       targetOrigin,
+      targetType,
+      prototypeConfig: isPrototype
+        ? {
+            viewportPreset: prototypeViewport,
+            figmaFileKey: null,
+            figmaFileName: null,
+            lastSyncedAt: null,
+          }
+        : null,
       status: 'draft',
       maxRespondents,
       profileFields: tpl.profileFields,
@@ -259,6 +282,8 @@ studyRoutes.post('/:studyId/duplicate', async (c) => {
       description: study.description,
       baseUrl: study.baseUrl,
       targetOrigin: study.targetOrigin,
+      targetType: study.targetType,
+      prototypeConfig: study.prototypeConfig,
       status: 'draft',
       maxRespondents: study.maxRespondents,
       welcomeTitle: study.welcomeTitle,
@@ -278,6 +303,11 @@ studyRoutes.post('/:studyId/duplicate', async (c) => {
     })
     .returning();
 
+  const clonedIds =
+    study.targetType === 'prototype'
+      ? await clonePrototypeForStudy(study.id, cloned.id)
+      : null;
+
   const origMissions = await db
     .select()
     .from(missions)
@@ -286,22 +316,52 @@ studyRoutes.post('/:studyId/duplicate', async (c) => {
 
   if (origMissions.length > 0) {
     await db.insert(missions).values(
-      origMissions.map((m) => ({
-        studyId: cloned.id,
-        orderIndex: m.orderIndex,
-        title: m.title,
-        contextText: m.contextText,
-        instruction: m.instruction,
-        hintText: m.hintText,
-        guardrailConfig: m.guardrailConfig,
-        startUrl: m.startUrl,
-        successType: m.successType,
-        successValue: m.successValue,
-        postSeqEnabled: m.postSeqEnabled,
-        postSeqPrompt: m.postSeqPrompt,
-        postTextEnabled: m.postTextEnabled,
-        postTextPrompt: m.postTextPrompt,
-      })),
+      origMissions.map((m) => {
+        let nextStartUrl = m.startUrl;
+        let nextSuccessValue = m.successValue;
+        let nextGuardrail = m.guardrailConfig;
+
+        if (clonedIds) {
+          nextStartUrl = clonedIds.screenIdMap.get(m.startUrl) ?? m.startUrl;
+          if (m.successType === 'screen_reached') {
+            nextSuccessValue = clonedIds.screenIdMap.get(m.successValue) ?? m.successValue;
+          } else if (m.successType === 'hotspot_click') {
+            nextSuccessValue = clonedIds.hotspotIdMap.get(m.successValue) ?? m.successValue;
+          }
+          const cfg = normalizeGuardrailConfig(m.guardrailConfig);
+          nextGuardrail = {
+            ...cfg,
+            blockedSelectors: cfg.blockedSelectors.map(
+              (id) => clonedIds.hotspotIdMap.get(id) ?? id,
+            ),
+            allowedSelectors: cfg.allowedSelectors.map(
+              (id) => clonedIds.hotspotIdMap.get(id) ?? id,
+            ),
+            allowedUrlPatterns: cfg.allowedUrlPatterns.map(
+              (id) => clonedIds.screenIdMap.get(id) ?? id,
+            ),
+            visualHintSelector:
+              clonedIds.hotspotIdMap.get(cfg.visualHintSelector) ?? cfg.visualHintSelector,
+          };
+        }
+
+        return {
+          studyId: cloned.id,
+          orderIndex: m.orderIndex,
+          title: m.title,
+          contextText: m.contextText,
+          instruction: m.instruction,
+          hintText: m.hintText,
+          guardrailConfig: nextGuardrail,
+          startUrl: nextStartUrl,
+          successType: m.successType,
+          successValue: nextSuccessValue,
+          postSeqEnabled: m.postSeqEnabled,
+          postSeqPrompt: m.postSeqPrompt,
+          postTextEnabled: m.postTextEnabled,
+          postTextPrompt: m.postTextPrompt,
+        };
+      }),
     );
   }
 
@@ -365,8 +425,11 @@ studyRoutes.post('/:studyId/preview', async (c) => {
   });
 
   const targetMission = studyMissions[missionIdx];
+  const appBase = env.APP_URL.replace(/\/$/, '');
   let directTargetUrl: string | undefined;
-  if (targetMission) {
+  if (study.targetType === 'prototype') {
+    directTargetUrl = `${appBase}/t/${study.shortCode}/prototype?sessionToken=${encodeURIComponent(previewToken)}&preview=1${requestedMissionId ? '&singleTask=1' : ''}`;
+  } else if (targetMission) {
     try {
       const targetUrl = targetMission.startUrl.startsWith('http')
         ? new URL(targetMission.startUrl)
@@ -382,7 +445,6 @@ studyRoutes.post('/:studyId/preview', async (c) => {
     }
   }
 
-  const appBase = env.APP_URL.replace(/\/$/, '');
   return c.json({
     previewToken,
     welcomePreviewUrl: `${appBase}/t/${study.shortCode}?previewToken=${previewToken}`,

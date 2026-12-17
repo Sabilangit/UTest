@@ -70,10 +70,76 @@ export function ensureMissionEnumValues(): Promise<void> {
         await pool.query(
           `ALTER TYPE "public"."mission_success_type" ADD VALUE IF NOT EXISTS 'click_text'`,
         );
+        await pool.query(
+          `ALTER TYPE "public"."mission_success_type" ADD VALUE IF NOT EXISTS 'screen_reached'`,
+        );
+        await pool.query(
+          `ALTER TYPE "public"."mission_success_type" ADD VALUE IF NOT EXISTS 'hotspot_click'`,
+        );
       } catch {
         // Ignore if already present or DB user lacks ALTER TYPE privilege
       }
     })();
   }
   return missionEnumReady;
+}
+
+let prototypeSchemaReady: Promise<void> | null = null;
+
+/**
+ * Runtime safeguard ensuring prototype tables/columns exist even before manual db:migrate.
+ */
+export function ensurePrototypeSchema(): Promise<void> {
+  if (!prototypeSchemaReady) {
+    prototypeSchemaReady = (async () => {
+      try {
+        await ensureMissionEnumValues();
+        await pool.query(`
+          DO $$ BEGIN
+            CREATE TYPE "public"."study_target_type" AS ENUM('web', 'prototype');
+          EXCEPTION WHEN duplicate_object THEN NULL;
+          END $$;
+          ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "target_type" "study_target_type" DEFAULT 'web' NOT NULL;
+          ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "prototype_config" jsonb DEFAULT NULL;
+          CREATE TABLE IF NOT EXISTS "prototype_screens" (
+            "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+            "study_id" uuid NOT NULL REFERENCES "studies"("id") ON DELETE CASCADE,
+            "figma_node_id" varchar(120) DEFAULT '' NOT NULL,
+            "name" varchar(200) NOT NULL,
+            "order_index" integer NOT NULL,
+            "width" integer DEFAULT 390 NOT NULL,
+            "height" integer DEFAULT 844 NOT NULL,
+            "scroll_direction" varchar(16) DEFAULT 'none' NOT NULL,
+            "fixed_top_px" integer DEFAULT 0 NOT NULL,
+            "fixed_bottom_px" integer DEFAULT 0 NOT NULL,
+            "image_bytes" bytea NOT NULL,
+            "mime_type" varchar(64) DEFAULT 'image/png' NOT NULL,
+            "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+            "updated_at" timestamp with time zone DEFAULT now() NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS "prototype_hotspots" (
+            "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+            "study_id" uuid NOT NULL REFERENCES "studies"("id") ON DELETE CASCADE,
+            "screen_id" uuid NOT NULL REFERENCES "prototype_screens"("id") ON DELETE CASCADE,
+            "figma_node_id" varchar(120) DEFAULT '' NOT NULL,
+            "label" varchar(160) DEFAULT '' NOT NULL,
+            "x_pct" real NOT NULL,
+            "y_pct" real NOT NULL,
+            "w_pct" real NOT NULL,
+            "h_pct" real NOT NULL,
+            "action_type" varchar(24) DEFAULT 'navigate' NOT NULL,
+            "target_screen_id" uuid REFERENCES "prototype_screens"("id") ON DELETE SET NULL,
+            "transition_type" varchar(24) DEFAULT 'instant' NOT NULL,
+            "overlay_position" varchar(24) DEFAULT 'center' NOT NULL,
+            "created_at" timestamp with time zone DEFAULT now() NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS "prototype_screens_study_order_idx" ON "prototype_screens" ("study_id", "order_index");
+          CREATE INDEX IF NOT EXISTS "prototype_hotspots_study_screen_idx" ON "prototype_hotspots" ("study_id", "screen_id");
+        `);
+      } catch {
+        // Ignore if DB user lacks DDL privilege; migration SQL covers this
+      }
+    })();
+  }
+  return prototypeSchemaReady;
 }

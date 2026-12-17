@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { HelpCircle } from 'lucide-react';
 
-export function TooltipIcon({ text }: { text: string }) {
+export function TooltipIcon({
+  text,
+  align = 'center',
+}: {
+  text: string;
+  align?: 'center' | 'left' | 'right';
+}) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
+  const tooltipId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -23,20 +30,29 @@ export function TooltipIcon({ text }: { text: string }) {
     };
   }, [open]);
 
+  const alignCls =
+    align === 'left'
+      ? 'left-0'
+      : align === 'right'
+        ? 'right-0'
+        : 'left-1/2 -translate-x-1/2';
+
   return (
     <span ref={wrapRef} className="relative inline-flex items-center group ml-1 align-middle">
       <button
         type="button"
-        aria-label={text}
+        aria-label="Informasi bantuan"
         aria-expanded={open}
+        aria-describedby={open ? tooltipId : undefined}
         onClick={() => setOpen((v) => !v)}
         className="inline-flex items-center justify-center rounded-full text-zinc-500 hover:text-zinc-800 cursor-help"
       >
         <HelpCircle className="w-3.5 h-3.5" />
       </button>
       <span
+        id={tooltipId}
         role="tooltip"
-        className={`pointer-events-none transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 w-56 max-w-[calc(100vw-2rem)] px-2.5 py-1.5 rounded-md bg-zinc-900 text-white text-[11px] font-normal leading-snug z-30 ${
+        className={`pointer-events-none transition-opacity duration-150 absolute bottom-full ${alignCls} mb-1.5 w-56 max-w-[calc(100vw-2rem)] px-2.5 py-1.5 rounded-md bg-zinc-900 text-white text-[11px] font-normal leading-snug z-40 shadow-sm ${
           open
             ? 'opacity-100'
             : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'

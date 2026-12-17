@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Copy, ExternalLink, RefreshCw } from 'lucide-react';
+import { Check, CheckCircle2, Copy, ExternalLink, RefreshCw, X } from 'lucide-react';
 import { apiFetch } from '../api/client.js';
 import { useToast } from './ToastProvider.js';
 
@@ -24,6 +24,7 @@ export function SnippetTabs({
   const { toast } = useToast();
   const [tab, setTab] = useState<'html' | 'nextjs'>('html');
   const [polling, setPolling] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const code = tab === 'html' ? snippets.html : snippets.nextjs;
 
@@ -49,6 +50,8 @@ export function SnippetTabs({
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(code);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
     toast('Snippet disalin');
   };
 
@@ -63,7 +66,7 @@ export function SnippetTabs({
 
   return (
     <div className="bg-white border border-zinc-200 rounded-lg p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h3 className="text-sm font-medium text-zinc-900">Pasang Tracker</h3>
           {verifiedAt ? (
@@ -78,21 +81,33 @@ export function SnippetTabs({
           )}
         </div>
 
-        <div className="inline-flex rounded-md border border-zinc-200 p-0.5 bg-zinc-50">
+        <div
+          role="tablist"
+          aria-label="Format snippet tracker"
+          className="inline-flex rounded-md border border-zinc-200 p-0.5 bg-zinc-50"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'html'}
             onClick={() => setTab('html')}
             className={`px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
-              tab === 'html' ? 'bg-white text-zinc-900 border border-zinc-200' : 'text-zinc-600'
+              tab === 'html'
+                ? 'bg-white text-zinc-900 border border-zinc-200'
+                : 'text-zinc-600 border border-transparent'
             }`}
           >
             HTML / Vite
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'nextjs'}
             onClick={() => setTab('nextjs')}
             className={`px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
-              tab === 'nextjs' ? 'bg-white text-zinc-900 border border-zinc-200' : 'text-zinc-600'
+              tab === 'nextjs'
+                ? 'bg-white text-zinc-900 border border-zinc-200'
+                : 'text-zinc-600 border border-transparent'
             }`}
           >
             Next.js
@@ -104,14 +119,18 @@ export function SnippetTabs({
         <code>{code}</code>
       </pre>
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border cursor-pointer transition-colors ${
+            copied
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+              : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+          }`}
         >
-          <Copy className="w-3.5 h-3.5" />
-          Salin
+          {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+          {copied ? 'Tersalin' : 'Salin'}
         </button>
         <button
           type="button"
@@ -130,6 +149,16 @@ export function SnippetTabs({
             </>
           )}
         </button>
+        {polling && (
+          <button
+            type="button"
+            onClick={() => setPolling(false)}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+            Batal
+          </button>
+        )}
       </div>
     </div>
   );

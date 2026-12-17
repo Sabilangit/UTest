@@ -16,8 +16,11 @@ export function ThankYouPage() {
   });
 
   return (
-    <div className="min-h-screen bg-zinc-50 flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white border border-zinc-200 rounded-lg p-6 text-center space-y-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
+    <main
+      id="main-content"
+      className="min-h-dvh bg-zinc-50 flex items-center justify-center p-4"
+    >
+      <div className="w-full max-w-md bg-white border border-zinc-200 rounded-lg p-6 text-center space-y-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)] utest-scale-in">
         <div className="flex justify-center">
           <UTestLogo />
         </div>
@@ -34,6 +37,6 @@ export function ThankYouPage() {
         </div>
         <p className="text-xs text-zinc-400 pt-1">Anda dapat menutup halaman ini sekarang.</p>
       </div>
-    </div>
+    </main>
   );
 }

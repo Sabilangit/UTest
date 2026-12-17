@@ -8,15 +8,20 @@ import {
   ArrowRight,
   ArrowUp,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
   CopyPlus,
   Crosshair,
   Eye,
+  Loader2,
+  MessageSquare,
   Play,
   Plus,
   Share2,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   DEFAULT_GUARDRAIL_CONFIG,
@@ -52,15 +57,9 @@ import { PreFlightModal } from '../../components/PreFlightModal.js';
 import { ShareKitModal } from '../../components/ShareKitModal.js';
 import { BuilderSkeleton } from '../../components/Skeletons.js';
 import { SnippetTabs } from '../../components/SnippetTabs.js';
+import { StudyStatusBadge } from '../../components/StatusBadge.js';
 import { useToast } from '../../components/ToastProvider.js';
 import { TooltipIcon } from '../../components/TooltipIcon.js';
-
-const STATUS_BADGE: Record<StudyStatus, { label: string; cls: string }> = {
-  draft: { label: 'Draft', cls: 'bg-zinc-100 text-zinc-700 border-zinc-200' },
-  active: { label: 'Aktif', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  paused: { label: 'Dijeda', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
-  closed: { label: 'Ditutup', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
-};
 
 const SUCCESS_TYPE_LABELS: { value: MissionSuccessType; label: string }[] = [
   { value: 'url_contains', label: 'URL Mengandung' },
@@ -106,6 +105,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
   const [shareOpen, setShareOpen] = useState(false);
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const [confirmDeleteMissionOpen, setConfirmDeleteMissionOpen] = useState(false);
+  const [step4Copied, setStep4Copied] = useState(false);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -653,14 +653,15 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
 
   if (isLoading || !studyDraft) {
     return (
-      <div className="min-h-screen bg-zinc-50">
-        <AppHeader user={user} />
+      <div className="min-h-dvh bg-zinc-50">
+        <AppHeader
+          user={user}
+          breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: 'Editor' }]}
+        />
         <BuilderSkeleton />
       </div>
     );
   }
-
-  const badge = STATUS_BADGE[studyDraft.status];
 
   const updateStudyField = <K extends keyof StudyDetail>(key: K, val: StudyDetail[K]) => {
     setStudyDraft((prev) => (prev ? { ...prev, [key]: val } : prev));
@@ -684,8 +685,11 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-50 pb-20">
-      <AppHeader user={user} />
+    <div className="min-h-dvh bg-zinc-50 pb-20">
+      <AppHeader
+        user={user}
+        breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: studyDraft.title }]}
+      />
 
       {/* Sticky Sub-Header */}
       <div className="sticky top-0 z-30 bg-white border-b border-zinc-200">
@@ -700,11 +704,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
               <ArrowLeft className="w-4 h-4" />
             </Link>
             <h1 className="text-sm font-semibold text-zinc-900 truncate">{studyDraft.title}</h1>
-            <span
-              className={`text-[11px] font-medium px-2 py-0.5 rounded-full border shrink-0 ${badge.cls}`}
-            >
-              {badge.label}
-            </span>
+            <StudyStatusBadge status={studyDraft.status} />
             {anyDirty ? (
               <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 hidden md:inline shrink-0">
                 Belum disimpan
@@ -823,39 +823,53 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
         </nav>
       </div>
 
-      <main className="max-w-6xl mx-auto px-4 py-6">
+      <main id="main-content" className="max-w-6xl mx-auto px-4 py-6">
         {/* STEP 1: SETUP & PASANG */}
         {step === 1 && (
           <div className="max-w-3xl space-y-4">
             <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
               <div>
-                <label className="block text-xs font-medium text-zinc-700 mb-1">Judul Studi</label>
+                <label
+                  htmlFor="builder-study-title"
+                  className="block text-xs font-medium text-zinc-700 mb-1"
+                >
+                  Judul Studi
+                </label>
                 <input
+                  id="builder-study-title"
                   type="text"
                   value={studyDraft.title}
                   onChange={(e) => updateStudyField('title', e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                  className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">
+                  <label
+                    htmlFor="builder-study-url"
+                    className="block text-xs font-medium text-zinc-700 mb-1"
+                  >
                     URL Web Target
                   </label>
                   <input
+                    id="builder-study-url"
                     type="url"
                     value={studyDraft.baseUrl}
                     onChange={(e) => updateStudyField('baseUrl', e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                    className="w-full px-3 py-2 text-base sm:text-sm font-mono border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-zinc-700 mb-1">
+                  <label
+                    htmlFor="builder-study-max"
+                    className="block text-xs font-medium text-zinc-700 mb-1"
+                  >
                     Batas Responden
                     <TooltipIcon text="Studi otomatis ditutup saat kuota responden selesai tercapai." />
                   </label>
                   <input
+                    id="builder-study-max"
                     type="number"
                     min={1}
                     max={10000}
@@ -867,7 +881,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                       )
                     }
                     placeholder="Tanpa batas"
-                    className="w-full px-3 py-2 text-sm tabular-nums border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                    className="w-full px-3 py-2 text-base sm:text-sm tabular-nums border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
                   />
                 </div>
               </div>
@@ -1104,6 +1118,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                   contextText={missionDraft.contextText}
                   instruction={missionDraft.instruction}
                   hintText={missionDraft.hintText}
+                  startUrl={missionDraft.startUrl}
                   demoAccountEnabled={studyDraft.demoAccountEnabled}
                   demoAccountLabel={studyDraft.demoAccountLabel}
                   demoAccountEmail={studyDraft.demoAccountEmail}
@@ -1116,6 +1131,28 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
               </div>
             )}
 
+            {pickerState && (
+              <div
+                role="status"
+                className="bg-zinc-900 text-white rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs utest-scale-in"
+              >
+                <div className="flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-300 shrink-0" aria-hidden="true" />
+                  <span>
+                    Menunggu pilihan dari tab web target ({pickerState.purpose === 'record_flow' ? 'Rekam Alur' : 'Visual Picker'})...
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPickerState(null)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                  Batalkan
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               {/* Left 60% (7 cols) */}
               <div className="lg:col-span-7 space-y-4">
@@ -1123,6 +1160,10 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                 <div className="bg-white border border-zinc-200 rounded-lg p-3 flex flex-wrap items-center gap-2">
                   {studyDraft.missions.map((m, idx) => {
                     const active = m.id === missionDraft?.id;
+                    const candidate = active && missionDraft ? missionDraft : m;
+                    const issues = validateMissionConfig(candidate);
+                    const hasError = issues.some((i) => i.severity === 'error');
+                    const hasWarning = !hasError && issues.some((i) => i.severity === 'warning');
                     return (
                       <div
                         key={m.id}
@@ -1145,9 +1186,23 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                             });
                             setMissionDirty(false);
                           }}
-                          className="px-2.5 py-1.5 font-medium cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 font-medium cursor-pointer"
                         >
-                          Task {idx + 1}
+                          <span>Task {idx + 1}</span>
+                          {hasError && (
+                            <span
+                              title="Task perlu diperbaiki"
+                              aria-label="Perlu diperbaiki"
+                              className="w-1.5 h-1.5 rounded-full bg-rose-500"
+                            />
+                          )}
+                          {hasWarning && (
+                            <span
+                              title="Ada peringatan konfigurasi"
+                              aria-label="Ada peringatan"
+                              className="w-1.5 h-1.5 rounded-full bg-amber-400"
+                            />
+                          )}
                         </button>
                         {active && (
                           <span className="flex items-center pr-1 gap-0.5">
@@ -1251,56 +1306,72 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                       </div>
 
                       <div>
-                        <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        <label
+                          htmlFor="mission-title"
+                          className="block text-xs font-medium text-zinc-700 mb-1"
+                        >
                           Judul Task
                         </label>
                         <input
+                          id="mission-title"
                           type="text"
                           value={missionDraft.title}
                           onChange={(e) => updateMissionField('title', e.target.value)}
                           placeholder="Tambah Produk ke Keranjang"
-                          className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                          className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        <label
+                          htmlFor="mission-context"
+                          className="block text-xs font-medium text-zinc-700 mb-1"
+                        >
                           Konteks Awal
                           <TooltipIcon text="Cerita situasi awal bagi responden. Tampil terbuka default di bagian atas Mission Bar." />
                         </label>
                         <textarea
+                          id="mission-context"
                           rows={2}
                           value={missionDraft.contextText}
                           onChange={(e) => updateMissionField('contextText', e.target.value)}
                           placeholder="Anda adalah pembeli yang sedang melihat halaman katalog..."
-                          className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                          className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        <label
+                          htmlFor="mission-instruction"
+                          className="block text-xs font-medium text-zinc-700 mb-1"
+                        >
                           Instruksi Tugas
                           <TooltipIcon text="Gunakan `teks` (backtick) agar responden bisa menyalin data uji dengan 1 klik." />
                         </label>
                         <textarea
+                          id="mission-instruction"
                           rows={2}
                           value={missionDraft.instruction}
                           onChange={(e) => updateMissionField('instruction', e.target.value)}
                           placeholder="Tambahkan satu produk ke keranjang belanja."
-                          className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                          className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        <label
+                          htmlFor="mission-hint"
+                          className="block text-xs font-medium text-zinc-700 mb-1"
+                        >
                           Petunjuk (Opsional)
                         </label>
                         <input
+                          id="mission-hint"
                           type="text"
                           value={missionDraft.hintText}
                           onChange={(e) => updateMissionField('hintText', e.target.value)}
                           placeholder="Klik tombol Tambah ke Keranjang di kartu produk."
-                          className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                          className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
                         />
                       </div>
                     </div>
@@ -1806,6 +1877,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                     contextText={missionDraft.contextText}
                     instruction={missionDraft.instruction}
                     hintText={missionDraft.hintText}
+                    startUrl={missionDraft.startUrl}
                     demoAccountEnabled={studyDraft.demoAccountEnabled}
                     demoAccountLabel={studyDraft.demoAccountLabel}
                     demoAccountEmail={studyDraft.demoAccountEmail}
@@ -1904,6 +1976,26 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                       placeholder="Tulis pertanyaan..."
                       className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
                     />
+                    {q.questionType === 'multiple_choice' && (
+                      <input
+                        type="text"
+                        value={(q.options ?? []).join(', ')}
+                        onChange={(e) => {
+                          const next = [...questionsDraft];
+                          next[idx] = {
+                            ...q,
+                            options: e.target.value
+                              .split(',')
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          };
+                          setQuestionsDraft(next);
+                          setQuestionsDirty(true);
+                        }}
+                        placeholder="Pilihan (pisahkan dengan koma, mis. Mudah, Cukup, Sulit)"
+                        className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md bg-zinc-50"
+                      />
+                    )}
                   </div>
                 ))}
 
@@ -1927,53 +2019,156 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
         )}
 
         {/* STEP 4: SEBAR & PUBLIKASI */}
-        {step === 4 && (
-          <div className="max-w-xl bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-semibold text-zinc-900">Publikasi & Sebar Studi</h2>
-                <p className="text-xs text-zinc-500 mt-0.5 tabular-nums">
-                  {studyDraft.missions.length} task •{' '}
-                  {studyDraft.verifiedAt ? 'Tracker terverifikasi' : 'Tracker belum diverifikasi'}
-                </p>
-              </div>
-              {studyDraft.status === 'active' ? (
-                <button
-                  type="button"
-                  onClick={() => statusMutation.mutate('paused')}
-                  className="px-3.5 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 cursor-pointer"
-                >
-                  Pause
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setPreFlightOpen(true)}
-                  className="px-4 py-2 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
-                >
-                  Publish
-                </button>
-              )}
-            </div>
+        {step === 4 && (() => {
+          const hasMissions = studyDraft.missions.length > 0;
+          const missionsValid =
+            hasMissions &&
+            studyDraft.missions.every(
+              (m) =>
+                m.startUrl.trim() !== '' &&
+                (m.successType === 'manual' || m.successValue.trim() !== ''),
+            );
+          const hasMissionErrors = studyDraft.missions.some((m) =>
+            validateMissionConfig(m).some((i) => i.severity === 'error'),
+          );
+          const readinessChecks = [
+            {
+              label: `${studyDraft.missions.length} task tersedia & target terisi`,
+              ok: hasMissions && missionsValid && !hasMissionErrors,
+              required: true,
+              jumpStep: 2 as const,
+            },
+            {
+              label: 'Tracker terpasang & terverifikasi',
+              ok: Boolean(studyDraft.verifiedAt),
+              required: false,
+              jumpStep: 1 as const,
+            },
+            {
+              label: 'Mode Preview sudah dicoba',
+              ok: Boolean(studyDraft.previewRunAt),
+              required: false,
+              jumpStep: null,
+            },
+          ];
 
-            <div className="pt-2 border-t border-zinc-100 flex items-center gap-2">
-              <input
-                type="text"
-                readOnly
-                value={studyDraft.shareUrl}
-                className="flex-1 px-3 py-2 text-xs font-mono bg-zinc-50 border border-zinc-200 rounded-md"
-              />
-              <button
-                type="button"
-                onClick={() => setShareOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                Buka Share Kit
-              </button>
+          return (
+            <div className="max-w-2xl space-y-4">
+              <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-zinc-900">Kesiapan Studi</h2>
+                    <p className="text-xs text-zinc-500 mt-0.5 tabular-nums">
+                      {studyDraft.missions.length} task •{' '}
+                      {studyDraft.verifiedAt ? 'Tracker terverifikasi' : 'Tracker belum diverifikasi'}
+                    </p>
+                  </div>
+                  {studyDraft.status === 'active' ? (
+                    <button
+                      type="button"
+                      onClick={() => statusMutation.mutate('paused')}
+                      className="px-3.5 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 cursor-pointer"
+                    >
+                      Pause
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setPreFlightOpen(true)}
+                      className="px-4 py-2 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
+                    >
+                      Publish
+                    </button>
+                  )}
+                </div>
+
+                <ul className="divide-y divide-zinc-100 border-t border-zinc-100 text-xs">
+                  {readinessChecks.map((chk) => (
+                    <li
+                      key={chk.label}
+                      className="py-2.5 flex items-center justify-between gap-3"
+                    >
+                      <span className="inline-flex items-center gap-2 text-zinc-700">
+                        {chk.ok ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                        ) : (
+                          <AlertTriangle
+                            className={`w-4 h-4 shrink-0 ${
+                              chk.required ? 'text-rose-700' : 'text-amber-600'
+                            }`}
+                          />
+                        )}
+                        <span>{chk.label}</span>
+                      </span>
+                      {!chk.ok && chk.jumpStep && (
+                        <button
+                          type="button"
+                          onClick={() => setStep(chk.jumpStep)}
+                          className="text-xs font-medium text-zinc-700 hover:text-zinc-900 underline cursor-pointer shrink-0"
+                        >
+                          Perbaiki
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-3">
+                <h3 className="text-sm font-semibold text-zinc-900">Tautan & Sebar Responden</h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    aria-label="Tautan responden"
+                    value={studyDraft.shareUrl}
+                    className="flex-1 min-w-[200px] px-3 py-2 text-xs font-mono bg-zinc-50 border border-zinc-200 rounded-md"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(studyDraft.shareUrl);
+                      setStep4Copied(true);
+                      window.setTimeout(() => setStep4Copied(false), 1800);
+                      toast('Link studi disalin');
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border cursor-pointer transition-colors ${
+                      step4Copied
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
+                    }`}
+                  >
+                    {step4Copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {step4Copied ? 'Tersalin' : 'Salin'}
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const estMinutes = Math.max(3, studyDraft.missions.length * 2);
+                      const msg = `Halo! Mohon bantuannya untuk mengikuti uji coba usability "${studyDraft.title}" (~${estMinutes} menit).\n\nSilakan buka tautan berikut:\n${studyDraft.shareUrl}\n\nTerima kasih!`;
+                      await navigator.clipboard.writeText(msg);
+                      toast('Undangan WhatsApp disalin');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    Salin Undangan WA
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShareOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    QR & Share Kit
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Bottom Step Navigation */}
         <div className="mt-8 pt-4 border-t border-zinc-200 flex items-center justify-between">

@@ -15,6 +15,13 @@
       "when": 1797514119399,
       "tag": "0001_task_ux_enhancements",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797600519399,
+      "tag": "0002_prototype_figma",
+      "breakpoints": true
     }
   ]
 }

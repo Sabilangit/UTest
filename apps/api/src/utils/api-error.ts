@@ -10,6 +10,7 @@ export type ApiErrorCode =
   | 'STUDY_NOT_ACTIVE'
   | 'STUDY_QUOTA_REACHED'
   | 'RATE_LIMITED'
+  | 'FIGMA_RATE_LIMIT'
   | 'INTERNAL_ERROR';
 
 export function apiError(

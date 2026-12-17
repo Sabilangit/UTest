@@ -61,6 +61,12 @@ export function detectStartSuccessConflict(
   if (!val) return null;
 
   const normStart = normalizeRouteUrl(startUrl);
+  if (successType === 'screen_reached') {
+    if (startUrl.trim() === val) {
+      return 'Screen Mulai sama dengan Screen Tujuan — task bisa selesai dalam 0 detik.';
+    }
+    return null;
+  }
   if (successType === 'url_exact') {
     const alts = splitTargetAlternatives(val);
     if (alts.some((alt) => normStart === normalizeRouteUrl(alt))) {
