@@ -41,6 +41,26 @@ export function parseFigmaUrl(rawUrl: string): ParsedFigmaUrl | null {
   }
 }
 
+/**
+ * Validates that a rendered Figma image URL uses HTTPS on an official Figma or Figma-S3 host
+ * to prevent SSRF when the server fetches rendered frame images from client-supplied URLs.
+ */
+export function isAllowedFigmaImageUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username !== '' || parsed.password !== '') return false;
+    if (parsed.port !== '') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      /^(?:[a-z0-9-]+\.)?figma\.com$/.test(host) ||
+      /^figma-[a-z0-9-]+\.s3(?:\.[a-z0-9-]+)?\.amazonaws\.com$/.test(host)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function screenPageUrl(screenId: string): string {
   return `screen:${screenId}`;
 }

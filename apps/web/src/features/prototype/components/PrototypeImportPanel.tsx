@@ -8,8 +8,15 @@ import {
   Link2,
   Loader2,
   Puzzle,
+  Search,
   Upload,
 } from 'lucide-react';
+import type {
+  FigmaImportPlan,
+  FigmaPageFramesResult,
+  FigmaPlanFrame,
+  FigmaPlanHotspot,
+} from '@utest/shared';
 import { apiFetch, ApiError } from '../../../api/client.js';
 import { useToast } from '../../../components/ToastProvider.js';
 
@@ -48,6 +55,17 @@ interface OfflineSyncBundle {
   }[];
 }
 
+class CancelledImportError extends Error {}
+
+const HOTSPOT_CHUNK_SIZE = 15;
+const RENDER_CHUNK_SIZE = 20;
+const BATCH_SAVE_SIZE = 5;
+const FINALIZE_HOTSPOT_CHUNK = 500;
+
+function pauseMs(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
 function readImageDimensions(file: File): Promise<{ width: number; height: number }> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
@@ -80,11 +98,20 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
   const [bundleProgress, setBundleProgress] = useState('');
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
-  // REST API state
+  // Lazy-depth chunked REST API state
   const [figmaUrl, setFigmaUrl] = useState('');
   const [accessToken, setAccessToken] = useState('');
-  const [restImporting, setRestImporting] = useState(false);
+  const [loadingPlan, setLoadingPlan] = useState(false);
+  const [loadingPageFrames, setLoadingPageFrames] = useState(false);
+  const [figmaPlan, setFigmaPlan] = useState<FigmaImportPlan | null>(null);
+  const [pageFramesMap, setPageFramesMap] = useState<Record<string, FigmaPlanFrame[]>>({});
+  const [selectedPageId, setSelectedPageId] = useState('');
+  const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(() => new Set());
+  const [frameSearch, setFrameSearch] = useState('');
+  const [importingPlan, setImportingPlan] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ pct: number; label: string } | null>(null);
   const [restError, setRestError] = useState<{ code: string; message: string } | null>(null);
+  const cancelImportRef = useRef(false);
 
   // Manual image upload state
   const [uploadingFiles, setUploadingFiles] = useState(false);
@@ -179,29 +206,352 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
     }
   };
 
-  const handleRestImport = async (e: FormEvent) => {
+  const handleLoadPlan = async (e: FormEvent) => {
     e.preventDefault();
     setRestError(null);
-    setRestImporting(true);
+    setLoadingPlan(true);
     try {
-      const res = await apiFetch<{ screenCount: number; hotspotCount: number }>(
-        `/api/studies/${studyId}/prototype/import/figma-rest`,
+      const plan = await apiFetch<FigmaImportPlan>(
+        `/api/studies/${studyId}/prototype/import/figma-plan`,
         {
           method: 'POST',
           body: JSON.stringify({ figmaUrl, accessToken }),
         },
       );
-      setAccessToken('');
-      toast(`Berhasil impor ${res.screenCount} screen & ${res.hotspotCount} hotspot`);
-      onImported();
+      setFigmaPlan(plan);
+      setPageFramesMap({ [plan.defaultPageId]: plan.initialPageFrames });
+      setSelectedPageId(plan.defaultPageId);
+      setSelectedNodeIds(new Set(plan.initialPageFrames.map((f) => f.figmaNodeId)));
+      setFrameSearch('');
     } catch (err) {
       if (err instanceof ApiError) {
         setRestError({ code: err.code, message: err.message });
       } else {
-        setRestError({ code: 'INTERNAL_ERROR', message: 'Gagal mengimpor dari Figma.' });
+        setRestError({ code: 'INTERNAL_ERROR', message: 'Gagal memuat daftar frame Figma.' });
       }
     } finally {
-      setRestImporting(false);
+      setLoadingPlan(false);
+    }
+  };
+
+  const handleSelectPage = async (nextPageId: string) => {
+    if (!figmaPlan) return;
+    setSelectedPageId(nextPageId);
+    setFrameSearch('');
+    setRestError(null);
+
+    const cached = pageFramesMap[nextPageId];
+    if (cached) {
+      setSelectedNodeIds(new Set(cached.map((f) => f.figmaNodeId)));
+      return;
+    }
+
+    if (!accessToken.trim()) {
+      setRestError({
+        code: 'UNAUTHORIZED',
+        message: 'Token diperlukan untuk memuat frame halaman lain.',
+      });
+      setSelectedNodeIds(new Set());
+      return;
+    }
+
+    setLoadingPageFrames(true);
+    try {
+      const res = await apiFetch<FigmaPageFramesResult>(
+        `/api/studies/${studyId}/prototype/import/figma-page-frames`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            fileKey: figmaPlan.fileKey,
+            accessToken,
+            pageId: nextPageId,
+          }),
+        },
+      );
+      setPageFramesMap((prev) => ({ ...prev, [nextPageId]: res.frames }));
+      setSelectedNodeIds(new Set(res.frames.map((f) => f.figmaNodeId)));
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setRestError({ code: err.code, message: err.message });
+      } else {
+        setRestError({ code: 'INTERNAL_ERROR', message: 'Gagal memuat frame halaman Figma.' });
+      }
+      setSelectedNodeIds(new Set());
+    } finally {
+      setLoadingPageFrames(false);
+    }
+  };
+
+  const activeFrames = selectedPageId ? pageFramesMap[selectedPageId] ?? [] : [];
+  const selectedFrames = activeFrames.filter((f) => selectedNodeIds.has(f.figmaNodeId));
+
+  const handleImportSelected = async () => {
+    if (!figmaPlan || selectedFrames.length === 0) return;
+    if (!accessToken.trim()) {
+      setRestError({
+        code: 'UNAUTHORIZED',
+        message: 'Masukkan kembali Personal Access Token untuk mengekstrak & merender frame.',
+      });
+      return;
+    }
+
+    cancelImportRef.current = false;
+    setRestError(null);
+    setImportingPlan(true);
+    setImportProgress({ pct: 2, label: 'Memulai ekstraksi hotspot...' });
+
+    let totalImported = 0;
+    let totalFailed = 0;
+
+    try {
+      // Phase 1 (0–20%): extract hotspots & detect overlay targets only for selected frames
+      const allHotspots: FigmaPlanHotspot[] = [];
+      const overlayTargetSet = new Set<string>();
+      const hotspotChunks = Math.ceil(selectedFrames.length / HOTSPOT_CHUNK_SIZE);
+
+      for (let i = 0; i < selectedFrames.length; i += HOTSPOT_CHUNK_SIZE) {
+        if (cancelImportRef.current) throw new CancelledImportError();
+        if (i > 0 && hotspotChunks > 3) await pauseMs(200);
+        const chunk = selectedFrames.slice(i, i + HOTSPOT_CHUNK_SIZE);
+        const res = await apiFetch<{
+          hotspots: FigmaPlanHotspot[];
+          overlayTargetIds: string[];
+        }>(`/api/studies/${studyId}/prototype/import/figma-hotspots`, {
+          method: 'POST',
+          body: JSON.stringify({
+            fileKey: figmaPlan.fileKey,
+            accessToken,
+            nodeIds: chunk.map((f) => f.figmaNodeId),
+          }),
+        });
+        allHotspots.push(...res.hotspots);
+        for (const id of res.overlayTargetIds) overlayTargetSet.add(id);
+
+        const done = Math.min(selectedFrames.length, i + chunk.length);
+        setImportProgress({
+          pct: Math.round(2 + (done / selectedFrames.length) * 18),
+          label: `Mengekstrak hotspot ${done}/${selectedFrames.length}...`,
+        });
+      }
+
+      // Phase 2 (20–40%): render image URLs (PNG for overlays, JPG for regular frames)
+      const buckets = [
+        {
+          format: 'png' as const,
+          scale: 1,
+          frames: selectedFrames.filter(
+            (f) => overlayTargetSet.has(f.figmaNodeId) && f.width >= 900,
+          ),
+        },
+        {
+          format: 'png' as const,
+          scale: 1.5,
+          frames: selectedFrames.filter(
+            (f) => overlayTargetSet.has(f.figmaNodeId) && f.width < 900,
+          ),
+        },
+        {
+          format: 'jpg' as const,
+          scale: 1,
+          frames: selectedFrames.filter(
+            (f) => !overlayTargetSet.has(f.figmaNodeId) && f.width >= 900,
+          ),
+        },
+        {
+          format: 'jpg' as const,
+          scale: 1.5,
+          frames: selectedFrames.filter(
+            (f) => !overlayTargetSet.has(f.figmaNodeId) && f.width < 900,
+          ),
+        },
+      ];
+
+      const totalRenderChunks = buckets.reduce(
+        (sum, b) => sum + Math.ceil(b.frames.length / RENDER_CHUNK_SIZE),
+        0,
+      );
+      const imageUrlMap = new Map<string, string>();
+      let renderedRequested = 0;
+      let renderChunkSeq = 0;
+
+      for (const bucket of buckets) {
+        for (let i = 0; i < bucket.frames.length; i += RENDER_CHUNK_SIZE) {
+          if (cancelImportRef.current) throw new CancelledImportError();
+          if (renderChunkSeq > 0 && totalRenderChunks > 3) await pauseMs(200);
+          renderChunkSeq++;
+          const chunk = bucket.frames.slice(i, i + RENDER_CHUNK_SIZE);
+          const { images } = await apiFetch<{ images: Record<string, string> }>(
+            `/api/studies/${studyId}/prototype/import/figma-render-urls`,
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                fileKey: figmaPlan.fileKey,
+                accessToken,
+                nodeIds: chunk.map((f) => f.figmaNodeId),
+                format: bucket.format,
+                scale: bucket.scale,
+              }),
+            },
+          );
+          for (const [nodeId, url] of Object.entries(images)) {
+            imageUrlMap.set(nodeId, url);
+          }
+          renderedRequested += chunk.length;
+          setImportProgress({
+            pct: Math.round(20 + (renderedRequested / selectedFrames.length) * 20),
+            label: `Merender gambar ${renderedRequested}/${selectedFrames.length}...`,
+          });
+        }
+      }
+
+      // PAT is no longer needed once Figma signed image URLs are obtained
+      setAccessToken('');
+
+      const renderable = selectedFrames
+        .map((frame, idx) => ({
+          frame,
+          orderIndex: idx + 1,
+          imageUrl: imageUrlMap.get(frame.figmaNodeId),
+        }))
+        .filter(
+          (item): item is { frame: FigmaPlanFrame; orderIndex: number; imageUrl: string } =>
+            Boolean(item.imageUrl),
+        );
+
+      if (renderable.length === 0) {
+        throw new Error('Tidak ada gambar frame yang berhasil dirender oleh Figma.');
+      }
+
+      // Phase 3 (40–90%): init + save screen batches
+      if (cancelImportRef.current) throw new CancelledImportError();
+      setImportProgress({ pct: 41, label: 'Menyiapkan studi...' });
+
+      await apiFetch(`/api/studies/${studyId}/prototype/import/figma-init`, {
+        method: 'POST',
+        body: JSON.stringify({
+          replaceExisting: true,
+          figmaFileKey: figmaPlan.fileKey,
+          figmaFileName: figmaPlan.fileName,
+        }),
+      });
+
+      const sendBatchWithRetry = async (
+        batch: typeof renderable,
+      ): Promise<{ importedCount: number; failedNodeIds: string[] }> => {
+        const payload = JSON.stringify({
+          frames: batch.map(({ frame, orderIndex, imageUrl }) => ({
+            figmaNodeId: frame.figmaNodeId,
+            name: frame.name,
+            orderIndex,
+            width: frame.width,
+            height: frame.height,
+            scrollDirection: frame.scrollDirection,
+            imageUrl,
+          })),
+        });
+        try {
+          return await apiFetch(`/api/studies/${studyId}/prototype/import/figma-batch`, {
+            method: 'POST',
+            body: payload,
+          });
+        } catch (err) {
+          if (err instanceof ApiError && err.status >= 400 && err.status < 500) throw err;
+          await pauseMs(1000);
+          return apiFetch(`/api/studies/${studyId}/prototype/import/figma-batch`, {
+            method: 'POST',
+            body: payload,
+          });
+        }
+      };
+
+      for (let i = 0; i < renderable.length; i += BATCH_SAVE_SIZE) {
+        if (cancelImportRef.current) throw new CancelledImportError();
+        const batch = renderable.slice(i, i + BATCH_SAVE_SIZE);
+        const batchRes = await sendBatchWithRetry(batch);
+        totalImported += batchRes.importedCount;
+        totalFailed += batchRes.failedNodeIds.length;
+
+        const processed = Math.min(renderable.length, i + batch.length);
+        setImportProgress({
+          pct: Math.round(42 + (processed / renderable.length) * 48),
+          label: `Menyimpan screen ${processed}/${renderable.length}...`,
+        });
+      }
+
+      // Phase 4 (90–100%): finalize hotspots in chunks of 500
+      const filteredHotspots = allHotspots.filter((h) =>
+        selectedNodeIds.has(h.screenFigmaNodeId),
+      );
+      let savedHotspotCount = 0;
+      let finalScreenCount = totalImported;
+
+      if (filteredHotspots.length === 0) {
+        if (cancelImportRef.current) throw new CancelledImportError();
+        setImportProgress({ pct: 95, label: 'Menyelesaikan impor...' });
+        const finalRes = await apiFetch<{ screenCount: number; hotspotCount: number }>(
+          `/api/studies/${studyId}/prototype/import/figma-finalize`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              figmaFileKey: figmaPlan.fileKey,
+              figmaFileName: figmaPlan.fileName,
+              hotspots: [],
+              finish: true,
+            }),
+          },
+        );
+        finalScreenCount = finalRes.screenCount;
+      } else {
+        for (let i = 0; i < filteredHotspots.length; i += FINALIZE_HOTSPOT_CHUNK) {
+          if (cancelImportRef.current) throw new CancelledImportError();
+          const slice = filteredHotspots.slice(i, i + FINALIZE_HOTSPOT_CHUNK);
+          const isLast = i + FINALIZE_HOTSPOT_CHUNK >= filteredHotspots.length;
+          const done = Math.min(filteredHotspots.length, i + slice.length);
+          setImportProgress({
+            pct: Math.round(90 + (done / filteredHotspots.length) * 10),
+            label: `Menyimpan hotspot ${done}/${filteredHotspots.length}...`,
+          });
+          const finalRes = await apiFetch<{ screenCount: number; hotspotCount: number }>(
+            `/api/studies/${studyId}/prototype/import/figma-finalize`,
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                figmaFileKey: figmaPlan.fileKey,
+                figmaFileName: figmaPlan.fileName,
+                hotspots: slice,
+                finish: isLast,
+              }),
+            },
+          );
+          finalScreenCount = finalRes.screenCount;
+          savedHotspotCount += finalRes.hotspotCount;
+        }
+      }
+
+      setImportProgress({ pct: 100, label: 'Selesai' });
+      setFigmaPlan(null);
+      setPageFramesMap({});
+      toast(
+        totalFailed > 0
+          ? `Impor ${finalScreenCount} screen & ${savedHotspotCount} hotspot (${totalFailed} gagal)`
+          : `Berhasil impor ${finalScreenCount} screen & ${savedHotspotCount} hotspot`,
+      );
+      onImported();
+    } catch (err) {
+      if (err instanceof CancelledImportError) {
+        toast('Impor dibatalkan', 'info');
+        if (totalImported > 0) onImported();
+      } else if (err instanceof ApiError) {
+        setRestError({ code: err.code, message: err.message });
+      } else {
+        setRestError({
+          code: 'INTERNAL_ERROR',
+          message: err instanceof Error ? err.message : 'Gagal mengimpor dari Figma.',
+        });
+      }
+    } finally {
+      setImportingPlan(false);
+      setImportProgress(null);
     }
   };
 
@@ -239,6 +589,12 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
+
+  const filteredFrames = activeFrames.filter((f) =>
+    frameSearch.trim()
+      ? f.name.toLowerCase().includes(frameSearch.trim().toLowerCase())
+      : true,
+  );
 
   return (
     <div className="bg-white border border-zinc-200 rounded-lg p-4 space-y-4">
@@ -408,7 +764,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
       )}
 
       {tab === 'rest' && (
-        <form onSubmit={handleRestImport} className="space-y-3 text-xs">
+        <div className="space-y-3 text-xs">
           {restError && (
             <div
               role="alert"
@@ -430,57 +786,239 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="figma-rest-url"
-                className="block font-medium text-zinc-700 mb-1"
-              >
-                Link File / Prototype Figma
-              </label>
-              <input
-                id="figma-rest-url"
-                type="url"
-                required
-                value={figmaUrl}
-                onChange={(e) => setFigmaUrl(e.target.value)}
-                placeholder="https://www.figma.com/design/..."
-                className="w-full px-3 py-2 text-xs font-mono border border-zinc-200 rounded-md"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="figma-rest-token"
-                className="block font-medium text-zinc-700 mb-1"
-              >
-                Personal Access Token
-              </label>
-              <input
-                id="figma-rest-token"
-                type="password"
-                required
-                value={accessToken}
-                onChange={(e) => setAccessToken(e.target.value)}
-                placeholder="figd_... (tidak disimpan di server)"
-                className="w-full px-3 py-2 text-xs font-mono border border-zinc-200 rounded-md"
-              />
-            </div>
-          </div>
+          {!figmaPlan ? (
+            <form onSubmit={handleLoadPlan} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="figma-rest-url"
+                    className="block font-medium text-zinc-700 mb-1"
+                  >
+                    Link File / Prototype Figma
+                  </label>
+                  <input
+                    id="figma-rest-url"
+                    type="url"
+                    required
+                    value={figmaUrl}
+                    onChange={(e) => setFigmaUrl(e.target.value)}
+                    placeholder="https://www.figma.com/design/..."
+                    className="w-full px-3 py-2 text-xs font-mono border border-zinc-200 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="figma-rest-token"
+                    className="block font-medium text-zinc-700 mb-1"
+                  >
+                    Personal Access Token
+                  </label>
+                  <input
+                    id="figma-rest-token"
+                    type="password"
+                    required
+                    value={accessToken}
+                    onChange={(e) => setAccessToken(e.target.value)}
+                    placeholder="figd_... (tidak disimpan di server)"
+                    className="w-full px-3 py-2 text-xs font-mono border border-zinc-200 rounded-md"
+                  />
+                </div>
+              </div>
 
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-zinc-500">
-              Cocok untuk akun Figma Pro / Education / Organization.
-            </span>
-            <button
-              type="submit"
-              disabled={restImporting}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-zinc-900 text-white font-medium hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
-            >
-              {restImporting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              {restImporting ? 'Mengimpor...' : 'Impor dari Link'}
-            </button>
-          </div>
-        </form>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-zinc-500">
+                  Cocok untuk akun Figma Pro / Education / Organization.
+                </span>
+                <button
+                  type="submit"
+                  disabled={loadingPlan}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-zinc-900 text-white font-medium hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                >
+                  {loadingPlan && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {loadingPlan ? 'Memuat...' : 'Muat Daftar Frame'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-50 border border-zinc-200 rounded-md px-3 py-2">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="font-semibold text-zinc-900 truncate">
+                    {figmaPlan.fileName || 'File Figma'}
+                  </span>
+                  {figmaPlan.pages.length > 1 && (
+                    <select
+                      aria-label="Pilih halaman Figma"
+                      disabled={importingPlan || loadingPageFrames}
+                      value={selectedPageId}
+                      onChange={(e) => void handleSelectPage(e.target.value)}
+                      className="px-2 py-1 text-xs border border-zinc-200 rounded bg-white disabled:opacity-50"
+                    >
+                      {figmaPlan.pages.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {loadingPageFrames && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-500" />
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={importingPlan || loadingPageFrames || activeFrames.length === 0}
+                    onClick={() =>
+                      setSelectedNodeIds(new Set(activeFrames.map((f) => f.figmaNodeId)))
+                    }
+                    className="text-zinc-600 hover:text-zinc-900 underline cursor-pointer disabled:opacity-50"
+                  >
+                    Pilih semua
+                  </button>
+                  <button
+                    type="button"
+                    disabled={importingPlan || loadingPageFrames || activeFrames.length === 0}
+                    onClick={() => setSelectedNodeIds(new Set())}
+                    className="text-zinc-600 hover:text-zinc-900 underline cursor-pointer disabled:opacity-50"
+                  >
+                    Kosongkan
+                  </button>
+                </div>
+              </div>
+
+              {activeFrames.length > 10 && (
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    disabled={importingPlan || loadingPageFrames}
+                    value={frameSearch}
+                    onChange={(e) => setFrameSearch(e.target.value)}
+                    placeholder="Cari frame..."
+                    className="w-full pl-8 pr-3 py-1.5 text-xs border border-zinc-200 rounded-md"
+                  />
+                </div>
+              )}
+
+              <div className="max-h-56 overflow-y-auto divide-y divide-zinc-100 border border-zinc-200 rounded-md">
+                {loadingPageFrames ? (
+                  <div className="p-4 flex items-center justify-center gap-2 text-zinc-500">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Memuat frame halaman...</span>
+                  </div>
+                ) : filteredFrames.length === 0 ? (
+                  <div className="p-4 text-center text-zinc-500">
+                    {activeFrames.length === 0
+                      ? 'Halaman ini tidak memiliki frame screen.'
+                      : 'Frame tidak ditemukan.'}
+                  </div>
+                ) : (
+                  filteredFrames.map((f) => {
+                    const checked = selectedNodeIds.has(f.figmaNodeId);
+                    return (
+                      <label
+                        key={f.figmaNodeId}
+                        className="flex items-center gap-2.5 px-3 py-2 hover:bg-zinc-50 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={importingPlan}
+                          checked={checked}
+                          onChange={(e) => {
+                            setSelectedNodeIds((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add(f.figmaNodeId);
+                              else next.delete(f.figmaNodeId);
+                              return next;
+                            });
+                          }}
+                          className="accent-zinc-900"
+                        />
+                        <span className="flex-1 min-w-0 truncate font-medium text-zinc-900">
+                          {f.name}
+                        </span>
+                        {f.scrollDirection === 'vertical' && (
+                          <span className="px-1.5 py-0.5 text-[10px] rounded bg-zinc-100 text-zinc-700 border border-zinc-200 shrink-0">
+                            Scroll
+                          </span>
+                        )}
+                        <span className="text-[11px] text-zinc-500 tabular-nums shrink-0">
+                          {f.width}×{f.height}
+                        </span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+
+              {selectedFrames.length > 100 && !importingPlan && (
+                <div className="text-[11px] text-zinc-500 tabular-nums">
+                  {selectedFrames.length} screen dipilih — impor bertahap membutuhkan ~1–2 menit.
+                </div>
+              )}
+
+              {importingPlan && importProgress && (
+                <div className="space-y-1.5 bg-zinc-50 border border-zinc-200 rounded-md p-2.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-medium text-zinc-800 tabular-nums">
+                      {importProgress.label}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        cancelImportRef.current = true;
+                      }}
+                      className="text-zinc-600 hover:text-zinc-900 underline cursor-pointer"
+                    >
+                      Batalkan
+                    </button>
+                  </div>
+                  <div className="h-1.5 w-full bg-zinc-200 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-zinc-900 transition-all duration-200"
+                      style={{ width: `${importProgress.pct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-zinc-500 tabular-nums">
+                  {selectedFrames.length}/{activeFrames.length} screen dipilih
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={importingPlan || loadingPageFrames}
+                    onClick={() => {
+                      setFigmaPlan(null);
+                      setPageFramesMap({});
+                      setRestError(null);
+                    }}
+                    className="px-3 py-1.5 rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 font-medium cursor-pointer disabled:opacity-50"
+                  >
+                    Ganti Link
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      importingPlan || loadingPageFrames || selectedFrames.length === 0
+                    }
+                    onClick={() => void handleImportSelected()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-zinc-900 text-white font-medium hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    {importingPlan && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    {importingPlan
+                      ? 'Mengimpor...'
+                      : `Impor ${selectedFrames.length} Screen`}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
       {tab === 'manual' && (

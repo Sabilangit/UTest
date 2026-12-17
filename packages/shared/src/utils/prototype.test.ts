@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   detectStartSuccessConflict,
   extractScreenId,
+  isAllowedFigmaImageUrl,
   normalizeHotspotBounds,
   parseFigmaUrl,
   screenPageUrl,
@@ -52,5 +53,20 @@ describe('Figma prototype shared helpers', () => {
     const same = detectStartSuccessConflict('screen-1', 'screen_reached', 'screen-1');
     assert.ok(same?.includes('Screen Mulai'));
     assert.equal(detectStartSuccessConflict('screen-1', 'screen_reached', 'screen-2'), null);
+  });
+
+  it('allows official Figma image URLs and rejects SSRF targets', () => {
+    assert.equal(
+      isAllowedFigmaImageUrl('https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/abc'),
+      true,
+    );
+    assert.equal(isAllowedFigmaImageUrl('https://s3-alpha-sig.figma.com/img/abc'), true);
+    assert.equal(isAllowedFigmaImageUrl('http://s3-alpha-sig.figma.com/img/abc'), false);
+    assert.equal(isAllowedFigmaImageUrl('https://localhost/img/abc'), false);
+    assert.equal(isAllowedFigmaImageUrl('https://169.254.169.254/latest/meta-data'), false);
+    assert.equal(isAllowedFigmaImageUrl('https://evil-bucket.s3.amazonaws.com/x'), false);
+    assert.equal(isAllowedFigmaImageUrl('https://figma.com.evil.com/x'), false);
+    assert.equal(isAllowedFigmaImageUrl('https://user:pass@figma.com/x'), false);
+    assert.equal(isAllowedFigmaImageUrl('https://figma.com:8443/x'), false);
   });
 });

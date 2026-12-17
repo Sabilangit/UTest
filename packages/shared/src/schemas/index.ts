@@ -338,6 +338,47 @@ export const figmaRestImportSchema = z.object({
   accessToken: z.string().min(8).max(255),
 });
 
+export const figmaImportInitSchema = z.object({
+  replaceExisting: z.boolean().optional().default(true),
+  figmaFileKey: z.string().min(1).max(120),
+  figmaFileName: z.string().max(200).nullable().optional().default(null),
+});
+
+export const figmaRenderUrlsSchema = z.object({
+  fileKey: z.string().regex(/^[A-Za-z0-9]+$/).max(120),
+  accessToken: z.string().min(8).max(255),
+  nodeIds: z.array(z.string().min(1).max(120)).min(1).max(25),
+  format: z.enum(['jpg', 'png']).optional().default('jpg'),
+  scale: z.number().min(0.5).max(2).optional().default(1),
+});
+
+export const figmaPageFramesSchema = z.object({
+  fileKey: z.string().regex(/^[A-Za-z0-9]+$/).max(120),
+  accessToken: z.string().min(8).max(255),
+  pageId: z.string().min(1).max(120),
+  preferredNodeId: z.string().max(120).nullable().optional().default(null),
+});
+
+export const figmaHotspotsChunkSchema = z.object({
+  fileKey: z.string().regex(/^[A-Za-z0-9]+$/).max(120),
+  accessToken: z.string().min(8).max(255),
+  nodeIds: z.array(z.string().min(1).max(120)).min(1).max(20),
+});
+
+export const figmaImportBatchFrameSchema = z.object({
+  figmaNodeId: z.string().min(1).max(120),
+  name: z.string().min(1).max(200),
+  orderIndex: z.number().int().min(1).max(2000),
+  width: z.number().int().min(100).max(4096),
+  height: z.number().int().min(100).max(16000),
+  scrollDirection: prototypeScrollDirectionSchema.optional().default('none'),
+  imageUrl: z.string().url().max(4000),
+});
+
+export const figmaImportBatchSchema = z.object({
+  frames: z.array(figmaImportBatchFrameSchema).min(1).max(8),
+});
+
 export const prototypeSyncInitSchema = z.object({
   replaceExisting: z.boolean().optional().default(true),
   figmaFileKey: z.string().max(120).nullable().optional().default(null),
@@ -373,4 +414,11 @@ export const prototypeSyncHotspotItemSchema = z.object({
 
 export const prototypeSyncHotspotsSchema = z.object({
   hotspots: z.array(prototypeSyncHotspotItemSchema).max(1000),
+});
+
+export const figmaImportFinalizeSchema = z.object({
+  figmaFileKey: z.string().min(1).max(120),
+  figmaFileName: z.string().max(200).nullable().optional().default(null),
+  hotspots: z.array(prototypeSyncHotspotItemSchema).max(1000),
+  finish: z.boolean().optional().default(true),
 });

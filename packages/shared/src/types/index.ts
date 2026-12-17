@@ -54,6 +54,46 @@ export interface PrototypeHotspotDto {
   overlayPosition: PrototypeOverlayPosition;
 }
 
+export interface FigmaPlanFrame {
+  figmaNodeId: string;
+  name: string;
+  width: number;
+  height: number;
+  scrollDirection: PrototypeScrollDirection;
+}
+
+export interface FigmaPlanHotspot {
+  screenFigmaNodeId: string;
+  figmaNodeId: string;
+  label: string;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  actionType: PrototypeActionType;
+  targetFigmaNodeId: string | null;
+  transitionType: PrototypeTransitionType;
+  overlayPosition: PrototypeOverlayPosition;
+}
+
+export interface FigmaPlanPage {
+  id: string;
+  name: string;
+}
+
+export interface FigmaPageFramesResult {
+  pageId: string;
+  frames: FigmaPlanFrame[];
+}
+
+export interface FigmaImportPlan {
+  fileKey: string;
+  fileName: string | null;
+  defaultPageId: string;
+  pages: FigmaPlanPage[];
+  initialPageFrames: FigmaPlanFrame[];
+}
+
 export type MissionSuccessType =
   | 'url_exact'
   | 'url_contains'

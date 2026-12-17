@@ -1,7 +1,13 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { and, asc, eq } from 'drizzle-orm';
 import {
   createHotspotSchema,
+  figmaHotspotsChunkSchema,
+  figmaImportBatchSchema,
+  figmaImportFinalizeSchema,
+  figmaImportInitSchema,
+  figmaPageFramesSchema,
+  figmaRenderUrlsSchema,
   figmaRestImportSchema,
   prototypeConfigSchema,
   reorderScreensSchema,
@@ -11,7 +17,17 @@ import {
 import { db, ensurePrototypeSchema } from '../db/index.js';
 import { prototypeHotspots, prototypeScreens, studies } from '../db/schema.js';
 import { requireAuth, type AuthVariables } from '../middleware/auth.js';
-import { FigmaImportError, importFromFigmaRestApi } from '../services/figma-importer.js';
+import {
+  FigmaImportError,
+  buildFigmaImportPlan,
+  extractFigmaHotspotsChunk,
+  fetchFigmaPageFrames,
+  fetchFigmaRenderUrls,
+  finalizeFigmaImport,
+  importFigmaScreenBatch,
+  importFromFigmaRestApi,
+  initFigmaImport,
+} from '../services/figma-importer.js';
 import {
   PROTOTYPE_SCREEN_META_COLUMNS,
   serializeHotspotRow,
@@ -291,6 +307,158 @@ prototypeRoutes.delete('/:studyId/prototype/hotspots/:hotspotId', async (c) => {
   return c.json({ ok: true });
 });
 
+function handleFigmaError(c: Context, err: unknown, fallbackMessage: string) {
+  if (err instanceof FigmaImportError) {
+    return apiError(c, err.status, err.code, err.message);
+  }
+  return apiError(c, 500, 'INTERNAL_ERROR', fallbackMessage);
+}
+
+prototypeRoutes.post('/:studyId/prototype/import/figma-plan', async (c) => {
+  await ensurePrototypeSchema();
+  const user = c.get('user');
+  const { studyId } = c.req.param();
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = figmaRestImportSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'URL Figma atau Personal Access Token tidak valid.');
+  }
+
+  try {
+    const plan = await buildFigmaImportPlan(parsed.data);
+    return c.json(plan);
+  } catch (err) {
+    return handleFigmaError(c, err, 'Gagal memuat daftar frame dari Figma.');
+  }
+});
+
+prototypeRoutes.post('/:studyId/prototype/import/figma-page-frames', async (c) => {
+  await ensurePrototypeSchema();
+  const user = c.get('user');
+  const { studyId } = c.req.param();
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = figmaPageFramesSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Permintaan daftar frame halaman tidak valid.');
+  }
+
+  try {
+    const result = await fetchFigmaPageFrames(parsed.data);
+    return c.json(result);
+  } catch (err) {
+    return handleFigmaError(c, err, 'Gagal memuat frame halaman Figma.');
+  }
+});
+
+prototypeRoutes.post('/:studyId/prototype/import/figma-hotspots', async (c) => {
+  await ensurePrototypeSchema();
+  const user = c.get('user');
+  const { studyId } = c.req.param();
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = figmaHotspotsChunkSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Permintaan ekstraksi hotspot tidak valid.');
+  }
+
+  try {
+    const result = await extractFigmaHotspotsChunk(parsed.data);
+    return c.json(result);
+  } catch (err) {
+    return handleFigmaError(c, err, 'Gagal mengekstrak hotspot dari Figma.');
+  }
+});
+
+prototypeRoutes.post('/:studyId/prototype/import/figma-render-urls', async (c) => {
+  await ensurePrototypeSchema();
+  const user = c.get('user');
+  const { studyId } = c.req.param();
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = figmaRenderUrlsSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Permintaan render URL Figma tidak valid.');
+  }
+
+  try {
+    const result = await fetchFigmaRenderUrls(parsed.data);
+    return c.json(result);
+  } catch (err) {
+    return handleFigmaError(c, err, 'Gagal merender gambar frame dari Figma.');
+  }
+});
+
+prototypeRoutes.post('/:studyId/prototype/import/figma-init', async (c) => {
+  await ensurePrototypeSchema();
+  const user = c.get('user');
+  const { studyId } = c.req.param();
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = figmaImportInitSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Payload inisialisasi impor tidak valid.');
+  }
+
+  await initFigmaImport({ studyId: study.id, ...parsed.data });
+  return c.json({ ok: true });
+});
+
+prototypeRoutes.post('/:studyId/prototype/import/figma-batch', async (c) => {
+  await ensurePrototypeSchema();
+  const user = c.get('user');
+  const { studyId } = c.req.param();
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = figmaImportBatchSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Payload batch screen tidak valid.');
+  }
+
+  try {
+    const result = await importFigmaScreenBatch({
+      studyId: study.id,
+      frames: parsed.data.frames,
+    });
+    return c.json(result);
+  } catch (err) {
+    return handleFigmaError(c, err, 'Gagal menyimpan batch screen.');
+  }
+});
+
+prototypeRoutes.post('/:studyId/prototype/import/figma-finalize', async (c) => {
+  await ensurePrototypeSchema();
+  const user = c.get('user');
+  const { studyId } = c.req.param();
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = figmaImportFinalizeSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Payload finalisasi impor tidak valid.');
+  }
+
+  const result = await finalizeFigmaImport({
+    studyId: study.id,
+    ...parsed.data,
+  });
+  return c.json(result);
+});
+
 prototypeRoutes.post('/:studyId/prototype/import/figma-rest', async (c) => {
   await ensurePrototypeSchema();
   const user = c.get('user');
@@ -312,10 +480,7 @@ prototypeRoutes.post('/:studyId/prototype/import/figma-rest', async (c) => {
     });
     return c.json(result);
   } catch (err) {
-    if (err instanceof FigmaImportError) {
-      return apiError(c, err.status, err.code, err.message);
-    }
-    return apiError(c, 500, 'INTERNAL_ERROR', 'Gagal mengimpor dari Figma REST API.');
+    return handleFigmaError(c, err, 'Gagal mengimpor dari Figma REST API.');
   }
 });
 
