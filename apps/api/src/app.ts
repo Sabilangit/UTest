@@ -6,6 +6,7 @@ import { missionRoutes } from './routes/missions.js';
 import { publicRunnerRoutes } from './routes/public-runner.js';
 import { ingestRoutes } from './routes/ingest.js';
 import { analyticsRoutes } from './routes/analytics.js';
+import { combinedExportRoutes } from './routes/combined-export.js';
 import { exportRoutes } from './routes/export.js';
 import { apiError } from './utils/api-error.js';
 
@@ -25,6 +26,7 @@ app.get('/api/health', async (c) => {
 });
 
 app.route('/api/auth', authRoutes);
+app.route('/api/studies/combined', combinedExportRoutes);
 app.route('/api/studies', studyRoutes);
 app.route('/api/studies', missionRoutes);
 app.route('/api/studies', analyticsRoutes);

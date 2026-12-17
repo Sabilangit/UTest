@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BarChart3,
   Copy,
+  FileSpreadsheet,
   FlaskConical,
   Pencil,
   Plus,
@@ -13,6 +14,7 @@ import {
 import type { StudyStatus } from '@utest/shared';
 import { apiFetch, ApiError, type AuthUser, type StudyListItem } from '../../api/client.js';
 import { AppHeader } from '../../components/AppHeader.js';
+import { CombinedReportModal } from '../../components/CombinedReportModal.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { EmptyState } from '../../components/EmptyState.js';
 import { Modal } from '../../components/Modal.js';
@@ -41,6 +43,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
 
   const [shareTarget, setShareTarget] = useState<StudyListItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StudyListItem | null>(null);
+  const [combinedOpen, setCombinedOpen] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ['studies'],
@@ -105,14 +108,26 @@ export function StudyListPage({ user }: { user: AuthUser }) {
       <main className="max-w-6xl mx-auto px-4 py-8 space-y-6">
         <div className="flex items-center justify-between gap-4">
           <h1 className="text-xl font-semibold text-zinc-900">Daftar Studi</h1>
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Buat Study
-          </button>
+          <div className="flex items-center gap-2">
+            {studies.length >= 2 && (
+              <button
+                type="button"
+                onClick={() => setCombinedOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                Gabungkan
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Buat Study
+            </button>
+          </div>
         </div>
 
         {isLoading ? (
@@ -345,6 +360,12 @@ export function StudyListPage({ user }: { user: AuthUser }) {
           onClose={() => setShareTarget(null)}
         />
       )}
+
+      <CombinedReportModal
+        open={combinedOpen}
+        studies={studies}
+        onClose={() => setCombinedOpen(false)}
+      />
     </div>
   );
 }
