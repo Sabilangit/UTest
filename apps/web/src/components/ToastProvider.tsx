@@ -47,7 +47,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {items.map((item) => (
           <div
             key={item.id}
-            className="pointer-events-auto flex items-center gap-2.5 bg-white border border-zinc-200 rounded-lg px-3.5 py-2.5 text-sm text-zinc-800 shadow-sm"
+            className="pointer-events-auto flex items-center gap-2.5 bg-white border border-zinc-200 rounded-lg px-3.5 py-2.5 text-sm text-zinc-800 shadow-sm utest-scale-in"
           >
             {item.variant === 'success' && (
               <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
@@ -62,7 +62,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={() => dismiss(item.id)}
-              className="text-zinc-400 hover:text-zinc-700 cursor-pointer"
+              className="p-0.5 rounded text-zinc-500 hover:text-zinc-900 cursor-pointer"
               aria-label="Tutup"
             >
               <X className="w-3.5 h-3.5" />

@@ -247,7 +247,7 @@ export function SusReportTables({
                   <td className="sticky left-0 z-10 bg-zinc-50 border-r border-zinc-200 px-3 py-2">
                     Rata-rata
                   </td>
-                  <td colSpan={10} className="px-3 py-2 text-zinc-400">
+                  <td colSpan={10} className="px-3 py-2 text-zinc-500">
                     —
                   </td>
                   <td className="px-3 py-2 text-center">

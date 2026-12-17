@@ -1,5 +1,6 @@
 import type { MissionSuccessType, PickerPurpose, PickerRichPayload } from '@utest/shared';
 import { generateStableSelector } from './modules/selector-gen.js';
+import { ICONS } from './ui/icons.js';
 
 interface FlowRecState {
   phase: 'ready' | 'recording' | 'confirm';
@@ -39,6 +40,7 @@ interface FlowRecState {
 
   const css = `
     * { box-sizing: border-box; font-family: Inter, system-ui, -apple-system, sans-serif; }
+    button:focus-visible { outline: 2px solid #FFFFFF; outline-offset: 2px; }
     .toolbar {
       pointer-events: auto;
       position: fixed;
@@ -267,7 +269,7 @@ interface FlowRecState {
       if (flowState.phase === 'ready') {
         toolbar.innerHTML = `
           <span class="sel-preview">Rekam Alur Task</span>
-          <button class="btn record" id="rec-start">🔴 Mulai Rekam</button>
+          <button class="btn record" id="rec-start">${ICONS.recordDot} Mulai Rekam</button>
           <button class="btn" id="btn-close">Tutup</button>
         `;
         toolbar.querySelector('#rec-start')?.addEventListener('click', () => {
@@ -292,9 +294,9 @@ interface FlowRecState {
 
       if (flowState.phase === 'recording') {
         toolbar.innerHTML = `
-          <span class="q-badge rec">● Merekam • ${flowState.visitedUrls.length} halaman</span>
+          <span class="q-badge rec">${ICONS.recordDot} Merekam • ${flowState.visitedUrls.length} halaman</span>
           <span class="sel-preview">${escapeHtml(window.location.pathname)}</span>
-          <button class="btn primary" id="rec-stop">⏹ Selesai & Pilih Target</button>
+          <button class="btn primary" id="rec-stop">${ICONS.squareStop} Selesai & Pilih Target</button>
           <button class="btn" id="btn-close">Batal</button>
         `;
         toolbar.querySelector('#rec-stop')?.addEventListener('click', () => {
@@ -339,7 +341,7 @@ interface FlowRecState {
             ? `<button class="btn ${flowState.chosenMode === 'click_text' ? 'active' : ''}" id="mode-text">Teks Terakhir</button>`
             : ''
         }
-        <button class="btn ${flowState.chosenMode === 'custom_element' ? 'active' : ''}" id="mode-pick-el">🎯 Pilih Elemen</button>
+        <button class="btn ${flowState.chosenMode === 'custom_element' ? 'active' : ''}" id="mode-pick-el">${ICONS.crosshair} Pilih Elemen</button>
         <span class="sel-preview">${escapeHtml(statusMessage || inferredTarget || '(pilih target)')}</span>
         <button class="btn primary" id="rec-send">Kirim Alur ke UTest</button>
         <button class="btn" id="btn-close">Tutup</button>
@@ -408,7 +410,7 @@ interface FlowRecState {
     if (purpose === 'start_url') {
       toolbar.innerHTML = `
         <span class="sel-preview">${escapeHtml(statusMessage || window.location.pathname)}</span>
-        <button class="btn primary" id="btn-use-url">✓ Pakai URL Ini</button>
+        <button class="btn primary" id="btn-use-url">${ICONS.check} Pakai URL Ini</button>
         <button class="btn" id="btn-close">Tutup</button>
       `;
       toolbar.querySelector('#btn-use-url')?.addEventListener('click', () => {
@@ -466,8 +468,8 @@ interface FlowRecState {
 
     if (purpose === 'guardrail_selector') {
       toolbar.innerHTML = `
-        <button class="btn ${pickMode ? 'active' : ''}" id="mode-pick">🎯 Pilih</button>
-        <button class="btn ${!pickMode ? 'active' : ''}" id="mode-nav">🧭 Navigasi</button>
+        <button class="btn ${pickMode ? 'active' : ''}" id="mode-pick">${ICONS.crosshair} Pilih</button>
+        <button class="btn ${!pickMode ? 'active' : ''}" id="mode-nav">${ICONS.compass} Navigasi</button>
         <span class="q-badge ok">${multiSelectors.length} dipilih</span>
         <span class="sel-preview">${escapeHtml(statusMessage || pickedSelector || 'Klik elemen jebakan/izin...')}</span>
         ${multiSelectors.length > 0 ? `<button class="btn" id="btn-undo-sel">Hapus Terakhir</button>` : ''}
@@ -513,19 +515,21 @@ interface FlowRecState {
     const displayVal = useTextMode ? pickedText : pickedSelector;
 
     toolbar.innerHTML = `
-      <button class="btn ${pickMode ? 'active' : ''}" id="mode-pick">🎯 Pilih</button>
-      <button class="btn ${!pickMode ? 'active' : ''}" id="mode-nav">🧭 Navigasi</button>
+      <button class="btn ${pickMode ? 'active' : ''}" id="mode-pick">${ICONS.crosshair} Pilih</button>
+      <button class="btn ${!pickMode ? 'active' : ''}" id="mode-nav">${ICONS.compass} Navigasi</button>
       <span class="sel-preview">${escapeHtml(statusMessage || displayVal || 'Arahkan ke elemen...')}</span>
       ${
         !useTextMode && pickedSelector
           ? `<span class="q-badge ${matchCount === 1 ? 'ok' : 'warn'}">${
-              matchCount === 1 ? '✓ 1 elemen' : `⚠ ${matchCount} elemen`
+              matchCount === 1
+                ? `${ICONS.check} 1 elemen`
+                : `${ICONS.alertTriangle} ${matchCount} elemen`
             }</span>`
           : ''
       }
       ${
         selectedEl && selectedEl.parentElement && selectedEl.parentElement !== document.documentElement
-          ? `<button class="btn" id="btn-parent">↑ Parent</button>`
+          ? `<button class="btn" id="btn-parent">${ICONS.arrowUp} Parent</button>`
           : ''
       }
       ${

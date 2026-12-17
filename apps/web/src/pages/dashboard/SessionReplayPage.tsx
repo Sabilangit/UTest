@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Trash2 } from 'lucide-react';
 import { apiFetch, type AuthUser } from '../../api/client.js';
 import { AppHeader } from '../../components/AppHeader.js';
+import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { ReplayViewer, type TimelineMarker } from '../../components/ReplayViewer.js';
 import { BuilderSkeleton } from '../../components/Skeletons.js';
 import { useToast } from '../../components/ToastProvider.js';
@@ -33,6 +35,7 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ['session-replay', studyId, sessionId],
@@ -67,10 +70,11 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
       <AppHeader user={user} />
 
       <div className="bg-white border-b border-zinc-200">
-        <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+        <div className="max-w-6xl mx-auto px-4 min-h-14 py-2 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <Link
               to={`/studies/${studyId}/analytics`}
+              aria-label="Kembali ke analitik"
               className="p-1.5 rounded-md border border-zinc-200 text-zinc-600 hover:bg-zinc-50"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -88,11 +92,7 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
 
           <button
             type="button"
-            onClick={() => {
-              if (window.confirm(`Hapus sesi ${data.session.participantCode}?`)) {
-                deleteMutation.mutate();
-              }
-            }}
+            onClick={() => setConfirmDeleteOpen(true)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -126,6 +126,14 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
           </div>
         </div>
       </main>
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title="Hapus Sesi Responden"
+        message={`Rekaman dan hasil task untuk ${data.session.participantCode} akan dihapus permanen.`}
+        loading={deleteMutation.isPending}
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => deleteMutation.mutate()}
+      />
     </div>
   );
 }

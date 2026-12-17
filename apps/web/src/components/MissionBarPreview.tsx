@@ -243,7 +243,7 @@ export function MissionBarPreview({
 
               <button
                 type="button"
-                className="ml-auto text-xs text-zinc-400 hover:text-zinc-700 cursor-default"
+                className="ml-auto text-xs text-zinc-500 hover:text-zinc-800 cursor-default"
               >
                 Lewati
               </button>
@@ -283,7 +283,7 @@ export function MissionBarPreview({
                     ) : (
                       <>
                         {demoAccountEmail || '—'}
-                        <Copy className="w-3 h-3 text-zinc-400" />
+                        <Copy className="w-3 h-3 text-zinc-500" />
                       </>
                     )}
                   </button>
@@ -305,7 +305,7 @@ export function MissionBarPreview({
                     ) : (
                       <>
                         {demoAccountPassword || '—'}
-                        <Copy className="w-3 h-3 text-zinc-400" />
+                        <Copy className="w-3 h-3 text-zinc-500" />
                       </>
                     )}
                   </button>

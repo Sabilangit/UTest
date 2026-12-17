@@ -5,6 +5,7 @@ import {
   type HintSource,
 } from '@utest/shared';
 import type { RunnerDemoAccount, RunnerMission } from '../modules/types.js';
+import { ICONS } from './icons.js';
 import { SpotlightOverlay } from './spotlight.js';
 
 export interface MissionBarCallbacks {
@@ -100,6 +101,17 @@ export class MissionBarUI {
   private injectStyles() {
     const css = `
       * { box-sizing: border-box; font-family: Inter, system-ui, -apple-system, sans-serif; }
+      button:focus-visible, textarea:focus-visible {
+        outline: 2px solid #18181B;
+        outline-offset: 2px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
       .wrap {
         position: fixed;
         bottom: 20px;
@@ -445,11 +457,12 @@ export class MissionBarUI {
       .btn-link {
         background: none;
         border: none;
-        color: #71717A;
+        color: #52525B;
         font-size: 12px;
         cursor: pointer;
         padding: 4px;
       }
+      .btn-link:hover { color: #18181B; }
       .btn-link.danger { color: #BE123C; font-weight: 500; }
 
       .success-flash {
@@ -737,7 +750,7 @@ export class MissionBarUI {
         const isCopied = this.copiedKey === key;
         const safeVal = this.escapeHtml(tok.value);
         return `<button type="button" class="copy-chip ${isCopied ? 'copied' : ''}" data-copy-val="${safeVal}" data-copy-key="${key}">${
-          isCopied ? '✓ Tersalin' : `${safeVal} ⧉`
+          isCopied ? `${ICONS.check} Tersalin` : `${safeVal} ${ICONS.copy}`
         }</button>`;
       })
       .join('');
@@ -866,8 +879,8 @@ export class MissionBarUI {
       pill.className = 'pill';
       const isMobile = window.innerWidth < 640;
       const shortInstr = this.mission.instruction.replace(/`/g, '').slice(0, 42);
-      pill.textContent = isMobile
-        ? `Task ${this.mission.orderIndex}/${this.totalMissions} • ${shortInstr} ▲`
+      pill.innerHTML = isMobile
+        ? `<span>Task ${this.mission.orderIndex}/${this.totalMissions} • ${this.escapeHtml(shortInstr)}</span> ${ICONS.chevronUp}`
         : `Task ${this.mission.orderIndex}/${this.totalMissions} • Buka`;
       pill.addEventListener('click', () => {
         this.minimized = false;
@@ -881,7 +894,7 @@ export class MissionBarUI {
     if (this.toastMessage) {
       const toastEl = document.createElement('div');
       toastEl.className = 'toast';
-      toastEl.textContent = `⚠ ${this.toastMessage}`;
+      toastEl.innerHTML = `${ICONS.alertTriangle} <span>${this.escapeHtml(this.toastMessage)}</span>`;
       wrap.appendChild(toastEl);
     }
 
@@ -889,7 +902,7 @@ export class MissionBarUI {
     card.className = `card ${this.shakeActive ? 'shake' : ''}`;
 
     if (this.successFeedbackVisible) {
-      card.innerHTML = `<div class="success-flash">✓ Task Selesai!</div>`;
+      card.innerHTML = `<div class="success-flash">${ICONS.check} Task Selesai!</div>`;
       wrap.appendChild(card);
       this.shadow.appendChild(wrap);
       return;
@@ -899,7 +912,7 @@ export class MissionBarUI {
       card.innerHTML = `
         <div class="preview-banner"><span>MODE PREVIEW</span><button type="button" class="preview-exit" id="utest-exit-preview">Tutup</button></div>
         <div class="single-done">
-          <div class="single-done-title">✓ Uji Task Selesai</div>
+          <div class="single-done-title">${ICONS.check} Uji Task Selesai</div>
           <div class="single-done-actions">
             <button type="button" class="btn-secondary" id="utest-restart-preview">Ulangi</button>
             <button type="button" class="btn-primary" id="utest-close-single">Tutup</button>
@@ -961,18 +974,18 @@ export class MissionBarUI {
         <div class="header-actions">
           ${
             showResetBtn
-              ? `<button type="button" class="icon-btn" id="utest-reset-btn" title="Kembali ke Awal Task">↺</button>`
+              ? `<button type="button" class="icon-btn" id="utest-reset-btn" title="Kembali ke Awal Task" aria-label="Kembali ke Awal Task">${ICONS.rotateCcw}</button>`
               : ''
           }
           ${
             this.demoAccount.enabled
-              ? `<button type="button" class="icon-btn" id="utest-demo-btn" title="Akun Demo">🔑</button>`
+              ? `<button type="button" class="icon-btn" id="utest-demo-btn" title="Akun Demo" aria-label="Akun Demo">${ICONS.key}</button>`
               : ''
           }
-          <button type="button" class="icon-btn dock-toggle" id="utest-dock-btn" title="Pindah sudut">${
-            this.dockCorner === 'bottom-right' ? '↙' : '↘'
+          <button type="button" class="icon-btn dock-toggle" id="utest-dock-btn" title="Pindah sudut" aria-label="Pindah sudut">${
+            this.dockCorner === 'bottom-right' ? ICONS.arrowDownLeft : ICONS.arrowDownRight
           }</button>
-          <button type="button" class="icon-btn" id="utest-min-btn" title="Kecilkan">—</button>
+          <button type="button" class="icon-btn" id="utest-min-btn" title="Kecilkan" aria-label="Kecilkan panel">${ICONS.minus}</button>
         </div>
       </div>
 
@@ -983,7 +996,7 @@ export class MissionBarUI {
           <div class="ctx-head">
             <span class="ctx-label">Konteks Awal</span>
             <button type="button" class="ctx-toggle" id="utest-ctx-toggle">${
-              ctxOpen ? 'Tutup ▲' : 'Buka ▼'
+              ctxOpen ? `Tutup ${ICONS.chevronUp}` : `Buka ${ICONS.chevronDown}`
             }</button>
           </div>
           ${ctxOpen ? `<div class="ctx-body">${this.renderRichText(m.contextText, 'ctx')}</div>` : ''}
@@ -999,7 +1012,7 @@ export class MissionBarUI {
           this.briefingPending
             ? `
           <div class="footer">
-            <span style="font-size:11.5px;color:#71717A;">Baca skenario dulu, lalu mulai.</span>
+            <span style="font-size:11.5px;color:#52525B;">Baca skenario dulu, lalu mulai.</span>
             <button type="button" class="btn-primary" id="utest-start-briefing">Mulai Task</button>
           </div>
         `
@@ -1011,7 +1024,7 @@ export class MissionBarUI {
               ${cfg.checkpoints
                 .map((cp) => {
                   const done = completedCheckpoints.some((c) => c.id === cp.id);
-                  return `<div class="cp-item ${done ? 'done' : ''}"><span>${done ? '✓' : '○'}</span><span>${this.escapeHtml(cp.label)}</span></div>`;
+                  return `<div class="cp-item ${done ? 'done' : ''}"><span>${done ? ICONS.check : '○'}</span><span>${this.escapeHtml(cp.label)}</span></div>`;
                 })
                 .join('')}
             </div>
@@ -1024,7 +1037,7 @@ export class MissionBarUI {
               ? `
             <div class="offpath">
               <span>Di luar halaman tugas</span>
-              <button type="button" class="btn-return" id="utest-return-btn">↩ Kembali</button>
+              <button type="button" class="btn-return" id="utest-return-btn">${ICONS.cornerUpLeft} Kembali</button>
             </div>
           `
               : ''
@@ -1035,7 +1048,7 @@ export class MissionBarUI {
               ? `
             <div class="idle-offer">
               <span>Butuh petunjuk?</span>
-              <button type="button" class="btn-return" id="utest-idle-hint-btn">💡 Lihat Petunjuk</button>
+              <button type="button" class="btn-return" id="utest-idle-hint-btn">${ICONS.lightbulb} Lihat Petunjuk</button>
             </div>
           `
               : ''
@@ -1049,7 +1062,7 @@ export class MissionBarUI {
               <span>${this.escapeHtml(m.hintText || 'Perhatikan tombol atau menu utama di halaman ini.')}</span>
               ${
                 canVisualHint
-                  ? `<div class="hint-spot-row"><button type="button" class="btn-spot" id="utest-spot-btn">🎯 Tunjukkan Lokasi</button>${
+                  ? `<div class="hint-spot-row"><button type="button" class="btn-spot" id="utest-spot-btn">${ICONS.crosshair} Tunjukkan Lokasi</button>${
                       this.spotlightError
                         ? `<span class="spot-err">${this.escapeHtml(this.spotlightError)}</span>`
                         : ''
@@ -1066,8 +1079,8 @@ export class MissionBarUI {
               ? `
             <div class="demo-box">
               ${this.demoAccount.note ? `<div class="demo-note">${this.escapeHtml(this.demoAccount.note)}</div>` : ''}
-              <div class="demo-row"><span>Email</span><button type="button" class="demo-copy ${this.copiedKey === 'demo-email' ? 'copied' : ''}" id="utest-copy-email">${this.copiedKey === 'demo-email' ? '✓ Tersalin' : this.escapeHtml(this.demoAccount.email)}</button></div>
-              <div class="demo-row"><span>Password</span><button type="button" class="demo-copy ${this.copiedKey === 'demo-pass' ? 'copied' : ''}" id="utest-copy-pass">${this.copiedKey === 'demo-pass' ? '✓ Tersalin' : this.escapeHtml(this.demoAccount.password)}</button></div>
+              <div class="demo-row"><span>Email</span><button type="button" class="demo-copy ${this.copiedKey === 'demo-email' ? 'copied' : ''}" id="utest-copy-email">${this.copiedKey === 'demo-email' ? `${ICONS.check} Tersalin` : this.escapeHtml(this.demoAccount.email)}</button></div>
+              <div class="demo-row"><span>Password</span><button type="button" class="demo-copy ${this.copiedKey === 'demo-pass' ? 'copied' : ''}" id="utest-copy-pass">${this.copiedKey === 'demo-pass' ? `${ICONS.check} Tersalin` : this.escapeHtml(this.demoAccount.password)}</button></div>
               <div class="demo-row" style="margin-top:2px;">
                 <span class="demo-note">${this.escapeHtml(this.autoFillStatus)}</span>
                 <button type="button" class="btn-secondary" id="utest-autofill-btn" style="padding:3px 8px;font-size:11px;">Isi Otomatis</button>
@@ -1086,7 +1099,7 @@ export class MissionBarUI {
               }
               ${
                 hasHint
-                  ? `<button type="button" class="btn-secondary" id="utest-hint-btn">💡 Petunjuk</button>`
+                  ? `<button type="button" class="btn-secondary" id="utest-hint-btn">${ICONS.lightbulb} Petunjuk</button>`
                   : ''
               }
             </div>

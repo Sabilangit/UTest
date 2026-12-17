@@ -42,6 +42,7 @@ import {
 } from '../../api/client.js';
 import { AppHeader } from '../../components/AppHeader.js';
 import { CollapsibleSection } from '../../components/CollapsibleSection.js';
+import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { GuardrailEditor } from '../../components/GuardrailEditor.js';
 import { MissionBarPreview } from '../../components/MissionBarPreview.js';
 import { PreFlightModal } from '../../components/PreFlightModal.js';
@@ -87,6 +88,26 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
   const [preFlightOpen, setPreFlightOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
+  const [confirmDeleteMissionOpen, setConfirmDeleteMissionOpen] = useState(false);
+  const presetMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!presetMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (presetMenuRef.current && !presetMenuRef.current.contains(e.target as Node)) {
+        setPresetMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPresetMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [presetMenuOpen]);
 
   // Local editable drafts
   const [studyDraft, setStudyDraft] = useState<StudyDetail | null>(null);
@@ -620,6 +641,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
           <div className="flex items-center gap-3 min-w-0">
             <Link
               to="/studies"
+              aria-label="Kembali ke daftar studi"
               className="p-1.5 rounded-md border border-zinc-200 text-zinc-600 hover:bg-zinc-50"
               title="Kembali"
             >
@@ -631,7 +653,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
             >
               {badge.label}
             </span>
-            <span className="text-xs text-zinc-400 hidden md:inline shrink-0">
+            <span className="text-xs text-zinc-500 hidden md:inline shrink-0">
               {anyDirty ? 'Belum disimpan' : 'Tersimpan'}
             </span>
           </div>
@@ -842,13 +864,14 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                     />
                     <button
                       type="button"
+                      aria-label={`Hapus field ${field.label}`}
                       onClick={() => {
                         updateStudyField(
                           'profileFields',
                           studyDraft.profileFields.filter((_, i) => i !== idx),
                         );
                       }}
-                      className="sm:col-span-1 p-1.5 text-zinc-400 hover:text-rose-700 cursor-pointer"
+                      className="sm:col-span-1 p-1.5 text-zinc-500 hover:text-rose-700 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -1055,8 +1078,9 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                               type="button"
                               onClick={() => moveMission(idx, -1)}
                               disabled={idx === 0}
-                              className="p-0.5 opacity-70 hover:opacity-100 disabled:opacity-30 cursor-pointer"
+                              className="p-0.5 opacity-80 hover:opacity-100 disabled:opacity-30 cursor-pointer"
                               title="Geser naik"
+                              aria-label="Geser task naik"
                             >
                               <ArrowUp className="w-3 h-3" />
                             </button>
@@ -1064,8 +1088,9 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                               type="button"
                               onClick={() => moveMission(idx, 1)}
                               disabled={idx === studyDraft.missions.length - 1}
-                              className="p-0.5 opacity-70 hover:opacity-100 disabled:opacity-30 cursor-pointer"
+                              className="p-0.5 opacity-80 hover:opacity-100 disabled:opacity-30 cursor-pointer"
                               title="Geser turun"
+                              aria-label="Geser task turun"
                             >
                               <ArrowDown className="w-3 h-3" />
                             </button>
@@ -1084,9 +1109,10 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                     Tambah Task
                   </button>
 
-                  <div className="relative">
+                  <div ref={presetMenuRef} className="relative">
                     <button
                       type="button"
+                      aria-expanded={presetMenuOpen}
                       onClick={() => setPresetMenuOpen((v) => !v)}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
                     >
@@ -1094,7 +1120,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                       <ChevronDown className="w-3 h-3" />
                     </button>
                     {presetMenuOpen && (
-                      <div className="absolute left-0 mt-1 w-52 bg-white border border-zinc-200 rounded-md py-1 z-20 shadow-sm">
+                      <div className="absolute left-0 mt-1 w-52 bg-white border border-zinc-200 rounded-md py-1 z-20 shadow-sm utest-scale-in">
                         {TASK_PRESETS.map((preset) => (
                           <button
                             key={preset.id}
@@ -1146,12 +1172,8 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              if (window.confirm(`Hapus "${missionDraft.title}"?`)) {
-                                deleteMissionMutation.mutate(missionDraft.id);
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-rose-700 cursor-pointer"
+                            onClick={() => setConfirmDeleteMissionOpen(true)}
+                            className="inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-rose-700 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             Hapus
@@ -1474,18 +1496,20 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                       onClick={() => startVisualPicker('checkpoint_target', cp.id)}
                                       className="p-1 rounded border border-zinc-200 hover:bg-zinc-50 cursor-pointer shrink-0"
                                       title="Pilih di Web"
+                                      aria-label={`Pilih target checkpoint ${cp.label}`}
                                     >
                                       <Crosshair className="w-3 h-3" />
                                     </button>
                                   </div>
                                   <button
                                     type="button"
+                                    aria-label={`Hapus checkpoint ${cp.label}`}
                                     onClick={() =>
                                       updateCfg({
                                         checkpoints: cfg.checkpoints.filter((_, i) => i !== cpIdx),
                                       })
                                     }
-                                    className="sm:col-span-1 p-1 text-zinc-400 hover:text-rose-700 cursor-pointer"
+                                    className="sm:col-span-1 p-1 text-zinc-500 hover:text-rose-700 cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
@@ -1629,11 +1653,12 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                       </select>
                       <button
                         type="button"
+                        aria-label={`Hapus pertanyaan ${idx + 1}`}
                         onClick={() => {
                           setQuestionsDraft(questionsDraft.filter((_, i) => i !== idx));
                           setQuestionsDirty(true);
                         }}
-                        className="ml-auto text-zinc-400 hover:text-rose-700 cursor-pointer"
+                        className="ml-auto p-1 text-zinc-500 hover:text-rose-700 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1724,9 +1749,9 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
 
       {/* Unsaved Changes Floating Bar */}
       {anyDirty && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 bg-zinc-900 text-white rounded-lg px-4 py-2.5 flex items-center gap-4 text-xs shadow-sm">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] sm:w-auto justify-between bg-zinc-900 text-white rounded-lg px-4 py-2.5 flex items-center gap-4 text-xs shadow-sm utest-scale-in">
           <span>Ada perubahan belum disimpan</span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={handleDiscardAll}
@@ -1745,6 +1770,20 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmDeleteMissionOpen}
+        title="Hapus Task"
+        message={`Task "${missionDraft?.title ?? ''}" akan dihapus dari studi ini.`}
+        loading={deleteMissionMutation.isPending}
+        onCancel={() => setConfirmDeleteMissionOpen(false)}
+        onConfirm={() => {
+          if (missionDraft) {
+            deleteMissionMutation.mutate(missionDraft.id);
+            setConfirmDeleteMissionOpen(false);
+          }
+        }}
+      />
 
       <PreFlightModal
         open={preFlightOpen}

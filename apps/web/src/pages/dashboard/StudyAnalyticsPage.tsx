@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  ChevronDown,
   Download,
   FileSpreadsheet,
   Pencil,
@@ -14,6 +15,7 @@ import {
 import type { SusInterpretation } from '@utest/shared';
 import { apiFetch, type AuthUser } from '../../api/client.js';
 import { AppHeader } from '../../components/AppHeader.js';
+import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { HeatmapCanvas } from '../../components/HeatmapCanvas.js';
 import { NarrativeCard } from '../../components/NarrativeCard.js';
 import { ShareKitModal } from '../../components/ShareKitModal.js';
@@ -77,6 +79,27 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
 
   const [tab, setTab] = useState<'overview' | 'tasks' | 'sus' | 'heatmap' | 'replay'>('overview');
   const [shareOpen, setShareOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [deleteSessionTarget, setDeleteSessionTarget] = useState<SessionListItem | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExportOpen(false);
+    };
+    window.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [exportOpen]);
 
   const overviewQuery = useQuery({
     queryKey: ['analytics', studyId],
@@ -103,6 +126,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
       queryClient.invalidateQueries({ queryKey: ['analytics', studyId] });
       queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
       queryClient.invalidateQueries({ queryKey: ['study-sessions', studyId] });
+      setDeleteSessionTarget(null);
       toast('Sesi responden dihapus');
     },
     onError: () => toast('Gagal menghapus sesi', 'error'),
@@ -125,10 +149,11 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
       <AppHeader user={user} />
 
       <div className="bg-white border-b border-zinc-200">
-        <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+        <div className="max-w-6xl mx-auto px-4 min-h-14 py-2 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <Link
               to="/studies"
+              aria-label="Kembali ke daftar studi"
               className="p-1.5 rounded-md border border-zinc-200 text-zinc-600 hover:bg-zinc-50"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -136,28 +161,47 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
             <h1 className="text-sm font-semibold text-zinc-900 truncate">{study.title}</h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-            <Link
-              to={`/studies/${studyId}/report-print`}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              Cetak PDF
-            </Link>
-            <a
-              href={`/api/studies/${studyId}/export.xlsx`}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              Excel (.xlsx)
-            </a>
-            <a
-              href={`/api/studies/${studyId}/export.csv?type=all`}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
-            >
-              <Download className="w-3.5 h-3.5" />
-              CSV
-            </a>
+          <div className="flex items-center gap-2 shrink-0">
+            <div ref={exportMenuRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={exportOpen}
+                onClick={() => setExportOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Ekspor
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+              {exportOpen && (
+                <div className="absolute right-0 mt-1.5 w-44 bg-white border border-zinc-200 rounded-md py-1 z-30 shadow-sm utest-scale-in">
+                  <Link
+                    to={`/studies/${studyId}/report-print`}
+                    onClick={() => setExportOpen(false)}
+                    className="flex items-center gap-2 px-3 py-2 text-xs text-zinc-700 hover:bg-zinc-50"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-zinc-500" />
+                    Cetak PDF
+                  </Link>
+                  <a
+                    href={`/api/studies/${studyId}/export.xlsx`}
+                    onClick={() => setExportOpen(false)}
+                    className="flex items-center gap-2 px-3 py-2 text-xs text-zinc-700 hover:bg-zinc-50"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-zinc-500" />
+                    Excel (.xlsx)
+                  </a>
+                  <a
+                    href={`/api/studies/${studyId}/export.csv?type=all`}
+                    onClick={() => setExportOpen(false)}
+                    className="flex items-center gap-2 px-3 py-2 text-xs text-zinc-700 hover:bg-zinc-50"
+                  >
+                    <Download className="w-3.5 h-3.5 text-zinc-500" />
+                    CSV Lengkap
+                  </a>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => setShareOpen(true)}
@@ -228,15 +272,25 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               </div>
               <div className="bg-white border border-zinc-200 rounded-lg p-4">
                 <div className="text-xs text-zinc-500">Skor SUS</div>
-                <div className="text-2xl font-semibold text-zinc-900 tabular-nums mt-1">
-                  {analytics.avgSusScore !== null ? analytics.avgSusScore.toFixed(1) : '—'}
+                <div className="flex items-baseline gap-2 mt-1">
+                  <span className="text-2xl font-semibold text-zinc-900 tabular-nums">
+                    {analytics.avgSusScore !== null ? analytics.avgSusScore.toFixed(1) : '—'}
+                  </span>
+                  {analytics.avgSusScore !== null && analytics.susInterpretation && (
+                    <span
+                      className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                        analytics.avgSusScore >= 68
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : analytics.avgSusScore >= 50
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                            : 'bg-rose-50 text-rose-700 border-rose-200'
+                      }`}
+                    >
+                      Grade {analytics.susInterpretation.grade} •{' '}
+                      {analytics.susInterpretation.adjective}
+                    </span>
+                  )}
                 </div>
-                {analytics.susInterpretation && (
-                  <div className="text-xs text-zinc-500 mt-0.5">
-                    Grade {analytics.susInterpretation.grade} •{' '}
-                    {analytics.susInterpretation.adjective}
-                  </div>
-                )}
               </div>
             </div>
 
@@ -355,11 +409,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                         </Link>
                         <button
                           type="button"
-                          onClick={() => {
-                            if (window.confirm(`Hapus sesi ${s.participantCode}?`)) {
-                              deleteSessionMutation.mutate(s.id);
-                            }
-                          }}
+                          onClick={() => setDeleteSessionTarget(s)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-zinc-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" />
@@ -374,6 +424,17 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
           </div>
         )}
       </main>
+
+      <ConfirmDialog
+        open={Boolean(deleteSessionTarget)}
+        title="Hapus Sesi Responden"
+        message={`Rekaman dan hasil task untuk ${deleteSessionTarget?.participantCode ?? ''} akan dihapus permanen.`}
+        loading={deleteSessionMutation.isPending}
+        onCancel={() => setDeleteSessionTarget(null)}
+        onConfirm={() => {
+          if (deleteSessionTarget) deleteSessionMutation.mutate(deleteSessionTarget.id);
+        }}
+      />
 
       <ShareKitModal
         open={shareOpen}
