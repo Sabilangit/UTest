@@ -234,6 +234,10 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded={open}
+            aria-controls="command-palette-list"
+            aria-activedescendant={filtered[activeIdx] ? `cmd-opt-${activeIdx}` : undefined}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -256,12 +260,12 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             placeholder="Cari studi atau lompat ke halaman..."
             className="w-full text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none bg-transparent"
           />
-          <kbd className="px-1.5 py-0.5 text-[10px] font-mono bg-zinc-100 border border-zinc-200 rounded text-zinc-500 shrink-0">
+          <kbd className="px-1.5 py-0.5 text-[11px] font-mono bg-zinc-100 border border-zinc-200 rounded text-zinc-500 shrink-0">
             Esc
           </kbd>
         </div>
 
-        <div className="max-h-[56vh] overflow-y-auto py-2">
+        <div id="command-palette-list" role="listbox" className="max-h-[56vh] overflow-y-auto py-2">
           {filtered.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-zinc-500">
               Tidak ada hasil yang cocok.
@@ -269,7 +273,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           ) : (
             groups.map((grp) => (
               <div key={grp.name} className="mb-1.5 last:mb-0">
-                <div className="px-3.5 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
+                <div className="px-3.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                   {grp.name}
                 </div>
                 {grp.items.map((item) => {
@@ -280,7 +284,10 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                   return (
                     <button
                       key={item.id}
+                      id={`cmd-opt-${idx}`}
                       type="button"
+                      role="option"
+                      aria-selected={selected}
                       onMouseEnter={() => setActiveIdx(idx)}
                       onClick={() => runAction(item)}
                       className={`w-full px-3.5 py-2 flex items-center justify-between gap-3 text-left text-xs transition-colors cursor-pointer ${
@@ -299,7 +306,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                       {item.hint && (
                         <span
                           className={`text-[11px] truncate max-w-[180px] tabular-nums shrink-0 ${
-                            selected ? 'text-zinc-300' : 'text-zinc-400'
+                            selected ? 'text-zinc-300' : 'text-zinc-500'
                           }`}
                         >
                           {item.hint}

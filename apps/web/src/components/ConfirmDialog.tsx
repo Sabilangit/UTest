@@ -1,4 +1,5 @@
 import { Modal } from './Modal.js';
+import { Button } from './ui/index.js';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -27,26 +28,17 @@ export function ConfirmDialog({
     <Modal open={open} title={title} onClose={onCancel} maxWidthClass="max-w-sm">
       <p className="text-sm text-zinc-600 leading-relaxed">{message}</p>
       <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100">
-        <button
-          type="button"
-          onClick={onCancel}
-          disabled={loading}
-          className="px-3.5 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-        >
+        <Button variant="secondary" size="sm" onClick={onCancel} disabled={loading}>
           {cancelLabel}
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant={destructive ? 'destructive' : 'primary'}
+          size="sm"
+          loading={loading}
           onClick={onConfirm}
-          disabled={loading}
-          className={`px-4 py-2 text-xs font-medium rounded-md text-white disabled:opacity-50 cursor-pointer ${
-            destructive
-              ? 'bg-rose-600 hover:bg-rose-700'
-              : 'bg-zinc-900 hover:bg-zinc-800'
-          }`}
         >
           {loading ? 'Memproses...' : confirmLabel}
-        </button>
+        </Button>
       </div>
     </Modal>
   );

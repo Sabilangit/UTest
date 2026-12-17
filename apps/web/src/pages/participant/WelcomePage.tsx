@@ -156,15 +156,15 @@ export function WelcomePage() {
 
           {!blocked && (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div className="flex items-center gap-2 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-2 text-[11.5px] text-zinc-700">
+              <div className="flex items-center gap-2 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-2 text-[11px] text-zinc-700">
                 <Compass className="w-3.5 h-3.5 text-zinc-500 shrink-0" aria-hidden="true" />
                 <span>Panel panduan bisa digeser & diringkas</span>
               </div>
-              <div className="flex items-center gap-2 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-2 text-[11.5px] text-zinc-700">
+              <div className="flex items-center gap-2 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-2 text-[11px] text-zinc-700">
                 <ShieldCheck className="w-3.5 h-3.5 text-zinc-500 shrink-0" aria-hidden="true" />
                 <span>Tidak ada jawaban salah</span>
               </div>
-              <div className="flex items-center gap-2 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-2 text-[11.5px] text-zinc-700">
+              <div className="flex items-center gap-2 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-2 text-[11px] text-zinc-700">
                 <SkipForward className="w-3.5 h-3.5 text-zinc-500 shrink-0" aria-hidden="true" />
                 <span>Bisa dilewati jika buntu</span>
               </div>

@@ -1,0 +1,310 @@
+import { useId } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import {
+  formatThankYouMessage,
+  parseThankYouMessage,
+  type ProfileFieldDef,
+} from '@utest/shared';
+import type { StudyDetail } from '../../api/client.js';
+import { CollapsibleSection } from '../CollapsibleSection.js';
+import { Button, Input, Select, Switch, Textarea } from '../ui/index.js';
+
+interface StudyOptionalSettingsProps {
+  studyDraft: StudyDetail;
+  onUpdateField: <K extends keyof StudyDetail>(key: K, val: StudyDetail[K]) => void;
+  onAddProfileField: () => void;
+}
+
+export function StudyOptionalSettings({
+  studyDraft,
+  onUpdateField,
+  onAddProfileField,
+}: StudyOptionalSettingsProps) {
+  const uid = useId();
+  const parsedTy = parseThankYouMessage(studyDraft.thankYouMessage);
+
+  return (
+    <>
+      <CollapsibleSection
+        title="Profil Responden"
+        badge={studyDraft.profileFields.length > 0 ? 'Aktif' : 'Opsional'}
+        badgeVariant={studyDraft.profileFields.length > 0 ? 'active' : 'optional'}
+      >
+        <div className="space-y-3">
+          {studyDraft.profileFields.map((field, idx) => (
+            <div
+              key={field.id}
+              className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center border border-zinc-200 rounded-md p-2.5"
+            >
+              <Input
+                type="text"
+                controlSize="sm"
+                aria-label={`Label field profil ${idx + 1}`}
+                value={field.label}
+                onChange={(e) => {
+                  const next = [...studyDraft.profileFields];
+                  next[idx] = { ...field, label: e.target.value };
+                  onUpdateField('profileFields', next);
+                }}
+                placeholder="Label field"
+                className="sm:col-span-5"
+              />
+              <Select
+                controlSize="sm"
+                aria-label={`Tipe field profil ${idx + 1}`}
+                value={field.fieldType}
+                onChange={(e) => {
+                  const next = [...studyDraft.profileFields];
+                  next[idx] = {
+                    ...field,
+                    fieldType: e.target.value as ProfileFieldDef['fieldType'],
+                  };
+                  onUpdateField('profileFields', next);
+                }}
+                className="sm:col-span-3"
+              >
+                <option value="text">Teks</option>
+                <option value="select">Pilihan</option>
+                <option value="number">Angka</option>
+              </Select>
+              <Input
+                type="text"
+                controlSize="sm"
+                aria-label={`Opsi pilihan field ${idx + 1}`}
+                disabled={field.fieldType !== 'select'}
+                value={(field.options ?? []).join(', ')}
+                onChange={(e) => {
+                  const next = [...studyDraft.profileFields];
+                  next[idx] = {
+                    ...field,
+                    options: e.target.value
+                      .split(',')
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  };
+                  onUpdateField('profileFields', next);
+                }}
+                placeholder="Opsi1, Opsi2"
+                className="sm:col-span-3"
+              />
+              <button
+                type="button"
+                aria-label={`Hapus field ${field.label}`}
+                onClick={() => {
+                  onUpdateField(
+                    'profileFields',
+                    studyDraft.profileFields.filter((_, i) => i !== idx),
+                  );
+                }}
+                className="sm:col-span-1 p-1.5 text-zinc-500 hover:text-rose-700 cursor-pointer justify-self-end sm:justify-self-center"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+          {studyDraft.profileFields.length < 5 && (
+            <Button variant="secondary" size="sm" onClick={onAddProfileField}>
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              Tambah Field
+            </Button>
+          )}
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        title="Akun Demo"
+        badge={studyDraft.demoAccountEnabled ? 'Aktif' : 'Opsional'}
+        badgeVariant={studyDraft.demoAccountEnabled ? 'active' : 'optional'}
+      >
+        <div className="space-y-3 text-sm">
+          <div className="flex items-center justify-between gap-3">
+            <label
+              htmlFor={`${uid}-demo-enabled`}
+              className="text-xs font-medium text-zinc-800 cursor-pointer"
+            >
+              Tampilkan Akun Demo di Mission Bar
+            </label>
+            <Switch
+              id={`${uid}-demo-enabled`}
+              checked={studyDraft.demoAccountEnabled}
+              onCheckedChange={(checked) => onUpdateField('demoAccountEnabled', checked)}
+            />
+          </div>
+          {studyDraft.demoAccountEnabled && (
+            <div className="space-y-3 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor={`${uid}-demo-email`}
+                    className="block text-xs text-zinc-600 mb-1"
+                  >
+                    Email Demo
+                  </label>
+                  <Input
+                    id={`${uid}-demo-email`}
+                    type="text"
+                    controlSize="sm"
+                    mono
+                    value={studyDraft.demoAccountEmail}
+                    onChange={(e) => onUpdateField('demoAccountEmail', e.target.value)}
+                    placeholder="user@demo.local"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor={`${uid}-demo-pass`}
+                    className="block text-xs text-zinc-600 mb-1"
+                  >
+                    Password Demo
+                  </label>
+                  <Input
+                    id={`${uid}-demo-pass`}
+                    type="text"
+                    controlSize="sm"
+                    mono
+                    value={studyDraft.demoAccountPassword}
+                    onChange={(e) => onUpdateField('demoAccountPassword', e.target.value)}
+                    placeholder="Demo123!"
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor={`${uid}-demo-note`} className="block text-xs text-zinc-600 mb-1">
+                  Catatan Akun Demo (Opsional)
+                </label>
+                <Input
+                  id={`${uid}-demo-note`}
+                  type="text"
+                  controlSize="sm"
+                  value={studyDraft.demoAccountNote}
+                  onChange={(e) => onUpdateField('demoAccountNote', e.target.value)}
+                  placeholder="Gunakan akun ini untuk masuk pada Task 1."
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection title="Teks Welcome & Penutup" badge="Opsional">
+        <div className="space-y-3 text-xs">
+          <div>
+            <label htmlFor={`${uid}-welcome-title`} className="block text-zinc-600 mb-1">
+              Judul Welcome
+            </label>
+            <Input
+              id={`${uid}-welcome-title`}
+              type="text"
+              controlSize="sm"
+              value={studyDraft.welcomeTitle}
+              onChange={(e) => onUpdateField('welcomeTitle', e.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor={`${uid}-welcome-msg`} className="block text-zinc-600 mb-1">
+              Pesan Welcome
+            </label>
+            <Textarea
+              id={`${uid}-welcome-msg`}
+              rows={2}
+              value={studyDraft.welcomeMessage}
+              onChange={(e) => onUpdateField('welcomeMessage', e.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor={`${uid}-ty-title`} className="block text-zinc-600 mb-1">
+              Judul Penutup
+            </label>
+            <Input
+              id={`${uid}-ty-title`}
+              type="text"
+              controlSize="sm"
+              value={studyDraft.thankYouTitle}
+              onChange={(e) => onUpdateField('thankYouTitle', e.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor={`${uid}-ty-msg`} className="block text-zinc-600 mb-1">
+              Pesan Penutup
+            </label>
+            <Textarea
+              id={`${uid}-ty-msg`}
+              rows={2}
+              value={parsedTy.body}
+              onChange={(e) =>
+                onUpdateField(
+                  'thankYouMessage',
+                  formatThankYouMessage(
+                    e.target.value,
+                    parsedTy.ctaLabel ?? '',
+                    parsedTy.ctaUrl ?? '',
+                  ),
+                )
+              }
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-zinc-100">
+            <div>
+              <label htmlFor={`${uid}-ty-cta-label`} className="block text-zinc-600 mb-1">
+                Tombol Penutup (Opsional)
+              </label>
+              <Input
+                id={`${uid}-ty-cta-label`}
+                type="text"
+                controlSize="sm"
+                value={parsedTy.ctaLabel ?? ''}
+                onChange={(e) =>
+                  onUpdateField(
+                    'thankYouMessage',
+                    formatThankYouMessage(parsedTy.body, e.target.value, parsedTy.ctaUrl ?? ''),
+                  )
+                }
+                placeholder="Contoh: Klaim Insentif"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${uid}-ty-cta-url`} className="block text-zinc-600 mb-1">
+                URL Tujuan (https://...)
+              </label>
+              <Input
+                id={`${uid}-ty-cta-url`}
+                type="url"
+                controlSize="sm"
+                mono
+                value={parsedTy.ctaUrl ?? ''}
+                onChange={(e) =>
+                  onUpdateField(
+                    'thankYouMessage',
+                    formatThankYouMessage(parsedTy.body, parsedTy.ctaLabel ?? '', e.target.value),
+                  )
+                }
+                placeholder="https://form.contoh.com"
+              />
+            </div>
+          </div>
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection title="Opsi Rekaman" badge="Aktif" badgeVariant="active">
+        <div className="flex flex-wrap gap-5 text-xs text-zinc-700">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={studyDraft.enableClickTracking}
+              onChange={(e) => onUpdateField('enableClickTracking', e.target.checked)}
+            />
+            Rekam Klik & Heatmap
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={studyDraft.enableSessionReplay}
+              onChange={(e) => onUpdateField('enableSessionReplay', e.target.checked)}
+            />
+            Rekam Session Replay
+          </label>
+        </div>
+      </CollapsibleSection>
+    </>
+  );
+}

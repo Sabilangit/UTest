@@ -1,37 +1,27 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowDown,
-  ArrowLeft,
-  ArrowRight,
   ArrowUp,
-  Check,
-  CheckCircle2,
   ChevronDown,
-  ChevronRight,
-  Copy,
   CopyPlus,
   Crosshair,
   Eye,
   Loader2,
-  MessageSquare,
   Play,
   Plus,
-  Share2,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   DEFAULT_GUARDRAIL_CONFIG,
-  SUS_QUESTIONS_ID,
   TASK_PRESETS,
   countWords,
   detectStartSuccessConflict,
-  formatThankYouMessage,
   normalizeGuardrailConfig,
-  parseThankYouMessage,
   validateMissionConfig,
   type CheckpointType,
   type MissionCheckpoint,
@@ -40,7 +30,6 @@ import {
   type PickerRichPayload,
   type ProfileFieldDef,
   type StudyStatus,
-  type SurveyQuestionType,
   type TaskPresetDef,
 } from '@utest/shared';
 import {
@@ -49,7 +38,7 @@ import {
   type AuthUser,
   type MissionItem,
   type StudyDetail,
-  type SurveyQuestionItem,
+  type StudyListItem,
 } from '../../api/client.js';
 import { AppHeader } from '../../components/AppHeader.js';
 import { CollapsibleSection } from '../../components/CollapsibleSection.js';
@@ -61,9 +50,17 @@ import { RichInstructionToolbar } from '../../components/RichInstructionToolbar.
 import { ShareKitModal } from '../../components/ShareKitModal.js';
 import { BuilderSkeleton } from '../../components/Skeletons.js';
 import { SnippetTabs } from '../../components/SnippetTabs.js';
-import { StudyStatusBadge } from '../../components/StatusBadge.js';
 import { useToast } from '../../components/ToastProvider.js';
 import { TooltipIcon } from '../../components/TooltipIcon.js';
+import {
+  BuilderFooterAndDirtyBar,
+  BuilderHeader,
+  SharePublishStepSection,
+  StudyOptionalSettings,
+  SurveyStepSection,
+  type SurveyQuestionDraft,
+} from '../../components/builder/index.js';
+import { DropdownMenu, ErrorState, Input } from '../../components/ui/index.js';
 
 const SUCCESS_TYPE_LABELS: { value: MissionSuccessType; label: string }[] = [
   { value: 'url_contains', label: 'URL Mengandung' },
@@ -107,35 +104,12 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
   const [preFlightOpen, setPreFlightOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const [confirmDeleteMissionOpen, setConfirmDeleteMissionOpen] = useState(false);
-  const [step4Copied, setStep4Copied] = useState(false);
-  const presetMenuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!presetMenuOpen) return;
-    const onOutside = (e: MouseEvent) => {
-      if (presetMenuRef.current && !presetMenuRef.current.contains(e.target as Node)) {
-        setPresetMenuOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPresetMenuOpen(false);
-    };
-    window.addEventListener('mousedown', onOutside);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('mousedown', onOutside);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [presetMenuOpen]);
 
   // Local editable drafts
   const [studyDraft, setStudyDraft] = useState<StudyDetail | null>(null);
   const [missionDraft, setMissionDraft] = useState<MissionItem | null>(null);
-  const [questionsDraft, setQuestionsDraft] = useState<
-    Omit<SurveyQuestionItem, 'id' | 'studyId' | 'orderIndex'>[]
-  >([]);
+  const [questionsDraft, setQuestionsDraft] = useState<SurveyQuestionDraft[]>([]);
   const [studyDirty, setStudyDirty] = useState(false);
   const [missionDirty, setMissionDirty] = useState(false);
   const [questionsDirty, setQuestionsDirty] = useState(false);
@@ -149,7 +123,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
   const pickerIntervalRef = useRef<number | null>(null);
   const instructionRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['study', studyId],
     queryFn: () => apiFetch<{ study: StudyDetail }>(`/api/studies/${studyId}`),
     enabled: Boolean(studyId),
@@ -465,7 +439,6 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
       }),
     onSuccess: (res) => {
       setMissionDirty(false);
-      setPresetMenuOpen(false);
       setSelectedMissionId(res.mission.id);
       setMissionDraft({
         ...res.mission,
@@ -506,12 +479,16 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
   });
 
   const reorderMutation = useMutation({
-    mutationFn: (orderedIds: string[]) =>
+    mutationFn: (vars: { orderedIds: string[]; previousMissions: MissionItem[] }) =>
       apiFetch(`/api/studies/${studyId}/missions/reorder`, {
         method: 'PUT',
-        body: JSON.stringify({ orderedIds }),
+        body: JSON.stringify({ orderedIds: vars.orderedIds }),
       }),
-    onSuccess: () => {
+    onError: (_err, vars) => {
+      setStudyDraft((prev) => (prev ? { ...prev, missions: vars.previousMissions } : prev));
+      toast('Gagal mengubah urutan task', 'error');
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['study', studyId] });
     },
   });
@@ -522,13 +499,41 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       }),
-    onSuccess: (_, status) => {
+    onMutate: async (status) => {
+      await queryClient.cancelQueries({ queryKey: ['study', studyId] });
+      await queryClient.cancelQueries({ queryKey: ['studies'] });
+      const prevStudy = queryClient.getQueryData<{ study: StudyDetail }>(['study', studyId]);
+      const prevStudies = queryClient.getQueryData<{ studies: StudyListItem[] }>(['studies']);
+      const prevDraftStatus = studyDraft?.status;
+
+      setStudyDraft((prev) => (prev ? { ...prev, status } : prev));
+      if (prevStudy) {
+        queryClient.setQueryData(['study', studyId], {
+          study: { ...prevStudy.study, status },
+        });
+      }
+      if (prevStudies) {
+        queryClient.setQueryData(['studies'], {
+          studies: prevStudies.studies.map((s) => (s.id === studyId ? { ...s, status } : s)),
+        });
+      }
       setPreFlightOpen(false);
-      queryClient.invalidateQueries({ queryKey: ['study', studyId] });
+      return { prevStudy, prevStudies, prevDraftStatus };
+    },
+    onSuccess: (_, status) => {
       toast(status === 'active' ? 'Studi dipublikasikan' : 'Status studi diperbarui');
     },
-    onError: (err) => {
+    onError: (err, _status, ctx) => {
+      if (ctx?.prevDraftStatus) {
+        setStudyDraft((prev) => (prev ? { ...prev, status: ctx.prevDraftStatus! } : prev));
+      }
+      if (ctx?.prevStudy) queryClient.setQueryData(['study', studyId], ctx.prevStudy);
+      if (ctx?.prevStudies) queryClient.setQueryData(['studies'], ctx.prevStudies);
       toast(err instanceof ApiError ? err.message : 'Gagal mengubah status', 'error');
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['study', studyId] });
+      queryClient.invalidateQueries({ queryKey: ['studies'] });
     },
   });
 
@@ -622,12 +627,16 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
 
   const moveMission = (idx: number, dir: -1 | 1) => {
     if (!studyDraft) return;
+    const previousMissions = studyDraft.missions;
     const list = [...studyDraft.missions];
     const targetIdx = idx + dir;
     if (targetIdx < 0 || targetIdx >= list.length) return;
     [list[idx], list[targetIdx]] = [list[targetIdx], list[idx]];
     setStudyDraft({ ...studyDraft, missions: list });
-    reorderMutation.mutate(list.map((m) => m.id));
+    reorderMutation.mutate({
+      orderedIds: list.map((m) => m.id),
+      previousMissions,
+    });
   };
 
   const anyDirty = studyDirty || missionDirty || questionsDirty;
@@ -655,6 +664,24 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   });
+
+  if (isError) {
+    return (
+      <div className="min-h-dvh bg-zinc-50">
+        <AppHeader
+          user={user}
+          breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: 'Editor' }]}
+        />
+        <main id="main-content" className="max-w-xl mx-auto px-4 py-12">
+          <ErrorState
+            title="Gagal memuat editor studi"
+            message="Tidak dapat mengambil detail studi dari server."
+            onRetry={() => void refetch()}
+          />
+        </main>
+      </div>
+    );
+  }
 
   if (isLoading || !studyDraft) {
     return (
@@ -696,137 +723,34 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
         breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: studyDraft.title }]}
       />
 
-      {/* Sticky Sub-Header */}
-      <div className="sticky top-0 z-30 bg-white border-b border-zinc-200">
-        <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <Link
-              to="/studies"
-              aria-label="Kembali ke daftar studi"
-              className="p-1.5 rounded-md border border-zinc-200 text-zinc-600 hover:bg-zinc-50"
-              title="Kembali"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </Link>
-            <h1 className="text-sm font-semibold text-zinc-900 truncate">{studyDraft.title}</h1>
-            <StudyStatusBadge status={studyDraft.status} />
-            {anyDirty ? (
-              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 hidden md:inline shrink-0">
-                Belum disimpan
-              </span>
-            ) : (
-              <span className="text-xs text-zinc-500 hidden md:inline shrink-0">Tersimpan</span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  const res = await apiFetch<{ welcomePreviewUrl: string }>(
-                    `/api/studies/${studyId}/preview`,
-                    { method: 'POST' },
-                  );
-                  window.open(res.welcomePreviewUrl, '_blank', 'noopener');
-                } catch {
-                  toast('Gagal memulai Mode Preview', 'error');
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-violet-700 hover:bg-violet-50 cursor-pointer"
-            >
-              <Play className="w-3.5 h-3.5" />
-              Preview
-            </button>
-            <button
-              type="button"
-              onClick={() => setShareOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              Bagikan
-            </button>
-            {studyDraft.status === 'active' ? (
-              <button
-                type="button"
-                onClick={() => statusMutation.mutate('paused')}
-                className="px-3.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 cursor-pointer"
-              >
-                Pause
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setPreFlightOpen(true)}
-                className="px-3.5 py-1.5 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
-              >
-                Publish
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Stepper Bar */}
-        <nav
-          aria-label="Langkah pembuatan studi"
-          className="max-w-6xl mx-auto px-4 border-t border-zinc-100 flex items-center gap-1.5 overflow-x-auto py-2"
-        >
-          {[
-            {
-              num: 1 as const,
-              label: 'Setup & Pasang',
-              done: Boolean(studyDraft.verifiedAt),
-            },
-            {
-              num: 2 as const,
-              label: `Task (${studyDraft.missions.length})`,
-              done: false,
-            },
-            {
-              num: 3 as const,
-              label: 'SUS',
-              done: false,
-            },
-            {
-              num: 4 as const,
-              label: 'Sebar',
-              done: studyDraft.status === 'active',
-            },
-          ].map((item, idx, arr) => {
-            const active = step === item.num;
-            return (
-              <Fragment key={item.num}>
-                <button
-                  type="button"
-                  aria-current={active ? 'step' : undefined}
-                  onClick={() => setStep(item.num)}
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-zinc-900 text-white'
-                      : 'bg-zinc-50 text-zinc-600 hover:bg-zinc-100 border border-zinc-200'
-                  }`}
-                >
-                  <span
-                    className={`w-4 h-4 rounded-full text-[10px] font-semibold tabular-nums inline-flex items-center justify-center ${
-                      item.done
-                        ? 'bg-emerald-500 text-white'
-                        : active
-                          ? 'bg-white text-zinc-900'
-                          : 'bg-zinc-200 text-zinc-700'
-                    }`}
-                  >
-                    {item.done ? <Check className="w-2.5 h-2.5" /> : item.num}
-                  </span>
-                  {item.label}
-                </button>
-                {idx < arr.length - 1 && (
-                  <ChevronRight className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
-                )}
-              </Fragment>
+      <BuilderHeader
+        title={studyDraft.title}
+        status={studyDraft.status}
+        anyDirty={anyDirty}
+        step={step}
+        statusPending={statusMutation.isPending}
+        steps={[
+          { num: 1, label: 'Setup & Pasang', done: Boolean(studyDraft.verifiedAt) },
+          { num: 2, label: `Task (${studyDraft.missions.length})`, done: false },
+          { num: 3, label: 'SUS', done: false },
+          { num: 4, label: 'Sebar', done: studyDraft.status === 'active' },
+        ]}
+        onSelectStep={setStep}
+        onPreview={async () => {
+          try {
+            const res = await apiFetch<{ welcomePreviewUrl: string }>(
+              `/api/studies/${studyId}/preview`,
+              { method: 'POST' },
             );
-          })}
-        </nav>
-      </div>
+            window.open(res.welcomePreviewUrl, '_blank', 'noopener');
+          } catch {
+            toast('Gagal memulai Mode Preview', 'error');
+          }
+        }}
+        onOpenShare={() => setShareOpen(true)}
+        onPause={() => statusMutation.mutate('paused')}
+        onOpenPreFlight={() => setPreFlightOpen(true)}
+      />
 
       <main id="main-content" className="max-w-6xl mx-auto px-4 py-6">
         {/* STEP 1: SETUP & PASANG */}
@@ -840,12 +764,11 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                 >
                   Judul Studi
                 </label>
-                <input
+                <Input
                   id="builder-study-title"
                   type="text"
                   value={studyDraft.title}
                   onChange={(e) => updateStudyField('title', e.target.value)}
-                  className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
                 />
               </div>
 
@@ -857,12 +780,12 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                   >
                     URL Web Target
                   </label>
-                  <input
+                  <Input
                     id="builder-study-url"
                     type="url"
+                    mono
                     value={studyDraft.baseUrl}
                     onChange={(e) => updateStudyField('baseUrl', e.target.value)}
-                    className="w-full px-3 py-2 text-base sm:text-sm font-mono border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
                   />
                 </div>
                 <div>
@@ -873,7 +796,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                     Batas Responden
                     <TooltipIcon text="Studi otomatis ditutup saat kuota responden selesai tercapai." />
                   </label>
-                  <input
+                  <Input
                     id="builder-study-max"
                     type="number"
                     min={1}
@@ -886,7 +809,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                       )
                     }
                     placeholder="Tanpa batas"
-                    className="w-full px-3 py-2 text-base sm:text-sm tabular-nums border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                    className="tabular-nums"
                   />
                 </div>
               </div>
@@ -902,269 +825,11 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
               }}
             />
 
-            <CollapsibleSection
-              title="Profil Responden"
-              badge={studyDraft.profileFields.length > 0 ? 'Aktif' : 'Opsional'}
-              badgeVariant={studyDraft.profileFields.length > 0 ? 'active' : 'optional'}
-            >
-              <div className="space-y-3">
-                {studyDraft.profileFields.map((field, idx) => (
-                  <div
-                    key={field.id}
-                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center border border-zinc-200 rounded-md p-2.5"
-                  >
-                    <input
-                      type="text"
-                      value={field.label}
-                      onChange={(e) => {
-                        const next = [...studyDraft.profileFields];
-                        next[idx] = { ...field, label: e.target.value };
-                        updateStudyField('profileFields', next);
-                      }}
-                      placeholder="Label field"
-                      className="sm:col-span-5 px-2.5 py-1.5 text-xs border border-zinc-200 rounded-md"
-                    />
-                    <select
-                      value={field.fieldType}
-                      onChange={(e) => {
-                        const next = [...studyDraft.profileFields];
-                        next[idx] = {
-                          ...field,
-                          fieldType: e.target.value as ProfileFieldDef['fieldType'],
-                        };
-                        updateStudyField('profileFields', next);
-                      }}
-                      className="sm:col-span-3 px-2 py-1.5 text-xs border border-zinc-200 rounded-md bg-white"
-                    >
-                      <option value="text">Teks</option>
-                      <option value="select">Pilihan</option>
-                      <option value="number">Angka</option>
-                    </select>
-                    <input
-                      type="text"
-                      disabled={field.fieldType !== 'select'}
-                      value={(field.options ?? []).join(', ')}
-                      onChange={(e) => {
-                        const next = [...studyDraft.profileFields];
-                        next[idx] = {
-                          ...field,
-                          options: e.target.value
-                            .split(',')
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                        };
-                        updateStudyField('profileFields', next);
-                      }}
-                      placeholder="Opsi1, Opsi2"
-                      className="sm:col-span-3 px-2.5 py-1.5 text-xs border border-zinc-200 rounded-md disabled:bg-zinc-50"
-                    />
-                    <button
-                      type="button"
-                      aria-label={`Hapus field ${field.label}`}
-                      onClick={() => {
-                        updateStudyField(
-                          'profileFields',
-                          studyDraft.profileFields.filter((_, i) => i !== idx),
-                        );
-                      }}
-                      className="sm:col-span-1 p-1.5 text-zinc-500 hover:text-rose-700 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-                {studyDraft.profileFields.length < 5 && (
-                  <button
-                    type="button"
-                    onClick={addProfileField}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Tambah Field
-                  </button>
-                )}
-              </div>
-            </CollapsibleSection>
-
-            <CollapsibleSection
-              title="Akun Demo"
-              badge={studyDraft.demoAccountEnabled ? 'Aktif' : 'Opsional'}
-              badgeVariant={studyDraft.demoAccountEnabled ? 'active' : 'optional'}
-            >
-              <div className="space-y-3 text-sm">
-                <label className="flex items-center gap-2 text-xs font-medium text-zinc-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={studyDraft.demoAccountEnabled}
-                    onChange={(e) => updateStudyField('demoAccountEnabled', e.target.checked)}
-                    className="accent-zinc-900"
-                  />
-                  Tampilkan Akun Demo di Mission Bar
-                </label>
-                {studyDraft.demoAccountEnabled && (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs text-zinc-600 mb-1">Email Demo</label>
-                        <input
-                          type="text"
-                          value={studyDraft.demoAccountEmail}
-                          onChange={(e) => updateStudyField('demoAccountEmail', e.target.value)}
-                          placeholder="user@demo.local"
-                          className="w-full px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs text-zinc-600 mb-1">Password Demo</label>
-                        <input
-                          type="text"
-                          value={studyDraft.demoAccountPassword}
-                          onChange={(e) => updateStudyField('demoAccountPassword', e.target.value)}
-                          placeholder="Demo123!"
-                          className="w-full px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-xs text-zinc-600 mb-1">
-                        Catatan Akun Demo (Opsional)
-                      </label>
-                      <input
-                        type="text"
-                        value={studyDraft.demoAccountNote}
-                        onChange={(e) => updateStudyField('demoAccountNote', e.target.value)}
-                        placeholder="Gunakan akun ini untuk masuk pada Task 1."
-                        className="w-full px-2.5 py-1.5 text-xs border border-zinc-200 rounded-md"
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-            </CollapsibleSection>
-
-            <CollapsibleSection title="Teks Welcome & Penutup" badge="Opsional">
-              <div className="space-y-3 text-xs">
-                <div>
-                  <label className="block text-zinc-600 mb-1">Judul Welcome</label>
-                  <input
-                    type="text"
-                    value={studyDraft.welcomeTitle}
-                    onChange={(e) => updateStudyField('welcomeTitle', e.target.value)}
-                    className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
-                  />
-                </div>
-                <div>
-                  <label className="block text-zinc-600 mb-1">Pesan Welcome</label>
-                  <textarea
-                    rows={2}
-                    value={studyDraft.welcomeMessage}
-                    onChange={(e) => updateStudyField('welcomeMessage', e.target.value)}
-                    className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
-                  />
-                </div>
-                <div>
-                  <label className="block text-zinc-600 mb-1">Judul Penutup</label>
-                  <input
-                    type="text"
-                    value={studyDraft.thankYouTitle}
-                    onChange={(e) => updateStudyField('thankYouTitle', e.target.value)}
-                    className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
-                  />
-                </div>
-                {(() => {
-                  const parsedTy = parseThankYouMessage(studyDraft.thankYouMessage);
-                  return (
-                    <>
-                      <div>
-                        <label className="block text-zinc-600 mb-1">Pesan Penutup</label>
-                        <textarea
-                          rows={2}
-                          value={parsedTy.body}
-                          onChange={(e) =>
-                            updateStudyField(
-                              'thankYouMessage',
-                              formatThankYouMessage(
-                                e.target.value,
-                                parsedTy.ctaLabel ?? '',
-                                parsedTy.ctaUrl ?? '',
-                              ),
-                            )
-                          }
-                          className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
-                        />
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-zinc-100">
-                        <div>
-                          <label className="block text-zinc-600 mb-1">
-                            Tombol Penutup (Opsional)
-                          </label>
-                          <input
-                            type="text"
-                            value={parsedTy.ctaLabel ?? ''}
-                            onChange={(e) =>
-                              updateStudyField(
-                                'thankYouMessage',
-                                formatThankYouMessage(
-                                  parsedTy.body,
-                                  e.target.value,
-                                  parsedTy.ctaUrl ?? '',
-                                ),
-                              )
-                            }
-                            placeholder="Contoh: Klaim Insentif"
-                            className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-zinc-600 mb-1">
-                            URL Tujuan (https://...)
-                          </label>
-                          <input
-                            type="url"
-                            value={parsedTy.ctaUrl ?? ''}
-                            onChange={(e) =>
-                              updateStudyField(
-                                'thankYouMessage',
-                                formatThankYouMessage(
-                                  parsedTy.body,
-                                  parsedTy.ctaLabel ?? '',
-                                  e.target.value,
-                                ),
-                              )
-                            }
-                            placeholder="https://form.contoh.com"
-                            className="w-full px-2.5 py-1.5 font-mono border border-zinc-200 rounded-md"
-                          />
-                        </div>
-                      </div>
-                    </>
-                  );
-                })()}
-              </div>
-            </CollapsibleSection>
-
-            <CollapsibleSection title="Opsi Rekaman" badge="Aktif" badgeVariant="active">
-              <div className="flex flex-wrap gap-4 text-xs text-zinc-700">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={studyDraft.enableClickTracking}
-                    onChange={(e) => updateStudyField('enableClickTracking', e.target.checked)}
-                    className="accent-zinc-900"
-                  />
-                  Rekam Klik & Heatmap
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={studyDraft.enableSessionReplay}
-                    onChange={(e) => updateStudyField('enableSessionReplay', e.target.checked)}
-                    className="accent-zinc-900"
-                  />
-                  Rekam Session Replay
-                </label>
-              </div>
-            </CollapsibleSection>
+            <StudyOptionalSettings
+              studyDraft={studyDraft}
+              onUpdateField={updateStudyField}
+              onAddProfileField={addProfileField}
+            />
           </div>
         )}
 
@@ -1264,17 +929,15 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                         >
                           <span>Task {idx + 1}</span>
                           {hasError && (
-                            <span
-                              title="Task perlu diperbaiki"
+                            <AlertCircle
                               aria-label="Perlu diperbaiki"
-                              className="w-1.5 h-1.5 rounded-full bg-rose-500"
+                              className={`w-3.5 h-3.5 ${active ? 'text-rose-400' : 'text-rose-600'}`}
                             />
                           )}
                           {hasWarning && (
-                            <span
-                              title="Ada peringatan konfigurasi"
+                            <AlertTriangle
                               aria-label="Ada peringatan"
-                              className="w-1.5 h-1.5 rounded-full bg-amber-400"
+                              className={`w-3.5 h-3.5 ${active ? 'text-amber-300' : 'text-amber-600'}`}
                             />
                           )}
                         </button>
@@ -1315,31 +978,23 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                     Tambah Task
                   </button>
 
-                  <div ref={presetMenuRef} className="relative">
-                    <button
-                      type="button"
-                      aria-expanded={presetMenuOpen}
-                      onClick={() => setPresetMenuOpen((v) => !v)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-                    >
-                      Dari Template
-                      <ChevronDown className="w-3 h-3" />
-                    </button>
-                    {presetMenuOpen && (
-                      <div className="absolute left-0 mt-1 w-52 bg-white border border-zinc-200 rounded-md py-1 z-20 shadow-sm utest-scale-in">
-                        {TASK_PRESETS.map((preset) => (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            onClick={() => addMissionMutation.mutate(preset)}
-                            className="w-full text-left px-3 py-1.5 text-xs text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-                          >
-                            {preset.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                  <DropdownMenu
+                    variant="secondary"
+                    size="sm"
+                    align="left"
+                    menuWidthClass="w-52"
+                    label={
+                      <>
+                        <span>Dari Template</span>
+                        <ChevronDown className="w-3 h-3" aria-hidden="true" />
+                      </>
+                    }
+                    items={TASK_PRESETS.map((preset) => ({
+                      id: preset.id,
+                      label: preset.label,
+                      onSelect: () => addMissionMutation.mutate(preset),
+                    }))}
+                  />
                 </div>
 
                 {missionDraft ? (
@@ -1437,7 +1092,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                     className={`text-[11px] tabular-nums ${
                                       words > 20
                                         ? 'text-amber-700 font-medium'
-                                        : 'text-zinc-400'
+                                        : 'text-zinc-500'
                                     }`}
                                   >
                                     {words > 20
@@ -2005,141 +1660,15 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
 
         {/* STEP 3: SUS & SURVEI */}
         {step === 3 && (
-          <div className="max-w-3xl space-y-4">
-            <div className="bg-white border border-zinc-200 rounded-lg p-5 flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-semibold text-zinc-900">
-                  Kuesioner SUS (10 Butir Baku)
-                </h2>
-                <p className="text-xs text-zinc-500 mt-0.5">
-                  Otomatis menghitung skor 0–100, Grade, dan Acceptability.
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={studyDraft.enableSus}
-                onChange={(e) => updateStudyField('enableSus', e.target.checked)}
-                className="h-4 w-4 accent-zinc-900 cursor-pointer"
-              />
-            </div>
-
-            <CollapsibleSection title="Daftar 10 Pernyataan SUS" badge="Standar Brooke">
-              <ol className="space-y-2 text-xs text-zinc-700 list-decimal list-inside">
-                {SUS_QUESTIONS_ID.map((q) => (
-                  <li key={q.code}>
-                    <span className="font-medium">{q.code}:</span> {q.text}
-                  </li>
-                ))}
-              </ol>
-            </CollapsibleSection>
-
-            <CollapsibleSection
-              title="Pertanyaan Tambahan"
-              badge={questionsDraft.length > 0 ? 'Aktif' : 'Opsional'}
-              badgeVariant={questionsDraft.length > 0 ? 'active' : 'optional'}
-            >
-              <div className="space-y-3">
-                {questionsDraft.map((q, idx) => (
-                  <div
-                    key={idx}
-                    className="border border-zinc-200 rounded-md p-3 space-y-2 text-xs"
-                  >
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={q.questionType}
-                        onChange={(e) => {
-                          const next = [...questionsDraft];
-                          next[idx] = {
-                            ...q,
-                            questionType: e.target.value as SurveyQuestionType,
-                          };
-                          setQuestionsDraft(next);
-                          setQuestionsDirty(true);
-                        }}
-                        className="px-2 py-1 border border-zinc-200 rounded-md bg-white"
-                      >
-                        <option value="open_text">Esai Singkat</option>
-                        <option value="scale_5">Skala 1–5</option>
-                        <option value="multiple_choice">Pilihan Ganda</option>
-                      </select>
-                      <label className="inline-flex items-center gap-1.5 text-zinc-600 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={q.isRequired}
-                          onChange={(e) => {
-                            const next = [...questionsDraft];
-                            next[idx] = { ...q, isRequired: e.target.checked };
-                            setQuestionsDraft(next);
-                            setQuestionsDirty(true);
-                          }}
-                          className="accent-zinc-900"
-                        />
-                        Wajib diisi
-                      </label>
-                      <button
-                        type="button"
-                        aria-label={`Hapus pertanyaan ${idx + 1}`}
-                        onClick={() => {
-                          setQuestionsDraft(questionsDraft.filter((_, i) => i !== idx));
-                          setQuestionsDirty(true);
-                        }}
-                        className="ml-auto p-1 text-zinc-500 hover:text-rose-700 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      value={q.prompt}
-                      onChange={(e) => {
-                        const next = [...questionsDraft];
-                        next[idx] = { ...q, prompt: e.target.value };
-                        setQuestionsDraft(next);
-                        setQuestionsDirty(true);
-                      }}
-                      placeholder="Tulis pertanyaan..."
-                      className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
-                    />
-                    {q.questionType === 'multiple_choice' && (
-                      <input
-                        type="text"
-                        value={(q.options ?? []).join(', ')}
-                        onChange={(e) => {
-                          const next = [...questionsDraft];
-                          next[idx] = {
-                            ...q,
-                            options: e.target.value
-                              .split(',')
-                              .map((s) => s.trim())
-                              .filter(Boolean),
-                          };
-                          setQuestionsDraft(next);
-                          setQuestionsDirty(true);
-                        }}
-                        placeholder="Pilihan (pisahkan dengan koma, mis. Mudah, Cukup, Sulit)"
-                        className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md bg-zinc-50"
-                      />
-                    )}
-                  </div>
-                ))}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuestionsDraft([
-                      ...questionsDraft,
-                      { questionType: 'open_text', prompt: '', options: [], isRequired: true },
-                    ]);
-                    setQuestionsDirty(true);
-                  }}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Tambah Pertanyaan
-                </button>
-              </div>
-            </CollapsibleSection>
-          </div>
+          <SurveyStepSection
+            enableSus={studyDraft.enableSus}
+            onToggleSus={(val) => updateStudyField('enableSus', val)}
+            questionsDraft={questionsDraft}
+            onChangeQuestions={(next) => {
+              setQuestionsDraft(next);
+              setQuestionsDirty(true);
+            }}
+          />
         )}
 
         {/* STEP 4: SEBAR & PUBLIKASI */}
@@ -2155,202 +1684,58 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
           const hasMissionErrors = studyDraft.missions.some((m) =>
             validateMissionConfig(m).some((i) => i.severity === 'error'),
           );
-          const readinessChecks = [
-            {
-              label: `${studyDraft.missions.length} task tersedia & target terisi`,
-              ok: hasMissions && missionsValid && !hasMissionErrors,
-              required: true,
-              jumpStep: 2 as const,
-            },
-            {
-              label: 'Tracker terpasang & terverifikasi',
-              ok: Boolean(studyDraft.verifiedAt),
-              required: false,
-              jumpStep: 1 as const,
-            },
-            {
-              label: 'Mode Preview sudah dicoba',
-              ok: Boolean(studyDraft.previewRunAt),
-              required: false,
-              jumpStep: null,
-            },
-          ];
 
           return (
-            <div className="max-w-2xl space-y-4">
-              <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-sm font-semibold text-zinc-900">Kesiapan Studi</h2>
-                    <p className="text-xs text-zinc-500 mt-0.5 tabular-nums">
-                      {studyDraft.missions.length} task •{' '}
-                      {studyDraft.verifiedAt ? 'Tracker terverifikasi' : 'Tracker belum diverifikasi'}
-                    </p>
-                  </div>
-                  {studyDraft.status === 'active' ? (
-                    <button
-                      type="button"
-                      onClick={() => statusMutation.mutate('paused')}
-                      className="px-3.5 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 cursor-pointer"
-                    >
-                      Pause
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setPreFlightOpen(true)}
-                      className="px-4 py-2 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
-                    >
-                      Publish
-                    </button>
-                  )}
-                </div>
-
-                <ul className="divide-y divide-zinc-100 border-t border-zinc-100 text-xs">
-                  {readinessChecks.map((chk) => (
-                    <li
-                      key={chk.label}
-                      className="py-2.5 flex items-center justify-between gap-3"
-                    >
-                      <span className="inline-flex items-center gap-2 text-zinc-700">
-                        {chk.ok ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                        ) : (
-                          <AlertTriangle
-                            className={`w-4 h-4 shrink-0 ${
-                              chk.required ? 'text-rose-700' : 'text-amber-600'
-                            }`}
-                          />
-                        )}
-                        <span>{chk.label}</span>
-                      </span>
-                      {!chk.ok && chk.jumpStep && (
-                        <button
-                          type="button"
-                          onClick={() => setStep(chk.jumpStep)}
-                          className="text-xs font-medium text-zinc-700 hover:text-zinc-900 underline cursor-pointer shrink-0"
-                        >
-                          Perbaiki
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-3">
-                <h3 className="text-sm font-semibold text-zinc-900">Tautan & Sebar Responden</h3>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    aria-label="Tautan responden"
-                    value={studyDraft.shareUrl}
-                    className="flex-1 min-w-[200px] px-3 py-2 text-xs font-mono bg-zinc-50 border border-zinc-200 rounded-md"
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(studyDraft.shareUrl);
-                      setStep4Copied(true);
-                      window.setTimeout(() => setStep4Copied(false), 1800);
-                      toast('Link studi disalin');
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border cursor-pointer transition-colors ${
-                      step4Copied
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                        : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
-                    }`}
-                  >
-                    {step4Copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    {step4Copied ? 'Tersalin' : 'Salin'}
-                  </button>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const estMinutes = Math.max(3, studyDraft.missions.length * 2);
-                      const msg = `Halo! Mohon bantuannya untuk mengikuti uji coba usability "${studyDraft.title}" (~${estMinutes} menit).\n\nSilakan buka tautan berikut:\n${studyDraft.shareUrl}\n\nTerima kasih!`;
-                      await navigator.clipboard.writeText(msg);
-                      toast('Undangan WhatsApp disalin');
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    Salin Undangan WA
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShareOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    QR & Share Kit
-                  </button>
-                </div>
-              </div>
-            </div>
+            <SharePublishStepSection
+              heading="Kesiapan Studi"
+              subtitle={`${studyDraft.missions.length} task • ${
+                studyDraft.verifiedAt ? 'Tracker terverifikasi' : 'Tracker belum diverifikasi'
+              }`}
+              status={studyDraft.status}
+              statusPending={statusMutation.isPending}
+              shareUrl={studyDraft.shareUrl}
+              studyTitle={studyDraft.title}
+              missionCount={studyDraft.missions.length}
+              waTargetLabel="usability"
+              onPause={() => statusMutation.mutate('paused')}
+              onOpenPreFlight={() => setPreFlightOpen(true)}
+              onOpenShare={() => setShareOpen(true)}
+              onToast={(msg) => toast(msg)}
+              checks={[
+                {
+                  label: `${studyDraft.missions.length} task tersedia & target terisi`,
+                  ok: hasMissions && missionsValid && !hasMissionErrors,
+                  required: true,
+                  actionLabel: 'Perbaiki',
+                  onAction: () => setStep(2),
+                },
+                {
+                  label: 'Tracker terpasang & terverifikasi',
+                  ok: Boolean(studyDraft.verifiedAt),
+                  required: false,
+                  actionLabel: 'Perbaiki',
+                  onAction: () => setStep(1),
+                },
+                {
+                  label: 'Mode Preview sudah dicoba',
+                  ok: Boolean(studyDraft.previewRunAt),
+                  required: false,
+                },
+              ]}
+            />
           );
         })()}
 
-        {/* Bottom Step Navigation */}
-        <div className="mt-8 pt-4 border-t border-zinc-200 flex items-center justify-between">
-          <div>
-            {step > 1 && (
-              <button
-                type="button"
-                onClick={() => setStep((step - 1) as 1 | 2 | 3 | 4)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Sebelumnya
-              </button>
-            )}
-          </div>
-          <div>
-            {step < 4 && (
-              <button
-                type="button"
-                onClick={() => setStep((step + 1) as 1 | 2 | 3 | 4)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
-              >
-                Lanjut
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
+        <BuilderFooterAndDirtyBar
+          step={step}
+          onSelectStep={setStep}
+          anyDirty={anyDirty}
+          saving={saveStudyMutation.isPending || saveMissionMutation.isPending}
+          showShortcutHint
+          onDiscard={handleDiscardAll}
+          onSave={() => void handleSaveAll()}
+        />
       </main>
-
-      {/* Unsaved Changes Floating Bar */}
-      {anyDirty && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] sm:w-auto justify-between bg-zinc-900/95 backdrop-blur-sm border border-zinc-800 text-white rounded-lg px-4 py-2.5 flex items-center gap-4 text-xs shadow-lg utest-scale-in">
-          <div className="flex items-center gap-2">
-            <span>Ada perubahan belum disimpan</span>
-            <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-zinc-800 text-zinc-300 border border-zinc-700 rounded">
-              Ctrl+S
-            </kbd>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleDiscardAll}
-              className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
-            >
-              Batal
-            </button>
-            <button
-              type="button"
-              onClick={handleSaveAll}
-              disabled={saveStudyMutation.isPending || saveMissionMutation.isPending}
-              className="px-3 py-1 rounded bg-white text-zinc-900 font-medium hover:bg-zinc-100 cursor-pointer"
-            >
-              Simpan
-            </button>
-          </div>
-        </div>
-      )}
 
       <ConfirmDialog
         open={confirmDeleteMissionOpen}

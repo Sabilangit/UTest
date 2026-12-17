@@ -197,7 +197,7 @@ export function ReplayViewer({
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
             <div className="flex items-center gap-2">
               <span className="font-semibold text-zinc-800">Pemutar Session Replay</span>
-              <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
+              <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
                 {formatOffset(computedDurationMs)}
               </span>
             </div>
@@ -241,7 +241,7 @@ export function ReplayViewer({
                 Skip Idle
               </button>
 
-              <span className="hidden xl:inline-flex items-center gap-1 text-[11px] text-zinc-400">
+              <span className="hidden xl:inline-flex items-center gap-1 text-[11px] text-zinc-500">
                 <kbd className="px-1 py-0.2 rounded bg-zinc-100 border border-zinc-200 text-zinc-600 font-mono">
                   Space
                 </kbd>
@@ -263,7 +263,7 @@ export function ReplayViewer({
           {/* Visual Marker Scrubber Strip */}
           {markers.length > 0 && (
             <div className="pt-1 space-y-1">
-              <div className="flex items-center justify-between text-[10.5px] text-zinc-400 font-mono tabular-nums">
+              <div className="flex items-center justify-between text-[11px] text-zinc-500 font-mono tabular-nums">
                 <span>00:00</span>
                 <span>Peta Kejadian</span>
                 <span>{formatOffset(computedDurationMs)}</span>
@@ -311,7 +311,7 @@ export function ReplayViewer({
                 >
                   <Icon className="w-3 h-3 shrink-0" aria-hidden="true" />
                   <span>{m.label}</span>
-                  <span className="font-mono text-[10.5px] opacity-75 tabular-nums">
+                  <span className="font-mono text-[11px] opacity-75 tabular-nums">
                     {formatOffset(offset)}
                   </span>
                 </button>

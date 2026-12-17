@@ -446,7 +446,7 @@ export function TaskReportTables({
               Tabel Kualitatif & Task Issue — Task {task.orderIndex}
             </h3>
             {saveStatus === 'saving' ? (
-              <span className="text-[11px] text-zinc-400">Menyimpan...</span>
+              <span className="text-[11px] text-zinc-500">Menyimpan...</span>
             ) : saveStatus === 'saved' ? (
               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />

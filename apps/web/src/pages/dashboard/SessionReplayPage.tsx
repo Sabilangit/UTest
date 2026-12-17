@@ -18,6 +18,7 @@ import {
   ViewportBadge,
 } from '../../components/StatusBadge.js';
 import { useToast } from '../../components/ToastProvider.js';
+import { ErrorBoundary, ErrorState } from '../../components/ui/index.js';
 
 interface ReplayResponse {
   studyTitle?: string;
@@ -69,7 +70,7 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const saveTimerRef = useRef<number | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['session-replay', studyId, sessionId],
     queryFn: () =>
       apiFetch<ReplayResponse>(`/api/studies/${studyId}/sessions/${sessionId}/replay`),
@@ -111,6 +112,28 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
       toast('Gagal menyimpan catatan', 'error');
     }
   };
+
+  if (isError) {
+    return (
+      <div className="min-h-dvh bg-zinc-50">
+        <AppHeader
+          user={user}
+          breadcrumb={[
+            { label: 'Studi', to: '/studies' },
+            { label: 'Analitik', to: `/studies/${studyId}/analytics?tab=replay` },
+            { label: 'Replay' },
+          ]}
+        />
+        <main id="main-content" className="max-w-xl mx-auto px-4 py-12">
+          <ErrorState
+            title="Gagal memuat rekaman sesi"
+            message="Rekaman replay tidak dapat dimuat dari server."
+            onRetry={() => void refetch()}
+          />
+        </main>
+      </div>
+    );
+  }
 
   if (isLoading || !data) {
     return (
@@ -223,12 +246,18 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Left 8 cols: Replay Player */}
           <div className="lg:col-span-8">
-            <ReplayViewer
-              events={data.events}
-              markers={data.missionMarkers}
-              seekRequest={seekRequest}
-              initialSeekTimestampMs={initialSeekTimestampMs}
-            />
+            <ErrorBoundary
+              compact
+              resetKey={sessionId}
+              fallbackTitle="Gagal merender pemutar replay"
+            >
+              <ReplayViewer
+                events={data.events}
+                markers={data.missionMarkers}
+                seekRequest={seekRequest}
+                initialSeekTimestampMs={initialSeekTimestampMs}
+              />
+            </ErrorBoundary>
           </div>
 
           {/* Right 4 cols: Watch & Annotate Panel */}
@@ -238,7 +267,7 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
                 Catatan & Task ({data.missionResults.length})
               </h2>
               {saveStatus === 'saving' ? (
-                <span className="text-[11px] text-zinc-400">Menyimpan...</span>
+                <span className="text-[11px] text-zinc-500">Menyimpan...</span>
               ) : saveStatus === 'saved' ? (
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
@@ -304,7 +333,7 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
                     )}
 
                     {r.feedbackText && (
-                      <p className="text-[11.5px] text-zinc-600 bg-zinc-50 border border-zinc-200/80 rounded px-2.5 py-1.5">
+                      <p className="text-[11px] text-zinc-600 bg-zinc-50 border border-zinc-200/80 rounded px-2.5 py-1.5">
                         "{r.feedbackText}"
                       </p>
                     )}

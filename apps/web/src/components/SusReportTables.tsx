@@ -151,7 +151,7 @@ export function SusReportTables({
               />
             )}
           </div>
-          <div className="relative flex justify-between text-[10.5px] text-zinc-500 tabular-nums">
+          <div className="relative flex justify-between text-[11px] text-zinc-500 tabular-nums">
             <span>0 · Not Acceptable</span>
             <span className="hidden sm:inline">50 · Marginal</span>
             <span>68 · Acceptable</span>
@@ -598,7 +598,7 @@ export function SusReportTables({
 
                 {q.questionType === 'open_text' ? (
                   q.responses.length === 0 ? (
-                    <div className="text-xs text-zinc-400">Belum ada jawaban teks.</div>
+                    <div className="text-xs text-zinc-500">Belum ada jawaban teks.</div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {q.responses.map((r) => (

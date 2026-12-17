@@ -204,7 +204,7 @@ export function PostSurveyPage() {
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="hidden md:inline text-[11px] text-zinc-400">
+              <span className="hidden md:inline text-[11px] text-zinc-500">
                 <kbd className="px-1 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-600 font-mono">
                   1–5
                 </kbd>
@@ -284,7 +284,7 @@ export function PostSurveyPage() {
                   </div>
                   <div className="grid grid-cols-3 text-[11px] text-zinc-500 mt-1.5">
                     <span>Sangat Tidak Setuju</span>
-                    <span className="text-center text-zinc-400">Netral</span>
+                    <span className="text-center text-zinc-500">Netral</span>
                     <span className="text-right">Sangat Setuju</span>
                   </div>
                 </div>

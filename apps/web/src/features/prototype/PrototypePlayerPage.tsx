@@ -18,7 +18,6 @@ import {
   Minus,
   RotateCcw,
   ShieldAlert,
-  X,
 } from 'lucide-react';
 import {
   FLOATING_DRAG_THRESHOLD_PX,
@@ -52,6 +51,7 @@ import {
 } from '@utest/shared';
 import { apiFetch } from '../../api/client.js';
 import { EmptyState } from '../../components/EmptyState.js';
+import { PrototypePostTaskModal } from './components/PrototypePostTaskModal.js';
 
 interface PlayerMission {
   id: string;
@@ -1424,13 +1424,13 @@ export function PrototypePlayerPage() {
                         setMinimized(false);
                         if (!hintOpen) recordHintOpened('manual');
                       }}
-                      className={`w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors ${
+                      className={`w-9 h-9 sm:w-7 sm:h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors ${
                         hintOpen
                           ? 'bg-amber-50 border-amber-300 text-amber-800'
                           : 'bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900'
                       }`}
                     >
-                      <Lightbulb className="w-3.5 h-3.5" />
+                      <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   )}
                   <button
@@ -1443,12 +1443,12 @@ export function PrototypePlayerPage() {
                       setMobileCompactY(null);
                       sessionStorage.setItem(PROTO_MOBILE_DOCK_STORAGE_KEY, next);
                     }}
-                    className="sm:hidden w-7 h-7 rounded-full border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 flex items-center justify-center cursor-pointer"
+                    className="sm:hidden w-9 h-9 rounded-full border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 flex items-center justify-center cursor-pointer"
                   >
                     {mobileDock === 'bottom' ? (
-                      <ArrowUp className="w-3.5 h-3.5" />
+                      <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
                     ) : (
-                      <ArrowDown className="w-3.5 h-3.5" />
+                      <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
                     )}
                   </button>
                   <button
@@ -1456,7 +1456,7 @@ export function PrototypePlayerPage() {
                     title="Buka detail tugas"
                     aria-label="Buka detail tugas"
                     onClick={() => setMinimized(false)}
-                    className="w-7 h-7 rounded-full border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 flex items-center justify-center cursor-pointer"
+                    className="w-9 h-9 sm:w-7 sm:h-7 rounded-full border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 flex items-center justify-center cursor-pointer"
                   >
                     {nearTop ? (
                       <ChevronDown className="w-3.5 h-3.5" />
@@ -1547,9 +1547,9 @@ export function PrototypePlayerPage() {
                         }}
                         title="Kembali ke Screen Awal"
                         aria-label="Kembali ke Screen Awal"
-                        className="p-1 rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+                        className="min-w-[36px] min-h-[36px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
                       >
-                        <RotateCcw className="w-3.5 h-3.5" />
+                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                     )}
                     <button
@@ -1565,9 +1565,9 @@ export function PrototypePlayerPage() {
                       }}
                       title={nextCornerLabel}
                       aria-label={nextCornerLabel}
-                      className="hidden sm:inline-flex p-1 rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+                      className="hidden sm:inline-flex min-w-[28px] min-h-[28px] items-center justify-center rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
                     >
-                      <NextCornerIcon className="w-3.5 h-3.5" />
+                      <NextCornerIcon className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
@@ -1580,12 +1580,12 @@ export function PrototypePlayerPage() {
                       }}
                       title={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
                       aria-label={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
-                      className="sm:hidden p-1 rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 cursor-pointer"
+                      className="sm:hidden min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 cursor-pointer"
                     >
                       {mobileDock === 'bottom' ? (
-                        <ArrowUp className="w-3.5 h-3.5" />
+                        <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
                       ) : (
-                        <ArrowDown className="w-3.5 h-3.5" />
+                        <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
                       )}
                     </button>
                     <button
@@ -1596,9 +1596,9 @@ export function PrototypePlayerPage() {
                       }}
                       title="Ringkaskan"
                       aria-label="Ringkaskan panel"
-                      className="p-1 rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+                      className="min-w-[36px] min-h-[36px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
                     >
-                      <Minus className="w-3.5 h-3.5" />
+                      <Minus className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
@@ -1607,7 +1607,7 @@ export function PrototypePlayerPage() {
                 {activeMission.contextText.trim() !== '' && (
                   <div className="bg-[#F8FAFC] border-b border-zinc-200 border-l-[3px] border-l-zinc-400 px-3 py-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                         Konteks Awal
                       </span>
                       <button
@@ -1668,7 +1668,7 @@ export function PrototypePlayerPage() {
                       <button
                         type="button"
                         onClick={() => triggerTaskFinish('success')}
-                        className="px-3 py-1.5 rounded-md text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
+                        className="min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-md text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
                       >
                         Selesai
                       </button>
@@ -1684,13 +1684,13 @@ export function PrototypePlayerPage() {
                             setSpotlightHotspotId(null);
                           }
                         }}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border cursor-pointer ${
+                        className={`min-h-[38px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border cursor-pointer ${
                           hintOpen
                             ? 'bg-amber-50 text-amber-800 border-amber-200'
                             : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
                         }`}
                       >
-                        <Lightbulb className="w-3.5 h-3.5" />
+                        <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
                         Petunjuk
                       </button>
                     )}
@@ -1699,9 +1699,9 @@ export function PrototypePlayerPage() {
                       <button
                         type="button"
                         onClick={() => setDemoOpen((v) => !v)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                        className="min-h-[38px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
                       >
-                        <KeyRound className="w-3.5 h-3.5" />
+                        <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
                         {config.demoAccount.label || 'Akun Demo'}
                       </button>
                     )}
@@ -1721,7 +1721,7 @@ export function PrototypePlayerPage() {
                           triggerTaskFinish('give_up');
                         }
                       }}
-                      className={`ml-auto text-xs cursor-pointer ${
+                      className={`ml-auto min-h-[38px] sm:min-h-0 px-1.5 text-xs cursor-pointer ${
                         skipConfirm
                           ? 'text-rose-700 font-semibold'
                           : 'text-zinc-500 hover:text-zinc-900'
@@ -1799,99 +1799,30 @@ export function PrototypePlayerPage() {
         );
       })()}
 
-      {/* Post-Task SEQ & Feedback Modal */}
-      {postModal && activeMission && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-[2px] flex items-center justify-center p-4">
-          <div className="bg-white border border-zinc-200 rounded-xl w-full max-w-md p-5 space-y-4 shadow-lg utest-scale-in">
-            <h2 className="text-sm font-semibold text-zinc-900">
-              {postModal.status === 'success' ? 'Task Selesai' : 'Task Dilewati'}
-            </h2>
-
-            {activeMission.postSeqEnabled && (
-              <div className="space-y-2">
-                <p className="text-xs font-medium text-zinc-700">{activeMission.postSeqPrompt}</p>
-                <div className="grid grid-cols-7 gap-1.5">
-                  {[1, 2, 3, 4, 5, 6, 7].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => setSeqScore(n)}
-                      className={`min-h-[40px] rounded-md border text-xs font-semibold tabular-nums cursor-pointer ${
-                        seqScore === n
-                          ? 'bg-zinc-900 text-white border-zinc-900'
-                          : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
-                      }`}
-                    >
-                      {n}
-                    </button>
-                  ))}
-                </div>
-                <div className="flex justify-between text-[11px] text-zinc-500">
-                  <span>Sangat Sulit</span>
-                  <span>Sangat Mudah</span>
-                </div>
-              </div>
-            )}
-
-            {activeMission.postTextEnabled && (
-              <div>
-                <label className="block text-xs font-medium text-zinc-700 mb-1">
-                  {activeMission.postTextPrompt}
-                </label>
-                <textarea
-                  rows={2}
-                  value={feedbackText}
-                  onChange={(e) => setFeedbackText(e.target.value)}
-                  placeholder="Opsional..."
-                  className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md"
-                />
-              </div>
-            )}
-
-            <button
-              type="button"
-              disabled={submittingState || (activeMission.postSeqEnabled && seqScore === null)}
-              onClick={() =>
-                void submitMissionAndAdvance(
-                  postModal.status,
-                  seqScore,
-                  feedbackText.trim() || null,
-                )
-              }
-              className="w-full py-2.5 text-sm font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
-            >
-              {submittingState ? 'Menyimpan...' : 'Lanjut'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Single-task preview completion */}
-      {singlePreviewDone && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/45 flex items-center justify-center p-4">
-          <div className="bg-white border border-zinc-200 rounded-xl w-full max-w-sm p-5 text-center space-y-3 shadow-lg">
-            <h2 className="text-sm font-semibold text-zinc-900">Uji Task Selesai</h2>
-            <p className="text-xs text-zinc-600">Mode preview tidak mencatat data ke laporan.</p>
-            <div className="flex items-center justify-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => initMission(missionIdx, config)}
-                className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Ulangi
-              </button>
-              <button
-                type="button"
-                onClick={() => window.close()}
-                className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-                Tutup Tab
-              </button>
-            </div>
-          </div>
-        </div>
+      {activeMission && (
+        <PrototypePostTaskModal
+          postModal={postModal}
+          postSeqEnabled={activeMission.postSeqEnabled}
+          postSeqPrompt={activeMission.postSeqPrompt}
+          postTextEnabled={activeMission.postTextEnabled}
+          postTextPrompt={activeMission.postTextPrompt}
+          seqScore={seqScore}
+          onSelectSeqScore={setSeqScore}
+          feedbackText={feedbackText}
+          onChangeFeedbackText={setFeedbackText}
+          submittingState={submittingState}
+          onSubmitPostModal={() => {
+            if (!postModal) return;
+            void submitMissionAndAdvance(
+              postModal.status,
+              seqScore,
+              feedbackText.trim() || null,
+            );
+          }}
+          singlePreviewDone={singlePreviewDone}
+          onRestartSinglePreview={() => initMission(missionIdx, config)}
+          onCloseTab={() => window.close()}
+        />
       )}
     </div>
   );

@@ -19,6 +19,7 @@ import type {
 } from '@utest/shared';
 import { apiFetch, ApiError } from '../../../api/client.js';
 import { useToast } from '../../../components/ToastProvider.js';
+import { TabList } from '../../../components/ui/index.js';
 
 interface PrototypeImportPanelProps {
   studyId: string;
@@ -600,58 +601,51 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
     <div className="bg-white border border-zinc-200 rounded-lg p-4 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-medium text-zinc-900">Impor Screen Prototype</h3>
-        <div
-          role="tablist"
-          aria-label="Sumber impor prototype"
-          className="inline-flex rounded-md border border-zinc-200 p-0.5 bg-zinc-50"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'plugin'}
-            onClick={() => setTab('plugin')}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
-              tab === 'plugin'
-                ? 'bg-white text-zinc-900 border border-zinc-200'
-                : 'text-zinc-600 border border-transparent'
-            }`}
-          >
-            <Puzzle className="w-3 h-3" />
-            Plugin Figma
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'rest'}
-            onClick={() => setTab('rest')}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
-              tab === 'rest'
-                ? 'bg-white text-zinc-900 border border-zinc-200'
-                : 'text-zinc-600 border border-transparent'
-            }`}
-          >
-            <Link2 className="w-3 h-3" />
-            Link Figma
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'manual'}
-            onClick={() => setTab('manual')}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
-              tab === 'manual'
-                ? 'bg-white text-zinc-900 border border-zinc-200'
-                : 'text-zinc-600 border border-transparent'
-            }`}
-          >
-            <Upload className="w-3 h-3" />
-            Upload Gambar
-          </button>
-        </div>
+        <TabList
+          variant="segmented"
+          idPrefix="proto-import"
+          ariaLabel="Sumber impor prototype"
+          value={tab}
+          onChange={setTab}
+          items={[
+            {
+              id: 'plugin',
+              label: (
+                <span className="inline-flex items-center gap-1">
+                  <Puzzle className="w-3 h-3" aria-hidden="true" />
+                  Plugin Figma
+                </span>
+              ),
+            },
+            {
+              id: 'rest',
+              label: (
+                <span className="inline-flex items-center gap-1">
+                  <Link2 className="w-3 h-3" aria-hidden="true" />
+                  Link Figma
+                </span>
+              ),
+            },
+            {
+              id: 'manual',
+              label: (
+                <span className="inline-flex items-center gap-1">
+                  <Upload className="w-3 h-3" aria-hidden="true" />
+                  Upload Gambar
+                </span>
+              ),
+            },
+          ]}
+        />
       </div>
 
       {tab === 'plugin' && (
-        <div className="space-y-3 text-xs">
+        <div
+          id="proto-import-panel-plugin"
+          role="tabpanel"
+          aria-labelledby="proto-import-tab-plugin"
+          className="space-y-3 text-xs"
+        >
           <div className="bg-zinc-50 border border-zinc-200 rounded-md p-3 flex flex-wrap items-center justify-between gap-2">
             <span className="text-zinc-700">
               Gratis & tanpa batas di akun Figma Starter (hotspot + scroll otomatis terbaca).
@@ -764,7 +758,12 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
       )}
 
       {tab === 'rest' && (
-        <div className="space-y-3 text-xs">
+        <div
+          id="proto-import-panel-rest"
+          role="tabpanel"
+          aria-labelledby="proto-import-tab-rest"
+          className="space-y-3 text-xs"
+        >
           {restError && (
             <div
               role="alert"
@@ -1022,7 +1021,12 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
       )}
 
       {tab === 'manual' && (
-        <div className="space-y-2.5 text-xs">
+        <div
+          id="proto-import-panel-manual"
+          role="tabpanel"
+          aria-labelledby="proto-import-tab-manual"
+          className="space-y-2.5 text-xs"
+        >
           <input
             ref={fileInputRef}
             type="file"

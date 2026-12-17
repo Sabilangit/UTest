@@ -7,6 +7,7 @@ import { apiFetch, type AuthUser } from '../../api/client.js';
 import { formatMissionStatusText } from '../../components/StatusBadge.js';
 import type { CustomSurveySummary, SusAndProfileProps } from '../../components/SusReportTables.js';
 import type { TaskTableData } from '../../components/TaskReportTables.js';
+import { ErrorState } from '../../components/ui/index.js';
 
 interface PrintReportData {
   study: {
@@ -54,7 +55,7 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     profiles: true,
   });
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['report-tables', studyId],
     queryFn: () => apiFetch<PrintReportData>(`/api/studies/${studyId}/reports/tables`),
     enabled: Boolean(studyId),
@@ -65,6 +66,18 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     queryFn: () => apiFetch<PrintAnalyticsData>(`/api/studies/${studyId}/analytics`),
     enabled: Boolean(studyId),
   });
+
+  if (isError) {
+    return (
+      <div className="min-h-dvh bg-zinc-50 max-w-lg mx-auto px-4 py-16">
+        <ErrorState
+          title="Gagal memuat laporan cetak"
+          message="Data laporan tidak dapat diambil dari server."
+          onRetry={() => void refetch()}
+        />
+      </div>
+    );
+  }
 
   if (isLoading || !data) {
     return (

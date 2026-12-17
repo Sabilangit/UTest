@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 
 interface ModalProps {
@@ -20,6 +20,24 @@ export function Modal({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  const [rendered, setRendered] = useState(open);
+  const [closing, setClosing] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      setClosing(false);
+      return;
+    }
+    if (!rendered) return;
+    setClosing(true);
+    const timer = window.setTimeout(() => {
+      setRendered(false);
+      setClosing(false);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [open, rendered]);
 
   useEffect(() => {
     if (!open) return;
@@ -70,13 +88,15 @@ export function Modal({
     };
   }, [open]);
 
-  if (!open) return null;
+  if (!rendered) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-[2px] flex items-center justify-center p-4 utest-fade-in"
+      className={`fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 ${
+        closing ? 'utest-fade-out' : 'utest-fade-in'
+      }`}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
+        if (e.target === e.currentTarget && open) {
           onClose();
         }
       }}
@@ -87,9 +107,17 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`bg-white border border-zinc-200 rounded-lg w-full ${maxWidthClass} max-h-[90dvh] flex flex-col overflow-hidden shadow-lg utest-scale-in focus:outline-none`}
+        className={`bg-white border border-zinc-200 rounded-t-2xl sm:rounded-xl w-full ${maxWidthClass} max-h-[92dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden shadow-lg focus:outline-none ${
+          closing
+            ? 'utest-sheet-out sm:utest-scale-out'
+            : 'utest-sheet-in sm:utest-scale-in'
+        }`}
       >
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-zinc-100 shrink-0">
+        <div
+          aria-hidden="true"
+          className="sm:hidden w-9 h-1 rounded-full bg-zinc-200 mx-auto mt-2.5 shrink-0"
+        />
+        <div className="flex items-center justify-between gap-3 px-5 py-3.5 sm:py-4 border-b border-zinc-100 shrink-0">
           <h2 id={titleId} className="text-base font-semibold text-zinc-900">
             {title}
           </h2>
@@ -97,9 +125,9 @@ export function Modal({
             type="button"
             onClick={onClose}
             aria-label="Tutup dialog"
-            className="p-1.5 -mr-1.5 rounded-md text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
+            className="min-w-[36px] min-h-[36px] -mr-1.5 inline-flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 transition-colors cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
         <div data-modal-body className="p-5 overflow-y-auto space-y-4">

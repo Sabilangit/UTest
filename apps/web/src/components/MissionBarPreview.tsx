@@ -249,7 +249,7 @@ export function MissionBarPreview({
           <button
             type="button"
             onClick={() => setMinimized((v) => !v)}
-            className="px-1.5 py-0.5 rounded border border-zinc-200 bg-white text-[10.5px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+            className="px-1.5 py-0.5 rounded border border-zinc-200 bg-white text-[11px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
           >
             {minimized ? 'Mode Penuh' : 'Mode Ringkas'}
           </button>
@@ -263,7 +263,7 @@ export function MissionBarPreview({
           <span className="w-2 h-2 rounded-full bg-zinc-300" />
           <span className="w-2 h-2 rounded-full bg-zinc-300" />
         </div>
-        <div className="flex-1 min-w-0 px-2 py-0.5 rounded bg-zinc-50 border border-zinc-200/80 text-[10.5px] font-mono text-zinc-500 truncate">
+        <div className="flex-1 min-w-0 px-2 py-0.5 rounded bg-zinc-50 border border-zinc-200/80 text-[11px] font-mono text-zinc-500 truncate">
           {startUrl || '/'}
         </div>
       </div>

@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { Check, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Check, Eye, EyeOff } from 'lucide-react';
 import { apiFetch, ApiError, type AuthUser } from '../../api/client.js';
 import { UTestLogo } from '../../components/UTestLogo.js';
 import { useToast } from '../../components/ToastProvider.js';
+import { Button, Input } from '../../components/ui/index.js';
 
 export function RegisterPage() {
   const navigate = useNavigate();
@@ -42,9 +43,9 @@ export function RegisterPage() {
   return (
     <main
       id="main-content"
-      className="min-h-dvh bg-zinc-50 flex items-center justify-center p-4"
+      className="min-h-dvh utest-dot-grid flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-sm bg-white border border-zinc-200 rounded-lg p-6 space-y-5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
+      <div className="w-full max-w-sm bg-white border border-zinc-200 rounded-xl p-6 space-y-5 shadow-[0_1px_2px_rgba(24,24,27,0.04)] utest-scale-in">
         <div className="space-y-1">
           <UTestLogo />
           <h1 className="text-lg font-semibold text-zinc-900 pt-2 tracking-tight">Buat Akun Baru</h1>
@@ -65,7 +66,7 @@ export function RegisterPage() {
             <label htmlFor="reg-name" className="block text-xs font-medium text-zinc-700 mb-1">
               Nama
             </label>
-            <input
+            <Input
               id="reg-name"
               type="text"
               required
@@ -73,14 +74,13 @@ export function RegisterPage() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Nama peneliti"
-              className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
             />
           </div>
           <div>
             <label htmlFor="reg-email" className="block text-xs font-medium text-zinc-700 mb-1">
               Email
             </label>
-            <input
+            <Input
               id="reg-email"
               type="email"
               required
@@ -88,7 +88,6 @@ export function RegisterPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="nama@domain.com"
-              className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
             />
           </div>
           <div>
@@ -96,7 +95,7 @@ export function RegisterPage() {
               Password
             </label>
             <div className="relative">
-              <input
+              <Input
                 id="reg-password"
                 type={showPassword ? 'text' : 'password'}
                 required
@@ -105,34 +104,33 @@ export function RegisterPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Minimal 8 karakter"
-                className="w-full px-3 py-2 pr-9 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                className="pr-10"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
                 aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-md text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 cursor-pointer"
               >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                {showPassword ? (
+                  <EyeOff className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="w-4 h-4" aria-hidden="true" />
+                )}
               </button>
             </div>
             <div
               className={`mt-1.5 inline-flex items-center gap-1 text-[11px] tabular-nums ${
-                passwordValid ? 'text-emerald-700' : 'text-zinc-400'
+                passwordValid ? 'text-emerald-700 font-medium' : 'text-zinc-500'
               }`}
             >
               <Check className="w-3 h-3" aria-hidden="true" />
               <span>Minimal 8 karakter</span>
             </div>
           </div>
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-2.5 text-sm font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer"
-          >
-            {loading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+          <Button type="submit" variant="primary" size="md" loading={loading} className="w-full py-2.5">
             {loading ? 'Memproses...' : 'Daftar'}
-          </button>
+          </Button>
         </form>
 
         <p className="text-xs text-zinc-500 text-center">

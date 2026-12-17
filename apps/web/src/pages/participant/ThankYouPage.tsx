@@ -73,7 +73,7 @@ export function ThankYouPage() {
           </div>
         )}
 
-        <p className="text-xs text-zinc-400 pt-1">Anda dapat menutup halaman ini sekarang.</p>
+        <p className="text-xs text-zinc-500 pt-1">Anda dapat menutup halaman ini sekarang.</p>
       </div>
     </main>
   );
