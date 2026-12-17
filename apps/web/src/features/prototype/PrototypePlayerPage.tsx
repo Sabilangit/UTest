@@ -131,6 +131,7 @@ function sendBeaconJson(url: string, body: unknown) {
 const PROTO_DOCK_STORAGE_KEY = '__utest_proto_dock_corner';
 const PROTO_POS_STORAGE_KEY = '__utest_proto_panel_pos';
 const PROTO_MOBILE_DOCK_STORAGE_KEY = '__utest_proto_mobile_dock';
+const PROTO_COACHMARK_STORAGE_KEY = '__utest_proto_coachmark_seen';
 
 function getProtoCornerMeta(corner: DockCorner): {
   label: string;
@@ -259,6 +260,12 @@ export function PrototypePlayerPage() {
   const [missRipple, setMissRipple] = useState<{ x: number; y: number; key: number } | null>(null);
   const [screenImgRetry, setScreenImgRetry] = useState(0);
   const [overlayImgRetry, setOverlayImgRetry] = useState(0);
+  const [skipConfirm, setSkipConfirm] = useState(false);
+  const [copiedDemoField, setCopiedDemoField] = useState<'email' | 'pass' | null>(null);
+  const [coachmarkVisible, setCoachmarkVisible] = useState(false);
+  const coachmarkTimerRef = useRef<number | null>(null);
+  const skipTimerRef = useRef<number | null>(null);
+  const preloadedUrlsRef = useRef<Set<string>>(new Set());
 
   // Floating bar positioning refs
   const asideRef = useRef<HTMLElement | null>(null);
@@ -344,6 +351,21 @@ export function PrototypePlayerPage() {
       setSeqScore(null);
       setFeedbackText('');
       setSinglePreviewDone(false);
+      setSkipConfirm(false);
+
+      if (!sessionStorage.getItem(PROTO_COACHMARK_STORAGE_KEY)) {
+        setCoachmarkVisible(true);
+        try {
+          sessionStorage.setItem(PROTO_COACHMARK_STORAGE_KEY, '1');
+        } catch {
+          // ignore
+        }
+        if (coachmarkTimerRef.current !== null) window.clearTimeout(coachmarkTimerRef.current);
+        coachmarkTimerRef.current = window.setTimeout(() => {
+          setCoachmarkVisible(false);
+          coachmarkTimerRef.current = null;
+        }, 4500);
+      }
 
       missionStartMsRef.current = Date.now();
       clickCountRef.current = 0;
@@ -363,7 +385,35 @@ export function PrototypePlayerPage() {
   useEffect(() => {
     if (!config) return;
     initMission(Math.min(config.currentMissionIndex, Math.max(0, config.missions.length - 1)), config);
+    return () => {
+      if (coachmarkTimerRef.current !== null) window.clearTimeout(coachmarkTimerRef.current);
+      if (skipTimerRef.current !== null) window.clearTimeout(skipTimerRef.current);
+    };
   }, [config, initMission]);
+
+  // Preload adjacent screens linked from active screen hotspots + next mission start screen
+  useEffect(() => {
+    if (!config || !currentScreenId) return;
+    const urls = new Set<string>();
+    const curHotspots = hotspotsByScreen.get(currentScreenId) ?? [];
+    for (const hs of curHotspots) {
+      if (hs.targetScreenId) {
+        const scr = screensById.get(hs.targetScreenId);
+        if (scr?.imageUrl) urls.add(scr.imageUrl);
+      }
+    }
+    const nextMission = config.missions[missionIdx + 1];
+    if (nextMission?.startUrl) {
+      const nextScr = screensById.get(nextMission.startUrl);
+      if (nextScr?.imageUrl) urls.add(nextScr.imageUrl);
+    }
+    for (const url of urls) {
+      if (preloadedUrlsRef.current.has(url)) continue;
+      preloadedUrlsRef.current.add(url);
+      const img = new Image();
+      img.src = url;
+    }
+  }, [config, currentScreenId, hotspotsByScreen, screensById, missionIdx]);
 
   // Periodic click flush
   useEffect(() => {
@@ -739,6 +789,7 @@ export function PrototypePlayerPage() {
       if (!didDrag) {
         if (Math.hypot(rawDx, rawDy) < FLOATING_DRAG_THRESHOLD_PX) return;
         didDrag = true;
+        setCoachmarkVisible(false);
         isDraggingRef.current = true;
         setIsDragging(true);
         setIsSnapping(false);
@@ -1062,9 +1113,17 @@ export function PrototypePlayerPage() {
   const isDesktopFrame =
     config.prototypeConfig.viewportPreset === 'desktop' ||
     (activeScreen ? activeScreen.width > activeScreen.height : false);
+  const startScreenId =
+    (activeMission && config.screens.find((s) => s.id === activeMission.startUrl)?.id) ??
+    config.screens[0]?.id ??
+    null;
 
   return (
-    <div className="min-h-dvh utest-dot-grid flex flex-col items-center justify-center p-3 sm:p-6">
+    <div
+      className={`min-h-dvh utest-dot-grid flex flex-col items-center justify-center p-3 sm:p-6 ${
+        !isDesktopFrame ? 'max-sm:bg-white max-sm:p-0' : ''
+      }`}
+    >
       {/* Prototype Stage */}
       {activeScreen ? (
         <div
@@ -1073,7 +1132,11 @@ export function PrototypePlayerPage() {
           onClick={handleStageMissClick}
           className={`relative bg-white border border-zinc-200 shadow-sm overflow-x-hidden ${
             activeScreen.scrollDirection === 'vertical' ? 'overflow-y-auto max-h-[88dvh]' : 'overflow-y-hidden'
-          } ${isDesktopFrame ? 'w-full max-w-5xl rounded-lg' : 'w-full max-w-[390px] rounded-2xl'} ${transitionClass}`}
+          } ${
+            isDesktopFrame
+              ? 'w-full max-w-5xl rounded-lg'
+              : 'w-full max-w-[390px] rounded-2xl max-sm:max-w-none max-sm:rounded-none max-sm:border-0 max-sm:shadow-none max-sm:min-h-dvh'
+          } ${transitionClass}`}
           style={{
             aspectRatio:
               activeScreen.scrollDirection === 'vertical'
@@ -1311,6 +1374,16 @@ export function PrototypePlayerPage() {
             }`}
           >
             {!nearTop && toastBanner}
+            {!nearTop && coachmarkVisible && !toastMsg && !minimized && (
+              <button
+                type="button"
+                onClick={() => setCoachmarkVisible(false)}
+                className="mb-2 mx-3 sm:mx-0 w-[calc(100%-24px)] sm:w-full bg-zinc-900 text-white text-[11px] font-medium px-3 py-1.5 rounded-lg shadow-md flex items-center justify-between gap-2 cursor-pointer utest-fade-in"
+              >
+                <span>Geser atau ringkaskan panel jika menutupi layar</span>
+                <span aria-hidden="true" className="text-zinc-400">×</span>
+              </button>
+            )}
 
             {minimized ? (
               <div
@@ -1463,9 +1536,26 @@ export function PrototypePlayerPage() {
                     </span>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
+                    {startScreenId && activeScreen && activeScreen.id !== startScreenId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrentScreenId(startScreenId);
+                          setOverlayScreenId(null);
+                          setHistoryStack([]);
+                          setOffPathVisible(false);
+                        }}
+                        title="Kembali ke Screen Awal"
+                        aria-label="Kembali ke Screen Awal"
+                        className="p-1 rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
+                        setCoachmarkVisible(false);
                         const next = getNextDockCorner(corner);
                         setCorner(next);
                         setDragPos(null);
@@ -1482,6 +1572,7 @@ export function PrototypePlayerPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        setCoachmarkVisible(false);
                         const next = mobileDock === 'bottom' ? 'top' : 'bottom';
                         setMobileDock(next);
                         setMobileCompactY(null);
@@ -1499,7 +1590,10 @@ export function PrototypePlayerPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setMinimized(true)}
+                      onClick={() => {
+                        setCoachmarkVisible(false);
+                        setMinimized(true);
+                      }}
                       title="Ringkaskan"
                       aria-label="Ringkaskan panel"
                       className="p-1 rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
@@ -1614,10 +1708,26 @@ export function PrototypePlayerPage() {
 
                     <button
                       type="button"
-                      onClick={() => triggerTaskFinish('give_up')}
-                      className="ml-auto text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                      onClick={() => {
+                        if (!skipConfirm) {
+                          setSkipConfirm(true);
+                          if (skipTimerRef.current !== null) window.clearTimeout(skipTimerRef.current);
+                          skipTimerRef.current = window.setTimeout(() => {
+                            setSkipConfirm(false);
+                            skipTimerRef.current = null;
+                          }, 3000);
+                        } else {
+                          setSkipConfirm(false);
+                          triggerTaskFinish('give_up');
+                        }
+                      }}
+                      className={`ml-auto text-xs cursor-pointer ${
+                        skipConfirm
+                          ? 'text-rose-700 font-semibold'
+                          : 'text-zinc-500 hover:text-zinc-900'
+                      }`}
                     >
-                      Lewati
+                      {skipConfirm ? 'Yakin lewati?' : 'Lewati'}
                     </button>
                   </div>
 
@@ -1628,9 +1738,46 @@ export function PrototypePlayerPage() {
                   )}
 
                   {demoOpen && config.demoAccount.enabled && (
-                    <div className="bg-zinc-50 border border-zinc-200 rounded-md px-3 py-2 text-xs space-y-1">
-                      <div className="font-mono text-zinc-800">{config.demoAccount.email}</div>
-                      <div className="font-mono text-zinc-600">{config.demoAccount.password}</div>
+                    <div className="bg-zinc-50 border border-zinc-200 rounded-md px-3 py-2 text-xs space-y-1.5">
+                      {config.demoAccount.note && (
+                        <div className="text-[11px] text-zinc-500">{config.demoAccount.note}</div>
+                      )}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-zinc-500">Email</span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await navigator.clipboard?.writeText(config.demoAccount.email);
+                            setCopiedDemoField('email');
+                            window.setTimeout(() => setCopiedDemoField(null), 1500);
+                          }}
+                          className={`px-2 py-0.5 rounded border font-mono text-[11px] cursor-pointer ${
+                            copiedDemoField === 'email'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                              : 'bg-white border-zinc-200 text-zinc-800 hover:bg-zinc-100'
+                          }`}
+                        >
+                          {copiedDemoField === 'email' ? '✓ Tersalin' : config.demoAccount.email}
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-zinc-500">Password</span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await navigator.clipboard?.writeText(config.demoAccount.password);
+                            setCopiedDemoField('pass');
+                            window.setTimeout(() => setCopiedDemoField(null), 1500);
+                          }}
+                          className={`px-2 py-0.5 rounded border font-mono text-[11px] cursor-pointer ${
+                            copiedDemoField === 'pass'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                              : 'bg-white border-zinc-200 text-zinc-800 hover:bg-zinc-100'
+                          }`}
+                        >
+                          {copiedDemoField === 'pass' ? '✓ Tersalin' : config.demoAccount.password}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1638,6 +1785,16 @@ export function PrototypePlayerPage() {
             )}
 
             {nearTop && toastBanner}
+            {nearTop && coachmarkVisible && !toastMsg && !minimized && (
+              <button
+                type="button"
+                onClick={() => setCoachmarkVisible(false)}
+                className="mt-2 mx-3 sm:mx-0 w-[calc(100%-24px)] sm:w-full bg-zinc-900 text-white text-[11px] font-medium px-3 py-1.5 rounded-lg shadow-md flex items-center justify-between gap-2 cursor-pointer utest-fade-in"
+              >
+                <span>Geser atau ringkaskan panel jika menutupi layar</span>
+                <span aria-hidden="true" className="text-zinc-400">×</span>
+              </button>
+            )}
           </aside>
         );
       })()}

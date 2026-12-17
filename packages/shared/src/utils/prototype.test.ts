@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  analyzePrototypeFlow,
   detectStartSuccessConflict,
   extractScreenId,
   isAllowedFigmaImageUrl,
@@ -68,5 +69,18 @@ describe('Figma prototype shared helpers', () => {
     assert.equal(isAllowedFigmaImageUrl('https://figma.com.evil.com/x'), false);
     assert.equal(isAllowedFigmaImageUrl('https://user:pass@figma.com/x'), false);
     assert.equal(isAllowedFigmaImageUrl('https://figma.com:8443/x'), false);
+  });
+
+  it('detects dead-end and orphan screens in prototype flow health', () => {
+    const health = analyzePrototypeFlow(
+      [{ id: 's1' }, { id: 's2' }, { id: 's3' }, { id: 's4' }],
+      [
+        { screenId: 's1', actionType: 'navigate', targetScreenId: 's2' },
+        { screenId: 's2', actionType: 'navigate', targetScreenId: 's3' },
+      ],
+      [{ startUrl: 's1', successType: 'screen_reached', successValue: 's3' }],
+    );
+    assert.deepEqual(health.deadEndScreenIds, ['s4']);
+    assert.deepEqual(health.orphanScreenIds, ['s4']);
   });
 });

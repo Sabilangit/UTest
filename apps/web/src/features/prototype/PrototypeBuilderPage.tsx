@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -23,8 +23,12 @@ import {
 import {
   DEFAULT_GUARDRAIL_CONFIG,
   SUS_QUESTIONS_ID,
+  analyzePrototypeFlow,
+  countWords,
   detectStartSuccessConflict,
+  formatThankYouMessage,
   normalizeGuardrailConfig,
+  parseThankYouMessage,
   type MissionSuccessType,
   type ProfileFieldDef,
   type PrototypeActionType,
@@ -48,6 +52,7 @@ import { CollapsibleSection } from '../../components/CollapsibleSection.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { MissionBarPreview } from '../../components/MissionBarPreview.js';
 import { PreFlightModal } from '../../components/PreFlightModal.js';
+import { RichInstructionToolbar } from '../../components/RichInstructionToolbar.js';
 import { ShareKitModal } from '../../components/ShareKitModal.js';
 import { BuilderSkeleton } from '../../components/Skeletons.js';
 import { StudyStatusBadge } from '../../components/StatusBadge.js';
@@ -92,7 +97,10 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
   const [preFlightOpen, setPreFlightOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [confirmDeleteMissionOpen, setConfirmDeleteMissionOpen] = useState(false);
+  const [deleteScreenTarget, setDeleteScreenTarget] = useState<PrototypeScreenDto | null>(null);
+  const [deletingScreen, setDeletingScreen] = useState(false);
   const [step4Copied, setStep4Copied] = useState(false);
+  const instructionRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [studyDraft, setStudyDraft] = useState<StudyDetail | null>(null);
   const [missionDraft, setMissionDraft] = useState<MissionItem | null>(null);
@@ -789,20 +797,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                           </button>
                           <button
                             type="button"
-                            onClick={async () => {
-                              try {
-                                await apiFetch(`/api/studies/${studyId}/prototype/screens/${scr.id}`, {
-                                  method: 'DELETE',
-                                });
-                                refreshPrototype();
-                                toast('Screen dihapus');
-                              } catch (err) {
-                                toast(
-                                  err instanceof ApiError ? err.message : 'Gagal menghapus screen',
-                                  'error',
-                                );
-                              }
-                            }}
+                            onClick={() => setDeleteScreenTarget(scr)}
                             className="ml-auto p-1 rounded border border-zinc-200 bg-white text-zinc-500 hover:text-rose-700 cursor-pointer"
                             aria-label={`Hapus screen ${scr.name}`}
                           >
@@ -900,6 +895,62 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
               </div>
             </CollapsibleSection>
 
+            <CollapsibleSection
+              title="Akun Demo"
+              badge={studyDraft.demoAccountEnabled ? 'Aktif' : 'Opsional'}
+              badgeVariant={studyDraft.demoAccountEnabled ? 'active' : 'optional'}
+            >
+              <div className="space-y-3 text-sm">
+                <label className="flex items-center gap-2 text-xs font-medium text-zinc-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={studyDraft.demoAccountEnabled}
+                    onChange={(e) => updateStudyField('demoAccountEnabled', e.target.checked)}
+                    className="accent-zinc-900"
+                  />
+                  Tampilkan Akun Demo di Mission Bar
+                </label>
+                {studyDraft.demoAccountEnabled && (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs text-zinc-600 mb-1">Email Demo</label>
+                        <input
+                          type="text"
+                          value={studyDraft.demoAccountEmail}
+                          onChange={(e) => updateStudyField('demoAccountEmail', e.target.value)}
+                          placeholder="user@demo.local"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-zinc-600 mb-1">Password Demo</label>
+                        <input
+                          type="text"
+                          value={studyDraft.demoAccountPassword}
+                          onChange={(e) => updateStudyField('demoAccountPassword', e.target.value)}
+                          placeholder="Demo123!"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-600 mb-1">
+                        Catatan Akun Demo (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        value={studyDraft.demoAccountNote}
+                        onChange={(e) => updateStudyField('demoAccountNote', e.target.value)}
+                        placeholder="Gunakan akun ini untuk masuk pada Task 1."
+                        className="w-full px-2.5 py-1.5 text-xs border border-zinc-200 rounded-md"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </CollapsibleSection>
+
             <CollapsibleSection title="Teks Welcome & Penutup" badge="Opsional">
               <div className="space-y-3 text-xs">
                 <div>
@@ -920,6 +971,107 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                     className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
                   />
                 </div>
+                <div>
+                  <label className="block text-zinc-600 mb-1">Judul Penutup</label>
+                  <input
+                    type="text"
+                    value={studyDraft.thankYouTitle}
+                    onChange={(e) => updateStudyField('thankYouTitle', e.target.value)}
+                    className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
+                  />
+                </div>
+                {(() => {
+                  const parsedTy = parseThankYouMessage(studyDraft.thankYouMessage);
+                  return (
+                    <>
+                      <div>
+                        <label className="block text-zinc-600 mb-1">Pesan Penutup</label>
+                        <textarea
+                          rows={2}
+                          value={parsedTy.body}
+                          onChange={(e) =>
+                            updateStudyField(
+                              'thankYouMessage',
+                              formatThankYouMessage(
+                                e.target.value,
+                                parsedTy.ctaLabel ?? '',
+                                parsedTy.ctaUrl ?? '',
+                              ),
+                            )
+                          }
+                          className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-zinc-100">
+                        <div>
+                          <label className="block text-zinc-600 mb-1">
+                            Tombol Penutup (Opsional)
+                          </label>
+                          <input
+                            type="text"
+                            value={parsedTy.ctaLabel ?? ''}
+                            onChange={(e) =>
+                              updateStudyField(
+                                'thankYouMessage',
+                                formatThankYouMessage(
+                                  parsedTy.body,
+                                  e.target.value,
+                                  parsedTy.ctaUrl ?? '',
+                                ),
+                              )
+                            }
+                            placeholder="Contoh: Klaim Insentif"
+                            className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-zinc-600 mb-1">
+                            URL Tujuan (https://...)
+                          </label>
+                          <input
+                            type="url"
+                            value={parsedTy.ctaUrl ?? ''}
+                            onChange={(e) =>
+                              updateStudyField(
+                                'thankYouMessage',
+                                formatThankYouMessage(
+                                  parsedTy.body,
+                                  parsedTy.ctaLabel ?? '',
+                                  e.target.value,
+                                ),
+                              )
+                            }
+                            placeholder="https://form.contoh.com"
+                            className="w-full px-2.5 py-1.5 font-mono border border-zinc-200 rounded-md"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+            </CollapsibleSection>
+
+            <CollapsibleSection title="Opsi Rekaman" badge="Aktif" badgeVariant="active">
+              <div className="flex flex-wrap gap-4 text-xs text-zinc-700">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={studyDraft.enableClickTracking}
+                    onChange={(e) => updateStudyField('enableClickTracking', e.target.checked)}
+                    className="accent-zinc-900"
+                  />
+                  Rekam Klik & Heatmap
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={studyDraft.enableSessionReplay}
+                    onChange={(e) => updateStudyField('enableSessionReplay', e.target.checked)}
+                    className="accent-zinc-900"
+                  />
+                  Rekam Session Replay
+                </label>
               </div>
             </CollapsibleSection>
           </div>
@@ -1071,10 +1223,34 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">
-                        Instruksi Tugas
-                      </label>
+                      {(() => {
+                        const words = countWords(missionDraft.instruction);
+                        return (
+                          <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                            <label className="block text-xs font-medium text-zinc-700">
+                              Instruksi Tugas
+                            </label>
+                            <div className="flex items-center gap-2.5">
+                              <RichInstructionToolbar
+                                textareaRef={instructionRef}
+                                value={missionDraft.instruction}
+                                onChange={(next) => updateMissionField('instruction', next)}
+                              />
+                              {words > 0 && (
+                                <span
+                                  className={`text-[11px] tabular-nums ${
+                                    words > 20 ? 'text-amber-700 font-medium' : 'text-zinc-400'
+                                  }`}
+                                >
+                                  {words} kata
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
                       <textarea
+                        ref={instructionRef}
                         rows={2}
                         value={missionDraft.instruction}
                         onChange={(e) => updateMissionField('instruction', e.target.value)}
@@ -1477,6 +1653,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                   onPickHotspot={handleCanvasHotspotPick}
                   onCancelPick={() => setPickMode(null)}
                   highlightedHotspotIds={highlightedHotspotIds}
+                  flowHealth={analyzePrototypeFlow(screens, hotspots, studyDraft.missions)}
                   onCreateHotspot={async (input) => {
                     try {
                       await apiFetch(`/api/studies/${studyId}/prototype/hotspots`, {
@@ -1599,6 +1776,20 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                         <option value="scale_5">Skala 1–5</option>
                         <option value="multiple_choice">Pilihan Ganda</option>
                       </select>
+                      <label className="inline-flex items-center gap-1.5 text-zinc-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={q.isRequired}
+                          onChange={(e) => {
+                            const next = [...questionsDraft];
+                            next[idx] = { ...q, isRequired: e.target.checked };
+                            setQuestionsDraft(next);
+                            setQuestionsDirty(true);
+                          }}
+                          className="accent-zinc-900"
+                        />
+                        Wajib diisi
+                      </label>
                       <button
                         type="button"
                         onClick={() => {
@@ -1622,6 +1813,26 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                       placeholder="Tulis pertanyaan..."
                       className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
                     />
+                    {q.questionType === 'multiple_choice' && (
+                      <input
+                        type="text"
+                        value={(q.options ?? []).join(', ')}
+                        onChange={(e) => {
+                          const next = [...questionsDraft];
+                          next[idx] = {
+                            ...q,
+                            options: e.target.value
+                              .split(',')
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          };
+                          setQuestionsDraft(next);
+                          setQuestionsDirty(true);
+                        }}
+                        placeholder="Pilihan (pisahkan dengan koma, mis. Mudah, Cukup, Sulit)"
+                        className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md bg-zinc-50"
+                      />
+                    )}
                   </div>
                 ))}
                 <button
@@ -1830,10 +2041,38 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
         }}
       />
 
+      <ConfirmDialog
+        open={Boolean(deleteScreenTarget)}
+        title="Hapus Screen"
+        message={`Screen "${deleteScreenTarget?.name ?? ''}" beserta hotspot di dalamnya akan dihapus permanen.`}
+        loading={deletingScreen}
+        onCancel={() => setDeleteScreenTarget(null)}
+        onConfirm={async () => {
+          if (!deleteScreenTarget) return;
+          setDeletingScreen(true);
+          try {
+            await apiFetch(`/api/studies/${studyId}/prototype/screens/${deleteScreenTarget.id}`, {
+              method: 'DELETE',
+            });
+            refreshPrototype();
+            setDeleteScreenTarget(null);
+            toast('Screen dihapus');
+          } catch (err) {
+            toast(
+              err instanceof ApiError ? err.message : 'Gagal menghapus screen',
+              'error',
+            );
+          } finally {
+            setDeletingScreen(false);
+          }
+        }}
+      />
+
       <PreFlightModal
         open={preFlightOpen}
         study={studyDraft}
         publishing={statusMutation.isPending}
+        prototypeScreenCount={screens.length}
         onClose={() => setPreFlightOpen(false)}
         onPublish={() => statusMutation.mutate('active')}
       />

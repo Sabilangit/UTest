@@ -7,6 +7,7 @@ interface PreFlightModalProps {
   open: boolean;
   study: StudyDetail;
   publishing: boolean;
+  prototypeScreenCount?: number;
   onClose: () => void;
   onPublish: () => void;
 }
@@ -15,9 +16,11 @@ export function PreFlightModal({
   open,
   study,
   publishing,
+  prototypeScreenCount,
   onClose,
   onPublish,
 }: PreFlightModalProps) {
+  const isPrototype = study.targetType === 'prototype';
   const hasMissions = study.missions.length > 0;
   const missionsValid = study.missions.every(
     (m) =>
@@ -46,7 +49,9 @@ export function PreFlightModal({
       required: true,
     },
     {
-      label: 'URL mulai & target sukses terisi',
+      label: isPrototype
+        ? 'Screen mulai & target sukses terisi'
+        : 'URL mulai & target sukses terisi',
       ok: hasMissions && missionsValid,
       required: true,
     },
@@ -66,11 +71,17 @@ export function PreFlightModal({
       ok: warningTasks.length === 0,
       required: false,
     },
-    {
-      label: 'Snippet tracker terverifikasi',
-      ok: Boolean(study.verifiedAt),
-      required: false,
-    },
+    isPrototype
+      ? {
+          label: 'Minimal 1 screen prototype tersedia',
+          ok: (prototypeScreenCount ?? 0) > 0,
+          required: true,
+        }
+      : {
+          label: 'Snippet tracker terverifikasi',
+          ok: Boolean(study.verifiedAt),
+          required: false,
+        },
     {
       label: 'Mode Preview sudah dicoba',
       ok: Boolean(study.previewRunAt),

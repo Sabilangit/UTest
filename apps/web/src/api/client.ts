@@ -56,6 +56,10 @@ export interface StudyListItem {
   status: StudyStatus;
   maxRespondents: number | null;
   verifiedAt: string | null;
+  missionCount?: number;
+  openIssueCount?: number;
+  firstScreenImageUrl?: string | null;
+  lastResponseAt?: string | null;
   sessionCount: number;
   completedCount: number;
   completionRate: number;

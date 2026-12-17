@@ -270,14 +270,17 @@ export interface StudyTemplateMission {
 }
 
 export interface StudyTemplateDef {
-  id: 'blank' | 'web_sus_3tasks';
+  id: 'blank' | 'web_sus_3tasks' | 'prototype_sus_3tasks';
   label: string;
   enableSus: boolean;
   profileFields: ProfileFieldDef[];
   missions: StudyTemplateMission[];
 }
 
-export const STUDY_TEMPLATES: Record<'blank' | 'web_sus_3tasks', StudyTemplateDef> = {
+export const STUDY_TEMPLATES: Record<
+  'blank' | 'web_sus_3tasks' | 'prototype_sus_3tasks',
+  StudyTemplateDef
+> = {
   blank: {
     id: 'blank',
     label: 'Kosong (Blank)',
@@ -343,6 +346,73 @@ export const STUDY_TEMPLATES: Record<'blank' | 'web_sus_3tasks', StudyTemplateDe
         successType: 'url_contains',
         successValue: '/order-confirmed',
         guardrailConfig: { ...DEFAULT_GUARDRAIL_CONFIG },
+      },
+    ],
+  },
+  prototype_sus_3tasks: {
+    id: 'prototype_sus_3tasks',
+    label: 'Template Prototype + SUS (3 Task)',
+    enableSus: true,
+    profileFields: [
+      {
+        id: 'role',
+        label: 'Peran',
+        fieldType: 'select',
+        options: ['Mahasiswa', 'Desainer', 'Developer', 'Produk / Bisnis', 'Lainnya'],
+        required: true,
+      },
+      {
+        id: 'age_group',
+        label: 'Rentang Usia',
+        fieldType: 'select',
+        options: ['< 20 tahun', '20–29 tahun', '30–39 tahun', '>= 40 tahun'],
+        required: true,
+      },
+    ],
+    missions: [
+      {
+        title: 'Eksplorasi Layar Utama',
+        contextText: 'Anda baru membuka aplikasi ini dan ingin memahami navigasi utamanya.',
+        instruction: 'Temukan menu atau tombol utama untuk memulai alur fitur yang diminta.',
+        hintText: 'Perhatikan tombol ajakan utama (CTA) di layar awal.',
+        startUrl: '',
+        successType: 'manual',
+        successValue: '',
+        guardrailConfig: {
+          ...DEFAULT_GUARDRAIL_CONFIG,
+          smartFrictionEnabled: true,
+          deadClickThreshold: 2,
+          idleHintSeconds: 30,
+        },
+      },
+      {
+        title: 'Lakukan Aksi Inti',
+        contextText: 'Anda sudah masuk ke halaman fitur utama.',
+        instruction: 'Pilih item atau isi langkah inti hingga menuju layar ringkasan.',
+        hintText: 'Klik area interaktif di tengah layar untuk melanjutkan.',
+        startUrl: '',
+        successType: 'manual',
+        successValue: '',
+        guardrailConfig: {
+          ...DEFAULT_GUARDRAIL_CONFIG,
+          smartFrictionEnabled: true,
+          deadClickThreshold: 2,
+          idleHintSeconds: 30,
+        },
+      },
+      {
+        title: 'Selesaikan Alur Akhir',
+        contextText: 'Anda berada di tahap konfirmasi sebelum menyelesaikan proses.',
+        instruction: 'Tuntaskan konfirmasi akhir hingga halaman sukses muncul.',
+        hintText: 'Tekan tombol konfirmasi utama di bagian bawah layar.',
+        startUrl: '',
+        successType: 'manual',
+        successValue: '',
+        guardrailConfig: {
+          ...DEFAULT_GUARDRAIL_CONFIG,
+          smartFrictionEnabled: true,
+          deadClickThreshold: 2,
+        },
       },
     ],
   },

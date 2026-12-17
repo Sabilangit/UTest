@@ -8,12 +8,29 @@ import {
   type MissionResultStatus,
   type NarrativeTaskStat,
   type ProfileFieldDef,
+  type ViewportBucket,
 } from '@utest/shared';
 import { db } from '../db/index.js';
-import { missionResults, missions, sessions, studies } from '../db/schema.js';
+import {
+  missionResults,
+  missions,
+  sessions,
+  studies,
+  surveyAnswers,
+  surveyQuestions,
+} from '../db/schema.js';
 import { resolveExpiredDropOffs } from './dropoff-resolver.js';
 
-export async function getStudyAnalyticsAndTables(studyId: string) {
+export interface AnalyticsSegmentationFilters {
+  viewport?: ViewportBucket;
+  profileFieldId?: string;
+  profileValue?: string;
+}
+
+export async function getStudyAnalyticsAndTables(
+  studyId: string,
+  filters?: AnalyticsSegmentationFilters,
+) {
   await resolveExpiredDropOffs(studyId);
 
   const [study] = await db.select().from(studies).where(eq(studies.id, studyId));
@@ -25,11 +42,51 @@ export async function getStudyAnalyticsAndTables(studyId: string) {
     .where(eq(missions.studyId, studyId))
     .orderBy(asc(missions.orderIndex));
 
-  const studySessions = await db
+  const allStudySessions = await db
     .select()
     .from(sessions)
     .where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, false)))
     .orderBy(asc(sessions.participantSeq));
+
+  const profileFields = (study.profileFields ?? []) as ProfileFieldDef[];
+  const viewports = { desktop: 0, tablet: 0, mobile: 0 };
+  const profileValuesMap: Record<string, Set<string>> = {};
+  for (const pf of profileFields) {
+    profileValuesMap[pf.id] = new Set<string>();
+  }
+
+  for (const s of allStudySessions) {
+    if (s.viewportBucket === 'desktop') viewports.desktop += 1;
+    else if (s.viewportBucket === 'tablet') viewports.tablet += 1;
+    else if (s.viewportBucket === 'mobile') viewports.mobile += 1;
+
+    for (const pf of profileFields) {
+      const val = (s.participantProfile?.[pf.id] ?? '').trim();
+      if (val) profileValuesMap[pf.id].add(val);
+    }
+  }
+
+  const profileValues: Record<string, string[]> = {};
+  for (const pf of profileFields) {
+    profileValues[pf.id] = Array.from(profileValuesMap[pf.id]).sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true }),
+    );
+  }
+
+  const filterOptions = {
+    totalUnfilteredSessions: allStudySessions.length,
+    viewports,
+    profileValues,
+  };
+
+  const studySessions = allStudySessions.filter((s) => {
+    if (filters?.viewport && s.viewportBucket !== filters.viewport) return false;
+    if (filters?.profileFieldId && filters?.profileValue) {
+      const val = (s.participantProfile?.[filters.profileFieldId] ?? '').trim();
+      if (val !== filters.profileValue) return false;
+    }
+    return true;
+  });
 
   const sessionIds = studySessions.map((s) => s.id);
   const allResults =
@@ -290,12 +347,88 @@ export async function getStudyAnalyticsAndTables(studyId: string) {
         ) / 10
       : 0;
 
+  const studyQuestions = await db
+    .select()
+    .from(surveyQuestions)
+    .where(eq(surveyQuestions.studyId, studyId))
+    .orderBy(asc(surveyQuestions.orderIndex));
+
+  const allSurveyAnswers =
+    sessionIds.length > 0
+      ? await db
+          .select()
+          .from(surveyAnswers)
+          .where(inArray(surveyAnswers.sessionId, sessionIds))
+      : [];
+
+  const customSurvey = studyQuestions.map((q) => {
+    const qAnswers = allSurveyAnswers
+      .filter((a) => a.questionId === q.id && a.answerValue.trim() !== '')
+      .sort((a, b) => {
+        const sa = sessionMap.get(a.sessionId)?.participantSeq ?? 0;
+        const sb = sessionMap.get(b.sessionId)?.participantSeq ?? 0;
+        return sa - sb;
+      });
+
+    const responseCount = qAnswers.length;
+    let avgScale: number | null = null;
+    let distribution: { label: string; count: number; pct: number }[] = [];
+
+    if (q.questionType === 'scale_5') {
+      const nums = qAnswers
+        .map((a) => Number(a.answerValue.trim()))
+        .filter((n) => Number.isFinite(n) && n >= 1 && n <= 5);
+      if (nums.length > 0) {
+        avgScale = Math.round((nums.reduce((acc, v) => acc + v, 0) / nums.length) * 10) / 10;
+      }
+      distribution = ['1', '2', '3', '4', '5'].map((lbl) => {
+        const count = nums.filter((n) => String(n) === lbl).length;
+        return {
+          label: lbl,
+          count,
+          pct: nums.length > 0 ? Math.round((count / nums.length) * 100) : 0,
+        };
+      });
+    } else if (q.questionType === 'multiple_choice') {
+      const counts = new Map<string, number>();
+      for (const opt of q.options ?? []) {
+        counts.set(opt, 0);
+      }
+      for (const a of qAnswers) {
+        const val = a.answerValue.trim();
+        counts.set(val, (counts.get(val) ?? 0) + 1);
+      }
+      distribution = Array.from(counts.entries()).map(([label, count]) => ({
+        label,
+        count,
+        pct: responseCount > 0 ? Math.round((count / responseCount) * 100) : 0,
+      }));
+    }
+
+    return {
+      questionId: q.id,
+      orderIndex: q.orderIndex,
+      questionType: q.questionType,
+      prompt: q.prompt,
+      options: q.options ?? [],
+      responseCount,
+      avgScale,
+      distribution,
+      responses: qAnswers.map((a) => ({
+        sessionId: a.sessionId,
+        participantCode: `R${sessionMap.get(a.sessionId)?.participantSeq ?? '?'}`,
+        answerValue: a.answerValue,
+      })),
+    };
+  });
+
   return {
     study: {
       id: study.id,
       shortCode: study.shortCode,
       title: study.title,
       baseUrl: study.baseUrl,
+      targetType: study.targetType,
       status: study.status,
       maxRespondents: study.maxRespondents,
       profileFields: study.profileFields as ProfileFieldDef[],
@@ -310,6 +443,7 @@ export async function getStudyAnalyticsAndTables(studyId: string) {
       avgSusScore,
       susInterpretation,
       narrativeSummary,
+      filterOptions,
       funnel: narrativeTasks.map((t) => ({
         orderIndex: t.orderIndex,
         title: t.title,
@@ -322,6 +456,7 @@ export async function getStudyAnalyticsAndTables(studyId: string) {
     },
     tables: {
       narrativeSummary,
+      filterOptions,
       profiles,
       tasks: taskTables,
       sus: {
@@ -330,6 +465,7 @@ export async function getStudyAnalyticsAndTables(studyId: string) {
         avgSusScore,
         interpretation: susInterpretation,
       },
+      customSurvey,
     },
   };
 }

@@ -29,7 +29,9 @@ import {
   TASK_PRESETS,
   countWords,
   detectStartSuccessConflict,
+  formatThankYouMessage,
   normalizeGuardrailConfig,
+  parseThankYouMessage,
   validateMissionConfig,
   type CheckpointType,
   type MissionCheckpoint,
@@ -55,6 +57,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { GuardrailEditor } from '../../components/GuardrailEditor.js';
 import { MissionBarPreview } from '../../components/MissionBarPreview.js';
 import { PreFlightModal } from '../../components/PreFlightModal.js';
+import { RichInstructionToolbar } from '../../components/RichInstructionToolbar.js';
 import { ShareKitModal } from '../../components/ShareKitModal.js';
 import { BuilderSkeleton } from '../../components/Skeletons.js';
 import { SnippetTabs } from '../../components/SnippetTabs.js';
@@ -144,6 +147,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
     checkpointId?: string;
   } | null>(null);
   const pickerIntervalRef = useRef<number | null>(null);
+  const instructionRef = useRef<HTMLTextAreaElement | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ['study', studyId],
@@ -1067,6 +1071,75 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                     className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
                   />
                 </div>
+                {(() => {
+                  const parsedTy = parseThankYouMessage(studyDraft.thankYouMessage);
+                  return (
+                    <>
+                      <div>
+                        <label className="block text-zinc-600 mb-1">Pesan Penutup</label>
+                        <textarea
+                          rows={2}
+                          value={parsedTy.body}
+                          onChange={(e) =>
+                            updateStudyField(
+                              'thankYouMessage',
+                              formatThankYouMessage(
+                                e.target.value,
+                                parsedTy.ctaLabel ?? '',
+                                parsedTy.ctaUrl ?? '',
+                              ),
+                            )
+                          }
+                          className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-zinc-100">
+                        <div>
+                          <label className="block text-zinc-600 mb-1">
+                            Tombol Penutup (Opsional)
+                          </label>
+                          <input
+                            type="text"
+                            value={parsedTy.ctaLabel ?? ''}
+                            onChange={(e) =>
+                              updateStudyField(
+                                'thankYouMessage',
+                                formatThankYouMessage(
+                                  parsedTy.body,
+                                  e.target.value,
+                                  parsedTy.ctaUrl ?? '',
+                                ),
+                              )
+                            }
+                            placeholder="Contoh: Klaim Insentif"
+                            className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-md"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-zinc-600 mb-1">
+                            URL Tujuan (https://...)
+                          </label>
+                          <input
+                            type="url"
+                            value={parsedTy.ctaUrl ?? ''}
+                            onChange={(e) =>
+                              updateStudyField(
+                                'thankYouMessage',
+                                formatThankYouMessage(
+                                  parsedTy.body,
+                                  parsedTy.ctaLabel ?? '',
+                                  e.target.value,
+                                ),
+                              )
+                            }
+                            placeholder="https://form.contoh.com"
+                            className="w-full px-2.5 py-1.5 font-mono border border-zinc-200 rounded-md"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             </CollapsibleSection>
 
@@ -1353,23 +1426,31 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                 Instruksi Tugas
                                 <TooltipIcon text="Pakai bahasa singkat. Mendukung **tebal**, - poin, dan `salin` (1 klik salin)." />
                               </label>
-                              {words > 0 && (
-                                <span
-                                  className={`text-[11px] tabular-nums ${
-                                    words > 20
-                                      ? 'text-amber-700 font-medium'
-                                      : 'text-zinc-400'
-                                  }`}
-                                >
-                                  {words > 20
-                                    ? `${words} kata • Ringkas agar mudah dibaca di HP`
-                                    : `${words} kata`}
-                                </span>
-                              )}
+                              <div className="flex items-center gap-2.5">
+                                <RichInstructionToolbar
+                                  textareaRef={instructionRef}
+                                  value={missionDraft.instruction}
+                                  onChange={(next) => updateMissionField('instruction', next)}
+                                />
+                                {words > 0 && (
+                                  <span
+                                    className={`text-[11px] tabular-nums ${
+                                      words > 20
+                                        ? 'text-amber-700 font-medium'
+                                        : 'text-zinc-400'
+                                    }`}
+                                  >
+                                    {words > 20
+                                      ? `${words} kata • Ringkas agar mudah dibaca di HP`
+                                      : `${words} kata`}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           );
                         })()}
                         <textarea
+                          ref={instructionRef}
                           id="mission-instruction"
                           rows={2}
                           value={missionDraft.instruction}
@@ -1981,6 +2062,20 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                         <option value="scale_5">Skala 1–5</option>
                         <option value="multiple_choice">Pilihan Ganda</option>
                       </select>
+                      <label className="inline-flex items-center gap-1.5 text-zinc-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={q.isRequired}
+                          onChange={(e) => {
+                            const next = [...questionsDraft];
+                            next[idx] = { ...q, isRequired: e.target.checked };
+                            setQuestionsDraft(next);
+                            setQuestionsDirty(true);
+                          }}
+                          className="accent-zinc-900"
+                        />
+                        Wajib diisi
+                      </label>
                       <button
                         type="button"
                         aria-label={`Hapus pertanyaan ${idx + 1}`}

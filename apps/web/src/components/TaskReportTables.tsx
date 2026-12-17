@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Download, Play } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Download, Play, Trash2 } from 'lucide-react';
 import { apiFetch } from '../api/client.js';
 import { copyTableToClipboard } from '../utils/copyTable.js';
 import { HintSourceBadge, MissionStatusBadge, SeqScoreBadge } from './StatusBadge.js';
@@ -69,22 +69,32 @@ const HINT_LABEL: Record<string, string> = {
 
 type SortKey = 'participantCode' | 'durationSec' | 'clickCount' | 'wrongClickCount';
 
+export interface DeleteSessionRequest {
+  sessionId: string;
+  participantCode: string;
+  participantName?: string;
+}
+
 export function TaskReportTables({
   studyId,
   tasks,
   initialTaskIdx = 0,
   onQualitativeUpdated,
+  onRequestDeleteSession,
 }: {
   studyId: string;
   tasks: TaskTableData[];
   initialTaskIdx?: number;
   onQualitativeUpdated: () => void;
+  onRequestDeleteSession?: (target: DeleteSessionRequest) => void;
 }) {
   const { toast } = useToast();
   const [selectedIdx, setSelectedIdx] = useState(initialTaskIdx);
   const [onlyIssues, setOnlyIssues] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const saveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setSelectedIdx(initialTaskIdx);
@@ -149,14 +159,18 @@ export function TaskReportTables({
     resultId: string,
     payload: { usabilityIssue?: string; researcherNote?: string },
   ) => {
+    setSaveStatus('saving');
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
     try {
       await apiFetch(`/api/studies/${studyId}/mission-results/${resultId}/qualitative`, {
         method: 'PATCH',
         body: JSON.stringify(payload),
       });
-      toast('Catatan disimpan');
+      setSaveStatus('saved');
+      saveTimerRef.current = window.setTimeout(() => setSaveStatus('idle'), 2500);
       onQualitativeUpdated();
     } catch {
+      setSaveStatus('idle');
       toast('Gagal menyimpan catatan', 'error');
     }
   };
@@ -320,12 +334,18 @@ export function TaskReportTables({
                 <th className="px-3 py-2.5 font-medium">Petunjuk</th>
                 <th className="px-3 py-2.5 font-medium">Status</th>
                 <th className="px-3 py-2.5 font-medium text-right">Success Rate</th>
+                {onRequestDeleteSession && (
+                  <th className="px-3 py-2.5 font-medium text-right">Aksi</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 tabular-nums">
               {sortedQuant.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-6 text-center text-zinc-500">
+                  <td
+                    colSpan={onRequestDeleteSession ? 9 : 8}
+                    className="px-4 py-6 text-center text-zinc-500"
+                  >
                     Belum ada data percobaan pada task ini.
                   </td>
                 </tr>
@@ -372,6 +392,24 @@ export function TaskReportTables({
                           {q.successRatePct}%
                         </span>
                       </td>
+                      {onRequestDeleteSession && (
+                        <td className="px-3 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onRequestDeleteSession({
+                                sessionId: q.sessionId,
+                                participantCode: q.participantCode,
+                              })
+                            }
+                            aria-label={`Hapus sesi ${q.participantCode}`}
+                            title={`Hapus sesi ${q.participantCode}`}
+                            className="inline-flex items-center justify-center p-1.5 rounded border border-transparent text-zinc-400 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-200 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })
@@ -390,6 +428,9 @@ export function TaskReportTables({
                   <td className="px-3 py-2 text-zinc-400">—</td>
                   <td className="px-3 py-2 text-zinc-400">—</td>
                   <td className="px-3 py-2 text-right">{task.summary.successRatePct}%</td>
+                  {onRequestDeleteSession && (
+                    <td className="px-3 py-2 text-right text-zinc-400">—</td>
+                  )}
                 </tr>
               )}
             </tbody>
@@ -400,9 +441,19 @@ export function TaskReportTables({
       {/* Qualitative & Task Issue Table */}
       <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
         <div className="px-4 py-3 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-zinc-900">
-            Tabel Kualitatif & Task Issue — Task {task.orderIndex}
-          </h3>
+          <div className="flex items-center gap-2.5">
+            <h3 className="text-sm font-semibold text-zinc-900">
+              Tabel Kualitatif & Task Issue — Task {task.orderIndex}
+            </h3>
+            {saveStatus === 'saving' ? (
+              <span className="text-[11px] text-zinc-400">Menyimpan...</span>
+            ) : saveStatus === 'saved' ? (
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                Tersimpan
+              </span>
+            ) : null}
+          </div>
           <div className="flex items-center gap-2">
             <label className="inline-flex items-center gap-1.5 text-xs text-zinc-700 cursor-pointer">
               <input
@@ -435,7 +486,7 @@ export function TaskReportTables({
                 <th className="px-3 py-2.5 font-medium">Feedback Responden</th>
                 <th className="px-3 py-2.5 font-medium min-w-[200px]">Task Issue</th>
                 <th className="px-3 py-2.5 font-medium min-w-[200px]">Catatan Peneliti</th>
-                <th className="px-3 py-2.5 font-medium">Replay</th>
+                <th className="px-3 py-2.5 font-medium text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100">
@@ -510,13 +561,31 @@ export function TaskReportTables({
                       />
                     </td>
                     <td className="px-3 py-2.5">
-                      <Link
-                        to={`/studies/${studyId}/sessions/${q.sessionId}`}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 whitespace-nowrap"
-                      >
-                        <Play className="w-3 h-3" />
-                        Replay
-                      </Link>
+                      <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                        <Link
+                          to={`/studies/${studyId}/sessions/${q.sessionId}?missionId=${task.missionId}`}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                        >
+                          <Play className="w-3 h-3" />
+                          Replay
+                        </Link>
+                        {onRequestDeleteSession && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onRequestDeleteSession({
+                                sessionId: q.sessionId,
+                                participantCode: q.participantCode,
+                              })
+                            }
+                            aria-label={`Hapus sesi ${q.participantCode}`}
+                            title={`Hapus sesi ${q.participantCode}`}
+                            className="inline-flex items-center justify-center p-1.5 rounded border border-zinc-200 bg-white text-zinc-400 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-200 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))

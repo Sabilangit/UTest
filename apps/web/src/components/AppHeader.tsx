@@ -1,8 +1,9 @@
-import { Fragment } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { LogOut } from 'lucide-react';
+import { LogOut, Search } from 'lucide-react';
 import { apiFetch, type AuthUser } from '../api/client.js';
+import { CommandPalette } from './CommandPalette.js';
 import { UTestLogo } from './UTestLogo.js';
 import { useToast } from './ToastProvider.js';
 
@@ -21,6 +22,18 @@ export function AppHeader({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleLogout = async () => {
     await apiFetch('/api/auth/logout', { method: 'POST' });
@@ -77,6 +90,18 @@ export function AppHeader({
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            aria-label="Navigasi cepat"
+            className="inline-flex items-center gap-2 px-2.5 py-1.5 text-xs text-zinc-500 rounded-md border border-zinc-200 bg-zinc-50/80 hover:bg-zinc-100 hover:text-zinc-800 cursor-pointer"
+          >
+            <Search className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+            <span className="hidden md:inline">Cari...</span>
+            <kbd className="hidden sm:inline-block px-1 py-0.2 text-[10px] font-mono bg-white border border-zinc-200 rounded text-zinc-500">
+              Ctrl K
+            </kbd>
+          </button>
           <div className="flex items-center gap-2" title={user.email}>
             <span
               aria-hidden="true"
@@ -99,6 +124,7 @@ export function AppHeader({
           </button>
         </div>
       </div>
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </header>
   );
 }

@@ -1,4 +1,56 @@
+import { SUS_QUESTIONS_ID } from '../constants/index.js';
 import type { SusBreakdown, SusInterpretation } from '../types/index.js';
+
+export interface SusItemDiagnostic {
+  index: number;
+  code: string;
+  polarity: 'positive' | 'negative';
+  text: string;
+  avgConverted: number;
+  scorePct: number;
+  isWeakest: boolean;
+}
+
+/**
+ * Computes per-item (Q1-Q10) average converted SUS contribution (0..4 scale)
+ * and marks up to 2 lowest-scoring items below 3.0 as improvement priorities.
+ */
+export function computeSusItemDiagnostics(convertedRows: number[][]): SusItemDiagnostic[] {
+  const count = convertedRows.length;
+  const items = SUS_QUESTIONS_ID.map((q, idx) => {
+    const avgConverted =
+      count > 0
+        ? Math.round(
+            (convertedRows.reduce((sum, row) => sum + (row[idx] ?? 0), 0) / count) * 100,
+          ) / 100
+        : 0;
+    return {
+      index: q.index,
+      code: q.code,
+      polarity: q.polarity,
+      text: q.text,
+      avgConverted,
+      scorePct: count > 0 ? Math.round((avgConverted / 4) * 100) : 0,
+      isWeakest: false,
+    };
+  });
+
+  if (count > 0) {
+    const weakest = items
+      .filter((item) => item.avgConverted < 3.0)
+      .slice()
+      .sort((a, b) => a.avgConverted - b.avgConverted || a.index - b.index)
+      .slice(0, 2);
+    const weakSet = new Set(weakest.map((w) => w.code));
+    for (const item of items) {
+      if (weakSet.has(item.code)) {
+        item.isWeakest = true;
+      }
+    }
+  }
+
+  return items;
+}
 
 export function calculateSusBreakdown(answers: number[]): SusBreakdown {
   if (!Array.isArray(answers) || answers.length !== 10) {

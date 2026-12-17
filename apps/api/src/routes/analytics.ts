@@ -1,11 +1,15 @@
 import zlib from 'node:zlib';
-import { Hono } from 'hono';
-import { and, asc, eq } from 'drizzle-orm';
+import { Hono, type Context } from 'hono';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import {
+  buildAutoIssueFlags,
+  bulkDeleteSessionsSchema,
   extractScreenId,
   normalizeUrl,
   screenPageUrl,
   updateQualitativeSchema,
+  type HintSource,
+  type MissionResultStatus,
   type ViewportBucket,
 } from '@utest/shared';
 import { db } from '../db/index.js';
@@ -14,6 +18,7 @@ import {
   missionResults,
   missions,
   pageSnapshots,
+  prototypeHotspots,
   prototypeScreens,
   replayChunks,
   sessions,
@@ -21,11 +26,29 @@ import {
 import { requireAuth, type AuthVariables } from '../middleware/auth.js';
 import { getOwnedStudy } from '../utils/study-access.js';
 import { apiError } from '../utils/api-error.js';
-import { getStudyAnalyticsAndTables } from '../services/report-tables.js';
+import {
+  getStudyAnalyticsAndTables,
+  type AnalyticsSegmentationFilters,
+} from '../services/report-tables.js';
+import {
+  bulkDeleteSessionsAndRenumber,
+  deleteSingleSessionAndRenumber,
+} from '../services/session-management.js';
 
 export const analyticsRoutes = new Hono<{ Variables: AuthVariables }>();
 
 analyticsRoutes.use('*', requireAuth);
+
+function parseSegmentationFilters(c: Context): AnalyticsSegmentationFilters {
+  const rawViewport = c.req.query('viewport');
+  const viewport: ViewportBucket | undefined =
+    rawViewport === 'desktop' || rawViewport === 'tablet' || rawViewport === 'mobile'
+      ? rawViewport
+      : undefined;
+  const profileFieldId = c.req.query('profileField')?.trim() || undefined;
+  const profileValue = c.req.query('profileValue')?.trim() || undefined;
+  return { viewport, profileFieldId, profileValue };
+}
 
 analyticsRoutes.get('/:studyId/analytics', async (c) => {
   const user = c.get('user');
@@ -33,7 +56,7 @@ analyticsRoutes.get('/:studyId/analytics', async (c) => {
   const { error } = await getOwnedStudy(c, studyId, user.sub);
   if (error) return error;
 
-  const data = await getStudyAnalyticsAndTables(studyId);
+  const data = await getStudyAnalyticsAndTables(studyId, parseSegmentationFilters(c));
   if (!data) return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
 
   return c.json({
@@ -48,7 +71,7 @@ analyticsRoutes.get('/:studyId/reports/tables', async (c) => {
   const { error } = await getOwnedStudy(c, studyId, user.sub);
   if (error) return error;
 
-  const data = await getStudyAnalyticsAndTables(studyId);
+  const data = await getStudyAnalyticsAndTables(studyId, parseSegmentationFilters(c));
   if (!data) return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
 
   return c.json({
@@ -113,7 +136,8 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
   const allClicks = await db
     .select()
     .from(clickEvents)
-    .where(eq(clickEvents.studyId, studyId));
+    .where(eq(clickEvents.studyId, studyId))
+    .orderBy(asc(clickEvents.timestampMs));
 
   const validClicks = allClicks.filter((cl) => nonPreviewIds.has(cl.sessionId));
   let pageUrls = Array.from(new Set(validClicks.map((cl) => cl.pageUrl))).sort();
@@ -121,6 +145,16 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
   let screenNames: Record<string, string> | undefined;
   let prototypeScreenImageUrl: string | null = null;
   let prototypeScreenDims: { w: number; h: number } | null = null;
+  let screenHotspots: {
+    id: string;
+    label: string;
+    xPct: number;
+    yPct: number;
+    wPct: number;
+    hPct: number;
+    actionType: string;
+    targetScreenId: string | null;
+  }[] = [];
 
   if (study.targetType === 'prototype') {
     const screens = await db
@@ -151,6 +185,25 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
     if (matchedScreen) {
       prototypeScreenImageUrl = `/api/public/prototype/screens/${matchedScreen.id}/image`;
       prototypeScreenDims = { w: matchedScreen.width, h: matchedScreen.height };
+      const hsRows = await db
+        .select({
+          id: prototypeHotspots.id,
+          label: prototypeHotspots.label,
+          xPct: prototypeHotspots.xPct,
+          yPct: prototypeHotspots.yPct,
+          wPct: prototypeHotspots.wPct,
+          hPct: prototypeHotspots.hPct,
+          actionType: prototypeHotspots.actionType,
+          targetScreenId: prototypeHotspots.targetScreenId,
+        })
+        .from(prototypeHotspots)
+        .where(
+          and(
+            eq(prototypeHotspots.studyId, studyId),
+            eq(prototypeHotspots.screenId, matchedScreen.id),
+          ),
+        );
+      screenHotspots = hsRows;
     }
   }
 
@@ -190,6 +243,7 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
     screenNames,
     prototypeScreenImageUrl: snapshot ? null : prototypeScreenImageUrl,
     prototypeScreenDims: snapshot ? null : prototypeScreenDims,
+    prototypeHotspots: screenHotspots,
   });
 });
 
@@ -285,19 +339,73 @@ analyticsRoutes.get('/:studyId/sessions', async (c) => {
     .where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, false)))
     .orderBy(asc(sessions.participantSeq));
 
+  const sessionIds = rows.map((s) => s.id);
+  const allResults =
+    sessionIds.length > 0
+      ? await db
+          .select()
+          .from(missionResults)
+          .where(inArray(missionResults.sessionId, sessionIds))
+      : [];
+
+  const issueBySession = new Map<string, { issueCount: number; failedTaskCount: number }>();
+  for (const r of allResults) {
+    const cur = issueBySession.get(r.sessionId) ?? { issueCount: 0, failedTaskCount: 0 };
+    const flags = buildAutoIssueFlags({
+      status: r.status as MissionResultStatus,
+      usedHint: r.usedHint,
+      hintSource: r.hintSource as HintSource,
+      wrongClickCount: r.wrongClickCount,
+      offPathCount: r.offPathCount,
+      rageClickCount: r.rageClickCount,
+      deadClickCount: r.deadClickCount,
+      seqScore: r.seqScore,
+    });
+    if (flags.length > 0 || r.usabilityIssue.trim() !== '') {
+      cur.issueCount += 1;
+    }
+    if (r.status === 'give_up' || r.status === 'drop_off') {
+      cur.failedTaskCount += 1;
+    }
+    issueBySession.set(r.sessionId, cur);
+  }
+
   return c.json({
-    sessions: rows.map((s) => ({
-      id: s.id,
-      participantCode: `R${s.participantSeq ?? '?'}`,
-      participantName: s.participantName || 'Anonim',
-      status: s.status,
-      viewportBucket: s.viewportBucket,
-      susScore: s.susScore,
-      startedAt: s.startedAt,
-      completedAt: s.completedAt,
-      hasReplay: s.replayBytesTotal > 0,
-    })),
+    sessions: rows.map((s) => {
+      const counts = issueBySession.get(s.id) ?? { issueCount: 0, failedTaskCount: 0 };
+      return {
+        id: s.id,
+        participantCode: `R${s.participantSeq ?? '?'}`,
+        participantName: s.participantName || 'Anonim',
+        status: s.status,
+        viewportBucket: s.viewportBucket,
+        susScore: s.susScore,
+        startedAt: s.startedAt,
+        completedAt: s.completedAt,
+        hasReplay: s.replayBytesTotal > 0,
+        issueCount: counts.issueCount,
+        failedTaskCount: counts.failedTaskCount,
+      };
+    }),
   });
+});
+
+analyticsRoutes.post('/:studyId/sessions/bulk-delete', async (c) => {
+  const user = c.get('user');
+  const { studyId } = c.req.param();
+  const { error } = await getOwnedStudy(c, studyId, user.sub);
+  if (error) return error;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = bulkDeleteSessionsSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Permintaan hapus sesi tidak valid.', {
+      issues: parsed.error.flatten(),
+    });
+  }
+
+  const { deletedCount } = await bulkDeleteSessionsAndRenumber(studyId, parsed.data);
+  return c.json({ ok: true, deletedCount });
 });
 
 analyticsRoutes.delete('/:studyId/sessions/:sessionId', async (c) => {
@@ -306,26 +414,40 @@ analyticsRoutes.delete('/:studyId/sessions/:sessionId', async (c) => {
   const { error } = await getOwnedStudy(c, studyId, user.sub);
   if (error) return error;
 
-  const [deleted] = await db
-    .delete(sessions)
-    .where(and(eq(sessions.id, sessionId), eq(sessions.studyId, studyId)))
-    .returning({ id: sessions.id });
-
+  const { deleted } = await deleteSingleSessionAndRenumber(studyId, sessionId);
   if (!deleted) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
-  return c.json({ ok: true });
+  return c.json({ ok: true, deletedCount: 1 });
 });
 
 analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
   const user = c.get('user');
   const { studyId, sessionId } = c.req.param();
-  const { error } = await getOwnedStudy(c, studyId, user.sub);
-  if (error) return error;
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
 
   const [sess] = await db
     .select()
     .from(sessions)
     .where(and(eq(sessions.id, sessionId), eq(sessions.studyId, studyId)));
   if (!sess) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+
+  const orderedSessions = await db
+    .select({ id: sessions.id, participantSeq: sessions.participantSeq })
+    .from(sessions)
+    .where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, false)))
+    .orderBy(asc(sessions.participantSeq));
+  const curIdx = orderedSessions.findIndex((s) => s.id === sessionId);
+  const prevRow = curIdx > 0 ? orderedSessions[curIdx - 1] : null;
+  const nextRow =
+    curIdx >= 0 && curIdx < orderedSessions.length - 1 ? orderedSessions[curIdx + 1] : null;
+  const adjacentSessions = {
+    prev: prevRow
+      ? { id: prevRow.id, participantCode: `R${prevRow.participantSeq ?? '?'}` }
+      : null,
+    next: nextRow
+      ? { id: nextRow.id, participantCode: `R${nextRow.participantSeq ?? '?'}` }
+      : null,
+  };
 
   const chunks = await db
     .select()
@@ -410,7 +532,28 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
 
   markers.sort((a, b) => a.timestampMs - b.timestampMs);
 
+  const enrichedResults = results
+    .map((r) => ({
+      ...r,
+      missionTitle: missionMap.get(r.missionId)?.title ?? '',
+      orderIndex: missionMap.get(r.missionId)?.orderIndex ?? 0,
+      startedAtMs: r.startedAt.getTime(),
+      autoFlags: buildAutoIssueFlags({
+        status: r.status as MissionResultStatus,
+        usedHint: r.usedHint,
+        hintSource: r.hintSource as HintSource,
+        wrongClickCount: r.wrongClickCount,
+        offPathCount: r.offPathCount,
+        rageClickCount: r.rageClickCount,
+        deadClickCount: r.deadClickCount,
+        seqScore: r.seqScore,
+      }),
+    }))
+    .sort((a, b) => a.orderIndex - b.orderIndex);
+
   return c.json({
+    studyTitle: study.title,
+    adjacentSessions,
     session: {
       id: sess.id,
       participantCode: `R${sess.participantSeq ?? '?'}`,
@@ -422,10 +565,6 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
     },
     events,
     missionMarkers: markers,
-    missionResults: results.map((r) => ({
-      ...r,
-      missionTitle: missionMap.get(r.missionId)?.title ?? '',
-      orderIndex: missionMap.get(r.missionId)?.orderIndex ?? 0,
-    })),
+    missionResults: enrichedResults,
   });
 });

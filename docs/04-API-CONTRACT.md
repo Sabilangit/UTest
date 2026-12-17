@@ -123,7 +123,8 @@ Semua endpoint di bawah wajib `requireAuth` + cek kepemilikan + `resolveExpiredD
 | `POST` | `/api/studies/:studyId/snapshots` | Upload screenshot manual (`multipart/form-data`, maks 2 MB) |
 | `GET` | `/api/studies/:studyId/snapshots/:snapshotId/asset` | Asset gambar manual atau JSON `FullSnapshot` |
 | `GET` | `/api/studies/:studyId/sessions` | Daftar sesi non-preview dengan paginasi |
-| `DELETE` | `/api/studies/:studyId/sessions/:sessionId` | **Hapus Sesi Individu** (`CASCADE`) |
+| `POST` | `/api/studies/:studyId/sessions/bulk-delete` | **Hapus Sesi Massal / Reset:** Hapus sesi terpilih (`sessionIds[]`) atau reset seluruh sesi non-preview (`deleteAll: true`) + rapikan ulang `participantSeq` |
+| `DELETE` | `/api/studies/:studyId/sessions/:sessionId` | **Hapus Sesi Individu** (`CASCADE`) + rapikan ulang `participantSeq` |
 | `GET` | `/api/studies/:studyId/sessions/:sessionId/replay` | Event `rrweb` lengkap + `missionMarkers` (`task_start`, `hint_opened`, `wrong_click`, `off_path`, `rage_click`, `task_end`) + `missionResults` |
 | `GET` | `/api/studies/:studyId/export.csv` | Unduh CSV (`?type=all\|profiles\|quantitative\|qualitative\|sus_raw\|sus_calc&missionId=optional`) |
 | `GET` | `/api/studies/:studyId/export.xlsx` | **Unduh Excel Multi-Sheet (`.xlsx`)** dengan rumus Excel aktif |

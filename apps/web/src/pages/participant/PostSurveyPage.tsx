@@ -1,9 +1,27 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Check, Loader2 } from 'lucide-react';
-import { SUS_QUESTIONS_ID } from '@utest/shared';
+import { AlertCircle, Check, Loader2 } from 'lucide-react';
+import {
+  SUS_NEGATIVE_HIGHLIGHT_WORDS,
+  SUS_QUESTIONS_ID,
+  isSusStraightLining,
+} from '@utest/shared';
 import { apiFetch, ApiError, type SurveyQuestionItem } from '../../api/client.js';
+
+function renderSusStatement(text: string, polarity: 'positive' | 'negative') {
+  if (polarity !== 'negative') return text;
+  const kw = SUS_NEGATIVE_HIGHLIGHT_WORDS.find((w) => text.includes(w));
+  if (!kw) return text;
+  const idx = text.indexOf(kw);
+  return (
+    <Fragment>
+      {text.slice(0, idx)}
+      <span className="underline decoration-zinc-300 underline-offset-2">{kw}</span>
+      {text.slice(idx + kw.length)}
+    </Fragment>
+  );
+}
 
 interface PublicStudySurveyInfo {
   title: string;
@@ -28,6 +46,7 @@ export function PostSurveyPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const customCardRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   const { data, isLoading } = useQuery({
     queryKey: ['public-study-survey', shortCode],
@@ -107,6 +126,20 @@ export function PostSurveyPage() {
       if (firstMissingIdx >= 0) {
         jumpToQuestion(firstMissingIdx);
       }
+      return;
+    }
+
+    const customQuestions = study?.surveyQuestions ?? [];
+    const firstMissingCustomIdx = customQuestions.findIndex(
+      (q) => q.isRequired && !(customAnswers[q.id] ?? '').trim(),
+    );
+    if (firstMissingCustomIdx >= 0) {
+      setShowMissingHighlights(true);
+      setError('Masih ada pertanyaan tambahan wajib yang belum dijawab.');
+      customCardRefs.current[firstMissingCustomIdx]?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
       return;
     }
 
@@ -215,7 +248,9 @@ export function PostSurveyPage() {
                       <span className="text-xs font-semibold text-zinc-500 tabular-nums mt-0.5">
                         {q.index}.
                       </span>
-                      <p className="text-sm font-medium text-zinc-900 leading-snug">{q.text}</p>
+                      <p className="text-sm font-medium text-zinc-900 leading-snug">
+                        {renderSusStatement(q.text, q.polarity)}
+                      </p>
                     </div>
                     {val !== null && (
                       <span
@@ -247,16 +282,28 @@ export function PostSurveyPage() {
                       </button>
                     ))}
                   </div>
-                  <div className="flex justify-between text-[11px] text-zinc-500 mt-1.5">
+                  <div className="grid grid-cols-3 text-[11px] text-zinc-500 mt-1.5">
                     <span>Sangat Tidak Setuju</span>
-                    <span>Sangat Setuju</span>
+                    <span className="text-center text-zinc-400">Netral</span>
+                    <span className="text-right">Sangat Setuju</span>
                   </div>
                 </div>
               );
             })}
 
-          {(study?.surveyQuestions ?? []).map((q) => (
-            <div key={q.id} className="bg-white border border-zinc-200 rounded-lg p-4 space-y-2.5">
+          {(study?.surveyQuestions ?? []).map((q, cIdx) => {
+            const val = customAnswers[q.id] ?? '';
+            const isMissingCustom = showMissingHighlights && q.isRequired && !val.trim();
+            return (
+            <div
+              key={q.id}
+              ref={(el) => {
+                customCardRefs.current[cIdx] = el;
+              }}
+              className={`bg-white border rounded-lg p-4 space-y-2.5 transition-colors ${
+                isMissingCustom ? 'border-rose-300 bg-rose-50/20' : 'border-zinc-200'
+              }`}
+            >
               <label htmlFor={`custom-q-${q.id}`} className="block text-sm font-medium text-zinc-900">
                 {q.prompt}
                 {q.isRequired && <span className="text-rose-600 ml-0.5">*</span>}
@@ -268,9 +315,10 @@ export function PostSurveyPage() {
                       key={n}
                       type="button"
                       aria-pressed={customAnswers[q.id] === String(n)}
-                      onClick={() =>
-                        setCustomAnswers((prev) => ({ ...prev, [q.id]: String(n) }))
-                      }
+                      onClick={() => {
+                        setError('');
+                        setCustomAnswers((prev) => ({ ...prev, [q.id]: String(n) }));
+                      }}
                       className={`min-h-[44px] rounded-md border text-sm font-semibold tabular-nums cursor-pointer ${
                         customAnswers[q.id] === String(n)
                           ? 'bg-zinc-900 text-white border-zinc-900'
@@ -290,9 +338,10 @@ export function PostSurveyPage() {
                         key={opt}
                         type="button"
                         aria-pressed={selected}
-                        onClick={() =>
-                          setCustomAnswers((prev) => ({ ...prev, [q.id]: opt }))
-                        }
+                        onClick={() => {
+                          setError('');
+                          setCustomAnswers((prev) => ({ ...prev, [q.id]: opt }));
+                        }}
                         className={`w-full min-h-[44px] px-3.5 py-2 rounded-md border text-left text-sm transition-colors cursor-pointer ${
                           selected
                             ? 'bg-zinc-900 text-white border-zinc-900 font-medium'
@@ -310,14 +359,25 @@ export function PostSurveyPage() {
                   rows={3}
                   required={q.isRequired}
                   value={customAnswers[q.id] ?? ''}
-                  onChange={(e) =>
-                    setCustomAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
-                  }
+                  onChange={(e) => {
+                    setError('');
+                    setCustomAnswers((prev) => ({ ...prev, [q.id]: e.target.value }));
+                  }}
                   className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
                 />
               )}
             </div>
-          ))}
+            );
+          })}
+
+          {study?.enableSus && isSusStraightLining(susAnswers) && (
+            <div className="px-3 py-2.5 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                Sekadar pengingat: semua jawaban SUS bernilai sama ({susAnswers[0]}). Pernyataan bernomor ganjil bersifat positif dan genap bersifat negatif — pastikan sudah sesuai sebelum mengirim.
+              </span>
+            </div>
+          )}
 
           {error && (
             <div

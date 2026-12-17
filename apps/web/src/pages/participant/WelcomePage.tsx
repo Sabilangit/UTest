@@ -1,8 +1,18 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Clock, Compass, Loader2, ShieldCheck, SkipForward } from 'lucide-react';
-import type { ProfileFieldDef, StudyStatus } from '@utest/shared';
+import QRCode from 'qrcode';
+import {
+  Clock,
+  Compass,
+  Loader2,
+  Monitor,
+  QrCode,
+  ShieldCheck,
+  SkipForward,
+  Smartphone,
+} from 'lucide-react';
+import type { ProfileFieldDef, PrototypeViewportPreset, StudyStatus } from '@utest/shared';
 import { apiFetch, ApiError } from '../../api/client.js';
 import { UTestLogo } from '../../components/UTestLogo.js';
 
@@ -13,6 +23,8 @@ interface PublicStudyInfo {
   welcomeMessage: string;
   collectParticipantName: boolean;
   profileFields: ProfileFieldDef[];
+  targetType?: 'web' | 'prototype';
+  prototypeViewport?: PrototypeViewportPreset | null;
   status: StudyStatus;
   isQuotaReached: boolean;
   isPreview: boolean;
@@ -29,6 +41,28 @@ export function WelcomePage() {
   const [profile, setProfile] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [viewportWidth, setViewportWidth] = useState(
+    typeof window !== 'undefined' ? window.innerWidth : 1024,
+  );
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrUrl, setQrUrl] = useState('');
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    if (!qrOpen || typeof window === 'undefined') return;
+    QRCode.toDataURL(window.location.href, {
+      width: 180,
+      margin: 2,
+      color: { dark: '#18181B', light: '#FFFFFF' },
+    })
+      .then(setQrUrl)
+      .catch(() => {});
+  }, [qrOpen]);
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ['public-study', shortCode, previewToken],
@@ -136,6 +170,50 @@ export function WelcomePage() {
               </div>
             </div>
           )}
+
+          {!blocked &&
+            study.targetType === 'prototype' &&
+            study.prototypeViewport === 'mobile' &&
+            viewportWidth >= 768 && (
+              <div className="bg-zinc-50 border border-zinc-200 rounded-md p-3 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 text-zinc-700">
+                    <Smartphone className="w-4 h-4 text-zinc-500 shrink-0" aria-hidden="true" />
+                    <span>Prototype ini dirancang untuk layar HP.</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setQrOpen((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-zinc-200 bg-white text-zinc-800 font-medium hover:bg-zinc-100 shrink-0 cursor-pointer"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    {qrOpen ? 'Tutup QR' : 'Lanjut di HP'}
+                  </button>
+                </div>
+                {qrOpen && qrUrl && (
+                  <div className="flex items-center gap-3 pt-1 border-t border-zinc-200">
+                    <img
+                      src={qrUrl}
+                      alt="QR Code buka di HP"
+                      className="w-24 h-24 rounded border border-zinc-200 bg-white p-1"
+                    />
+                    <p className="text-[11px] text-zinc-600 leading-relaxed">
+                      Pindai kode QR dengan kamera HP Anda untuk pengalaman layar penuh, atau tetap lanjutkan di perangkat ini.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+          {!blocked &&
+            study.targetType === 'prototype' &&
+            study.prototypeViewport === 'desktop' &&
+            viewportWidth < 640 && (
+              <div className="bg-zinc-50 border border-zinc-200 rounded-md px-3 py-2 flex items-center gap-2 text-xs text-zinc-700">
+                <Monitor className="w-4 h-4 text-zinc-500 shrink-0" aria-hidden="true" />
+                <span>Prototype ini paling nyaman dibuka di layar desktop atau laptop.</span>
+              </div>
+            )}
 
           {blocked ? (
             <div className="bg-zinc-50 border border-zinc-200 rounded-md p-4 text-sm text-zinc-700">

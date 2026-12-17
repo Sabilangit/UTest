@@ -123,7 +123,10 @@ export const createStudySchema = z
     targetType: studyTargetTypeSchema.optional().default('web'),
     baseUrl: z.string().optional().default(''),
     prototypeViewport: prototypeViewportPresetSchema.optional().default('auto'),
-    template: z.enum(['blank', 'web_sus_3tasks']).optional().default('blank'),
+    template: z
+      .enum(['blank', 'web_sus_3tasks', 'prototype_sus_3tasks'])
+      .optional()
+      .default('blank'),
     maxRespondents: z.number().int().min(1).max(10000).nullable().optional().default(null),
   })
   .superRefine((data, ctx) => {
@@ -422,3 +425,13 @@ export const figmaImportFinalizeSchema = z.object({
   hotspots: z.array(prototypeSyncHotspotItemSchema).max(1000),
   finish: z.boolean().optional().default(true),
 });
+
+export const bulkDeleteSessionsSchema = z
+  .object({
+    sessionIds: z.array(z.string().uuid()).min(1).max(500).optional(),
+    deleteAll: z.boolean().optional(),
+  })
+  .refine(
+    (d) => d.deleteAll === true || (Array.isArray(d.sessionIds) && d.sessionIds.length > 0),
+    { message: 'Pilih minimal 1 sesi atau aktifkan hapus semua.' },
+  );

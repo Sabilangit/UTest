@@ -1,18 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
 import type {
   PrototypeActionType,
+  PrototypeFlowHealth,
   PrototypeHotspotDto,
   PrototypeOverlayPosition,
   PrototypeScreenDto,
   PrototypeTransitionType,
 } from '@utest/shared';
-import { Crosshair, MousePointer, PlusSquare, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Crosshair,
+  Minus,
+  MousePointer,
+  Plus,
+  PlusSquare,
+  Trash2,
+  X,
+} from 'lucide-react';
 
 export type CanvasPickMode =
   | null
   | { type: 'target_hotspot' }
   | { type: 'guardrail_hotspot' }
   | { type: 'visual_hint' };
+
+type BoxRect = { xPct: number; yPct: number; wPct: number; hPct: number };
+type EditMode = 'move' | 'resize-nw' | 'resize-ne' | 'resize-sw' | 'resize-se';
 
 interface PrototypeCanvasEditorProps {
   screens: PrototypeScreenDto[];
@@ -23,6 +36,7 @@ interface PrototypeCanvasEditorProps {
   onPickHotspot?: (hotspot: PrototypeHotspotDto) => void;
   onCancelPick?: () => void;
   highlightedHotspotIds?: string[];
+  flowHealth?: PrototypeFlowHealth;
   onCreateHotspot: (input: {
     screenId: string;
     xPct: number;
@@ -38,11 +52,33 @@ interface PrototypeCanvasEditorProps {
     patch: Partial<
       Pick<
         PrototypeHotspotDto,
-        'label' | 'actionType' | 'targetScreenId' | 'transitionType' | 'overlayPosition'
+        | 'label'
+        | 'actionType'
+        | 'targetScreenId'
+        | 'transitionType'
+        | 'overlayPosition'
+        | 'xPct'
+        | 'yPct'
+        | 'wPct'
+        | 'hPct'
       >
     >,
   ) => Promise<void>;
   onDeleteHotspot: (hotspotId: string) => Promise<void>;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+function formatHotspotFlowTag(
+  hs: PrototypeHotspotDto,
+  screenMap: Map<string, PrototypeScreenDto>,
+): string {
+  if (hs.actionType === 'back') return '↩ Back';
+  if (hs.actionType === 'close_overlay') return '× Tutup Overlay';
+  if (!hs.targetScreenId) return hs.actionType === 'overlay' ? '⊞ Overlay' : 'Pilih tujuan';
+  const target = screenMap.get(hs.targetScreenId);
+  const label = target ? `${target.orderIndex}. ${target.name}` : 'Screen';
+  return hs.actionType === 'overlay' ? `⊞ ${label}` : `→ ${label}`;
 }
 
 export function PrototypeCanvasEditor({
@@ -54,6 +90,7 @@ export function PrototypeCanvasEditor({
   onPickHotspot,
   onCancelPick,
   highlightedHotspotIds = [],
+  flowHealth,
   onCreateHotspot,
   onUpdateHotspot,
   onDeleteHotspot,
@@ -63,13 +100,26 @@ export function PrototypeCanvasEditor({
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
   const [dragCurrent, setDragCurrent] = useState<{ x: number; y: number } | null>(null);
   const [selectedHotspotId, setSelectedHotspotId] = useState<string | null>(null);
+  const [zoomMode, setZoomMode] = useState<'fit' | number>('fit');
   const [imgRetry, setImgRetry] = useState(0);
+
+  const [editState, setEditState] = useState<{
+    hotspotId: string;
+    mode: EditMode;
+    startPt: { x: number; y: number };
+    initialBox: BoxRect;
+    liveBox: BoxRect;
+    moved: boolean;
+  } | null>(null);
 
   const activeScreen = screens.find((s) => s.id === activeScreenId) ?? screens[0] ?? null;
 
   useEffect(() => {
     setImgRetry(0);
+    setEditState(null);
   }, [activeScreen?.id]);
+
+  const screenById = new Map(screens.map((s) => [s.id, s]));
   const screenHotspots = activeScreen
     ? hotspots.filter((h) => h.screenId === activeScreen.id)
     : [];
@@ -82,6 +132,70 @@ export function PrototypeCanvasEditor({
     const y = Math.max(0, Math.min(100, ((clientY - rect.top) / rect.height) * 100));
     return { x, y };
   };
+
+  useEffect(() => {
+    if (!editState) return;
+
+    const onMove = (e: PointerEvent) => {
+      const pt = toStagePct(e.clientX, e.clientY);
+      const dx = pt.x - editState.startPt.x;
+      const dy = pt.y - editState.startPt.y;
+      const init = editState.initialBox;
+      const minSize = 2;
+
+      let nextBox: BoxRect = { ...init };
+      if (editState.mode === 'move') {
+        nextBox.xPct = round2(Math.max(0, Math.min(100 - init.wPct, init.xPct + dx)));
+        nextBox.yPct = round2(Math.max(0, Math.min(100 - init.hPct, init.yPct + dy)));
+      } else {
+        let left = init.xPct;
+        let top = init.yPct;
+        let right = init.xPct + init.wPct;
+        let bottom = init.yPct + init.hPct;
+
+        if (editState.mode === 'resize-nw' || editState.mode === 'resize-sw') {
+          left = Math.max(0, Math.min(right - minSize, init.xPct + dx));
+        }
+        if (editState.mode === 'resize-ne' || editState.mode === 'resize-se') {
+          right = Math.min(100, Math.max(left + minSize, init.xPct + init.wPct + dx));
+        }
+        if (editState.mode === 'resize-nw' || editState.mode === 'resize-ne') {
+          top = Math.max(0, Math.min(bottom - minSize, init.yPct + dy));
+        }
+        if (editState.mode === 'resize-sw' || editState.mode === 'resize-se') {
+          bottom = Math.min(100, Math.max(top + minSize, init.yPct + init.hPct + dy));
+        }
+
+        nextBox = {
+          xPct: round2(left),
+          yPct: round2(top),
+          wPct: round2(right - left),
+          hPct: round2(bottom - top),
+        };
+      }
+
+      const moved =
+        editState.moved || Math.abs(dx) > 0.3 || Math.abs(dy) > 0.3;
+      setEditState((prev) => (prev ? { ...prev, liveBox: nextBox, moved } : null));
+    };
+
+    const onUp = () => {
+      const current = editState;
+      setEditState(null);
+      if (current.moved) {
+        void onUpdateHotspot(current.hotspotId, current.liveBox);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [editState, onUpdateHotspot]);
 
   const draftRect =
     dragStart && dragCurrent
@@ -100,10 +214,10 @@ export function PrototypeCanvasEditor({
       return;
     }
     const rect = {
-      xPct: Math.round(Math.min(dragStart.x, dragCurrent.x) * 100) / 100,
-      yPct: Math.round(Math.min(dragStart.y, dragCurrent.y) * 100) / 100,
-      wPct: Math.round(Math.abs(dragCurrent.x - dragStart.x) * 100) / 100,
-      hPct: Math.round(Math.abs(dragCurrent.y - dragStart.y) * 100) / 100,
+      xPct: round2(Math.min(dragStart.x, dragCurrent.x)),
+      yPct: round2(Math.min(dragStart.y, dragCurrent.y)),
+      wPct: round2(Math.abs(dragCurrent.x - dragStart.x)),
+      hPct: round2(Math.abs(dragCurrent.y - dragStart.y)),
     };
     setDragStart(null);
     setDragCurrent(null);
@@ -128,6 +242,27 @@ export function PrototypeCanvasEditor({
     );
   }
 
+  const baseWidthPx = activeScreen.width > activeScreen.height ? 440 : 260;
+  const stageWidthStyle =
+    zoomMode === 'fit'
+      ? activeScreen.width > activeScreen.height
+        ? '100%'
+        : '260px'
+      : `${Math.round((baseWidthPx * zoomMode) / 100)}px`;
+
+  const deadEnds = (flowHealth?.deadEndScreenIds ?? [])
+    .map((id) => screenById.get(id))
+    .filter((s): s is PrototypeScreenDto => Boolean(s));
+  const orphans = (flowHealth?.orphanScreenIds ?? [])
+    .map((id) => screenById.get(id))
+    .filter((s): s is PrototypeScreenDto => Boolean(s));
+
+  const stepZoom = (dir: -1 | 1) => {
+    const current = zoomMode === 'fit' ? 100 : zoomMode;
+    const next = Math.max(50, Math.min(200, current + dir * 25));
+    setZoomMode(next);
+  };
+
   return (
     <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
       {/* Canvas Toolbar */}
@@ -139,7 +274,7 @@ export function PrototypeCanvasEditor({
             onSelectScreen(e.target.value);
           }}
           aria-label="Pilih screen di kanvas"
-          className="px-2.5 py-1 border border-zinc-200 rounded bg-white text-xs font-medium max-w-[200px]"
+          className="px-2.5 py-1 border border-zinc-200 rounded bg-white text-xs font-medium max-w-[180px]"
         >
           {screens.map((s) => (
             <option key={s.id} value={s.id}>
@@ -148,7 +283,37 @@ export function PrototypeCanvasEditor({
           ))}
         </select>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {/* Zoom Controls */}
+          <div className="inline-flex items-center rounded border border-zinc-200 bg-white overflow-hidden">
+            <button
+              type="button"
+              onClick={() => stepZoom(-1)}
+              aria-label="Perkecil kanvas"
+              title="Perkecil"
+              className="p-1 text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+            >
+              <Minus className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoomMode('fit')}
+              title="Reset zoom ke Fit"
+              className="px-1.5 py-0.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 border-x border-zinc-200 tabular-nums cursor-pointer"
+            >
+              {zoomMode === 'fit' ? 'Fit' : `${zoomMode}%`}
+            </button>
+            <button
+              type="button"
+              onClick={() => stepZoom(1)}
+              aria-label="Perbesar kanvas"
+              title="Perbesar"
+              className="p-1 text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
+
           {pickMode ? (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-zinc-900 text-white text-[11px] font-medium">
               <Crosshair className="w-3 h-3" />
@@ -200,8 +365,45 @@ export function PrototypeCanvasEditor({
         </div>
       </div>
 
+      {/* Flow Health Strip */}
+      {(deadEnds.length > 0 || orphans.length > 0) && (
+        <div className="px-3.5 py-2 border-b border-amber-200 bg-amber-50/70 flex flex-wrap items-center gap-1.5 text-[11px] text-amber-900">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+          {deadEnds.length > 0 && (
+            <span className="inline-flex flex-wrap items-center gap-1">
+              <span className="font-medium">Buntu:</span>
+              {deadEnds.map((s) => (
+                <button
+                  key={`dead-${s.id}`}
+                  type="button"
+                  onClick={() => onSelectScreen(s.id)}
+                  className="px-1.5 py-0.5 rounded bg-white border border-amber-200 hover:bg-amber-100 cursor-pointer"
+                >
+                  {s.orderIndex}. {s.name}
+                </button>
+              ))}
+            </span>
+          )}
+          {orphans.length > 0 && (
+            <span className="inline-flex flex-wrap items-center gap-1">
+              <span className="font-medium">Tak terhubung:</span>
+              {orphans.map((s) => (
+                <button
+                  key={`orphan-${s.id}`}
+                  type="button"
+                  onClick={() => onSelectScreen(s.id)}
+                  className="px-1.5 py-0.5 rounded bg-white border border-amber-200 hover:bg-amber-100 cursor-pointer"
+                >
+                  {s.orderIndex}. {s.name}
+                </button>
+              ))}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Dot-grid Viewport */}
-      <div className="utest-dot-grid p-4 flex justify-center overflow-y-auto max-h-[540px]">
+      <div className="utest-dot-grid p-4 flex justify-center overflow-auto max-h-[540px]">
         <div
           ref={stageRef}
           onPointerDown={(e) => {
@@ -216,12 +418,12 @@ export function PrototypeCanvasEditor({
             setDragCurrent(toStagePct(e.clientX, e.clientY));
           }}
           onPointerUp={() => void handlePointerUp()}
-          className={`relative border border-zinc-200 bg-white shadow-sm select-none ${
+          className={`relative border border-zinc-200 bg-white shadow-sm select-none shrink-0 ${
             drawMode ? 'cursor-crosshair' : ''
           }`}
           style={{
-            width: activeScreen.width > activeScreen.height ? '100%' : '260px',
-            maxWidth: '100%',
+            width: stageWidthStyle,
+            maxWidth: zoomMode === 'fit' ? '100%' : 'none',
             aspectRatio: `${activeScreen.width} / ${activeScreen.height}`,
           }}
         >
@@ -240,11 +442,30 @@ export function PrototypeCanvasEditor({
           {screenHotspots.map((hs) => {
             const isSelected = hs.id === selectedHotspotId;
             const isHighlighted = highlightedHotspotIds.includes(hs.id);
+            const activeBox =
+              editState && editState.hotspotId === hs.id
+                ? editState.liveBox
+                : { xPct: hs.xPct, yPct: hs.yPct, wPct: hs.wPct, hPct: hs.hPct };
+            const flowTag = formatHotspotFlowTag(hs, screenById);
+
             return (
-              <button
+              <div
                 key={hs.id}
-                type="button"
-                title={hs.label || 'Hotspot'}
+                title={`${hs.label || 'Hotspot'} (${flowTag})`}
+                onPointerDown={(e) => {
+                  if (drawMode || pickMode) return;
+                  e.stopPropagation();
+                  setSelectedHotspotId(hs.id);
+                  const pt = toStagePct(e.clientX, e.clientY);
+                  setEditState({
+                    hotspotId: hs.id,
+                    mode: 'move',
+                    startPt: pt,
+                    initialBox: { xPct: hs.xPct, yPct: hs.yPct, wPct: hs.wPct, hPct: hs.hPct },
+                    liveBox: { xPct: hs.xPct, yPct: hs.yPct, wPct: hs.wPct, hPct: hs.hPct },
+                    moved: false,
+                  });
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   if (drawMode) return;
@@ -254,22 +475,90 @@ export function PrototypeCanvasEditor({
                   }
                   setSelectedHotspotId(hs.id);
                 }}
-                className={`absolute rounded-[3px] border-2 transition-colors cursor-pointer ${
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  if (drawMode || pickMode) return;
+                  if (hs.targetScreenId && screenById.has(hs.targetScreenId)) {
+                    setSelectedHotspotId(null);
+                    onSelectScreen(hs.targetScreenId);
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    if (pickMode && onPickHotspot) onPickHotspot(hs);
+                    else setSelectedHotspotId(hs.id);
+                  }
+                }}
+                className={`group absolute rounded-[3px] border-2 transition-colors ${
                   isHighlighted
                     ? 'border-emerald-600 bg-emerald-500/20'
                     : isSelected
-                      ? 'border-zinc-900 bg-zinc-900/20'
+                      ? 'border-zinc-900 bg-zinc-900/20 cursor-move z-10'
                       : pickMode
-                        ? 'border-amber-500 bg-amber-400/25 hover:bg-amber-400/40'
-                        : 'border-zinc-900/70 bg-zinc-900/10 hover:bg-zinc-900/20'
+                        ? 'border-amber-500 bg-amber-400/25 hover:bg-amber-400/40 cursor-pointer'
+                        : 'border-zinc-900/70 bg-zinc-900/10 hover:bg-zinc-900/20 cursor-pointer'
                 }`}
                 style={{
-                  left: `${hs.xPct}%`,
-                  top: `${hs.yPct}%`,
-                  width: `${hs.wPct}%`,
-                  height: `${hs.hPct}%`,
+                  left: `${activeBox.xPct}%`,
+                  top: `${activeBox.yPct}%`,
+                  width: `${activeBox.wPct}%`,
+                  height: `${activeBox.hPct}%`,
                 }}
-              />
+              >
+                {!drawMode && (
+                  <span
+                    className={`pointer-events-none absolute -top-5 left-0 px-1.5 py-0.5 rounded bg-zinc-900 text-white text-[9.5px] font-medium whitespace-nowrap shadow-xs transition-opacity ${
+                      isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                    }`}
+                  >
+                    {flowTag}
+                  </span>
+                )}
+
+                {isSelected && !drawMode && !pickMode && (
+                  <>
+                    {(
+                      [
+                        { mode: 'resize-nw' as const, cls: '-top-1.5 -left-1.5 cursor-nwse-resize' },
+                        { mode: 'resize-ne' as const, cls: '-top-1.5 -right-1.5 cursor-nesw-resize' },
+                        { mode: 'resize-sw' as const, cls: '-bottom-1.5 -left-1.5 cursor-nesw-resize' },
+                        { mode: 'resize-se' as const, cls: '-bottom-1.5 -right-1.5 cursor-nwse-resize' },
+                      ] as const
+                    ).map((h) => (
+                      <span
+                        key={h.mode}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          e.preventDefault();
+                          const pt = toStagePct(e.clientX, e.clientY);
+                          setEditState({
+                            hotspotId: hs.id,
+                            mode: h.mode,
+                            startPt: pt,
+                            initialBox: {
+                              xPct: hs.xPct,
+                              yPct: hs.yPct,
+                              wPct: hs.wPct,
+                              hPct: hs.hPct,
+                            },
+                            liveBox: {
+                              xPct: hs.xPct,
+                              yPct: hs.yPct,
+                              wPct: hs.wPct,
+                              hPct: hs.hPct,
+                            },
+                            moved: false,
+                          });
+                        }}
+                        className={`absolute w-2.5 h-2.5 rounded-[2px] bg-white border border-zinc-900 ${h.cls}`}
+                      />
+                    ))}
+                  </>
+                )}
+              </div>
             );
           })}
 
@@ -291,7 +580,12 @@ export function PrototypeCanvasEditor({
       {selectedHotspot && !pickMode && (
         <div className="p-3 border-t border-zinc-200 bg-zinc-50 space-y-2.5 text-xs">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-zinc-900">Edit Hotspot</span>
+            <span className="font-semibold text-zinc-900">
+              Edit Hotspot
+              <span className="ml-1.5 font-normal text-[11px] text-zinc-500">
+                (Geser / tarik sudut · Klik 2x untuk buka tujuan)
+              </span>
+            </span>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"

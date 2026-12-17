@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BarChart3,
@@ -9,6 +9,7 @@ import {
   FlaskConical,
   Globe,
   Layers,
+  Link2,
   Pencil,
   Plus,
   Radio,
@@ -33,17 +34,35 @@ type SortMode = 'newest' | 'respondents' | 'sus';
 
 export function StudyListPage({ user }: { user: AuthUser }) {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
   const [createOpen, setCreateOpen] = useState(false);
   const [targetType, setTargetType] = useState<'web' | 'prototype'>('web');
   const [prototypeViewport, setPrototypeViewport] = useState<'auto' | 'mobile' | 'desktop'>('auto');
-  const [template, setTemplate] = useState<'web_sus_3tasks' | 'blank'>('web_sus_3tasks');
+  const [template, setTemplate] = useState<'web_sus_3tasks' | 'prototype_sus_3tasks' | 'blank'>(
+    'web_sus_3tasks',
+  );
   const [title, setTitle] = useState('');
   const [baseUrl, setBaseUrl] = useState('http://localhost:5500');
   const [maxRespondents, setMaxRespondents] = useState('');
   const [createError, setCreateError] = useState('');
+  const [copiedStudyId, setCopiedStudyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (searchParams.get('create') === '1') {
+      setCreateOpen(true);
+      setSearchParams(
+        (prev) => {
+          const p = new URLSearchParams(prev);
+          p.delete('create');
+          return p;
+        },
+        { replace: true },
+      );
+    }
+  }, [searchParams, setSearchParams]);
 
   const [shareTarget, setShareTarget] = useState<StudyListItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<StudyListItem | null>(null);
@@ -67,7 +86,14 @@ export function StudyListPage({ user }: { user: AuthUser }) {
           targetType,
           baseUrl: targetType === 'web' ? baseUrl : '',
           prototypeViewport,
-          template: targetType === 'web' ? template : 'blank',
+          template:
+            targetType === 'web'
+              ? template === 'prototype_sus_3tasks'
+                ? 'web_sus_3tasks'
+                : template
+              : template === 'web_sus_3tasks'
+                ? 'prototype_sus_3tasks'
+                : template,
           maxRespondents: maxRespondents ? Number(maxRespondents) : null,
         }),
       }),
@@ -319,6 +345,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
               onClick={() => {
                 setSearchQuery('');
                 setStatusFilter('all');
+                setTypeFilter('all');
               }}
               className="px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 cursor-pointer"
             >
@@ -349,13 +376,23 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                   className="bg-white border border-zinc-200 utest-card-hover rounded-lg p-5 flex flex-col justify-between gap-4"
                 >
                   <div className="space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <Link
-                        to={titleLink}
-                        className="text-sm font-semibold text-zinc-900 hover:underline line-clamp-2"
-                      >
-                        {study.title}
-                      </Link>
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        {study.targetType === 'prototype' && study.firstScreenImageUrl && (
+                          <img
+                            src={study.firstScreenImageUrl}
+                            alt=""
+                            loading="lazy"
+                            className="w-9 h-12 rounded border border-zinc-200 object-cover bg-zinc-50 shrink-0"
+                          />
+                        )}
+                        <Link
+                          to={titleLink}
+                          className="text-sm font-semibold text-zinc-900 hover:underline line-clamp-2"
+                        >
+                          {study.title}
+                        </Link>
+                      </div>
                       <StudyStatusBadge status={study.status} />
                     </div>
 
@@ -388,12 +425,24 @@ export function StudyListPage({ user }: { user: AuthUser }) {
 
                     <div className="space-y-1.5 pt-0.5">
                       <div className="flex items-center justify-between gap-2 text-xs text-zinc-600 tabular-nums">
-                        <span>
-                          {study.completedCount}
-                          {study.maxRespondents ? `/${study.maxRespondents}` : ''} Responden
+                        <span className="inline-flex items-center gap-1.5 flex-wrap">
+                          <span>
+                            {study.completedCount}
+                            {study.maxRespondents ? `/${study.maxRespondents}` : ''} Responden
+                          </span>
+                          <span className="text-zinc-300">•</span>
+                          <span>{study.missionCount ?? 0} Task</span>
+                          {(study.openIssueCount ?? 0) > 0 && (
+                            <Link
+                              to={`/studies/${study.id}/analytics?tab=tasks`}
+                              className="px-1.5 py-0.5 rounded-full text-[10.5px] font-medium bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100"
+                            >
+                              {study.openIssueCount} isu
+                            </Link>
+                          )}
                         </span>
                         <span
-                          className={`text-[11px] font-medium px-1.5 py-0.5 rounded border tabular-nums ${susPillCls}`}
+                          className={`text-[11px] font-medium px-1.5 py-0.5 rounded border tabular-nums shrink-0 ${susPillCls}`}
                         >
                           SUS {study.avgSusScore !== null ? study.avgSusScore.toFixed(1) : '—'}
                         </span>
@@ -434,6 +483,33 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                       Edit
                     </Link>
                     <div className="flex items-center gap-1 ml-auto">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(
+                            `${window.location.origin}/t/${study.shortCode}`,
+                          );
+                          setCopiedStudyId(study.id);
+                          window.setTimeout(
+                            () => setCopiedStudyId((cur) => (cur === study.id ? null : cur)),
+                            1600,
+                          );
+                          toast('Link responden disalin');
+                        }}
+                        title="Salin Link"
+                        aria-label={`Salin link studi ${study.title}`}
+                        className={`p-2 rounded-md border bg-white cursor-pointer transition-colors ${
+                          copiedStudyId === study.id
+                            ? 'text-emerald-700 border-emerald-200 bg-emerald-50'
+                            : 'text-zinc-500 hover:text-zinc-900 border-zinc-200 hover:bg-zinc-50'
+                        }`}
+                      >
+                        {copiedStudyId === study.id ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Link2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                       <button
                         type="button"
                         onClick={() => setShareTarget(study)}
@@ -486,7 +562,10 @@ export function StudyListPage({ user }: { user: AuthUser }) {
             <button
               type="button"
               aria-pressed={targetType === 'web'}
-              onClick={() => setTargetType('web')}
+              onClick={() => {
+                setTargetType('web');
+                setTemplate((prev) => (prev === 'blank' ? 'blank' : 'web_sus_3tasks'));
+              }}
               className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                 targetType === 'web'
                   ? 'bg-white text-zinc-900 shadow-xs'
@@ -499,7 +578,10 @@ export function StudyListPage({ user }: { user: AuthUser }) {
             <button
               type="button"
               aria-pressed={targetType === 'prototype'}
-              onClick={() => setTargetType('prototype')}
+              onClick={() => {
+                setTargetType('prototype');
+                setTemplate((prev) => (prev === 'blank' ? 'blank' : 'prototype_sus_3tasks'));
+              }}
               className={`inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                 targetType === 'prototype'
                   ? 'bg-white text-zinc-900 shadow-xs'
@@ -511,52 +593,59 @@ export function StudyListPage({ user }: { user: AuthUser }) {
             </button>
           </div>
 
-          {targetType === 'web' && (
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                aria-pressed={template === 'web_sus_3tasks'}
-                onClick={() => setTemplate('web_sus_3tasks')}
-                className={`relative p-3 rounded-lg border text-left transition-colors cursor-pointer ${
-                  template === 'web_sus_3tasks'
-                    ? 'border-zinc-900 bg-zinc-50'
-                    : 'border-zinc-200 bg-white hover:bg-zinc-50'
-                }`}
-              >
-                {template === 'web_sus_3tasks' && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-zinc-900 text-white inline-flex items-center justify-center"
-                  >
-                    <Check className="w-2.5 h-2.5" />
-                  </span>
-                )}
-                <div className="text-xs font-semibold text-zinc-900 pr-5">Template Web + SUS</div>
-                <div className="text-[11px] text-zinc-500 mt-0.5">3 Task + Profil + SUS</div>
-              </button>
-              <button
-                type="button"
-                aria-pressed={template === 'blank'}
-                onClick={() => setTemplate('blank')}
-                className={`relative p-3 rounded-lg border text-left transition-colors cursor-pointer ${
-                  template === 'blank'
-                    ? 'border-zinc-900 bg-zinc-50'
-                    : 'border-zinc-200 bg-white hover:bg-zinc-50'
-                }`}
-              >
-                {template === 'blank' && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-zinc-900 text-white inline-flex items-center justify-center"
-                  >
-                    <Check className="w-2.5 h-2.5" />
-                  </span>
-                )}
-                <div className="text-xs font-semibold text-zinc-900 pr-5">Kosong</div>
-                <div className="text-[11px] text-zinc-500 mt-0.5">Mulai dari awal</div>
-              </button>
-            </div>
-          )}
+          {(() => {
+            const presetId =
+              targetType === 'web' ? 'web_sus_3tasks' : 'prototype_sus_3tasks';
+            const isPresetSelected = template === presetId;
+            return (
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  aria-pressed={isPresetSelected}
+                  onClick={() => setTemplate(presetId)}
+                  className={`relative p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                    isPresetSelected
+                      ? 'border-zinc-900 bg-zinc-50'
+                      : 'border-zinc-200 bg-white hover:bg-zinc-50'
+                  }`}
+                >
+                  {isPresetSelected && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-zinc-900 text-white inline-flex items-center justify-center"
+                    >
+                      <Check className="w-2.5 h-2.5" />
+                    </span>
+                  )}
+                  <div className="text-xs font-semibold text-zinc-900 pr-5">
+                    {targetType === 'web' ? 'Template Web + SUS' : 'Template Prototype + SUS'}
+                  </div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">3 Task + Profil + SUS</div>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={template === 'blank'}
+                  onClick={() => setTemplate('blank')}
+                  className={`relative p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                    template === 'blank'
+                      ? 'border-zinc-900 bg-zinc-50'
+                      : 'border-zinc-200 bg-white hover:bg-zinc-50'
+                  }`}
+                >
+                  {template === 'blank' && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-zinc-900 text-white inline-flex items-center justify-center"
+                    >
+                      <Check className="w-2.5 h-2.5" />
+                    </span>
+                  )}
+                  <div className="text-xs font-semibold text-zinc-900 pr-5">Kosong</div>
+                  <div className="text-[11px] text-zinc-500 mt-0.5">Mulai dari awal</div>
+                </button>
+              </div>
+            );
+          })()}
 
           <div>
             <label
@@ -675,7 +764,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
           open={true}
           studyTitle={shareTarget.title}
           shareUrl={`${window.location.origin}/t/${shareTarget.shortCode}`}
-          missionCount={3}
+          missionCount={shareTarget.missionCount ?? 0}
           onClose={() => setShareTarget(null)}
         />
       )}

@@ -48,6 +48,7 @@ export interface MissionBarCallbacks {
 const DOCK_STORAGE_KEY = '__utest_dock_corner';
 const POS_STORAGE_KEY = '__utest_panel_pos';
 const MOBILE_DOCK_STORAGE_KEY = '__utest_mobile_dock';
+const COACHMARK_STORAGE_KEY = '__utest_coachmark_seen';
 
 function getCornerLabelAndIcon(corner: DockCorner): { label: string; icon: string } {
   switch (corner) {
@@ -113,6 +114,8 @@ export class MissionBarUI {
   private suppressNextCompactClick = false;
   private lastIsMobile = typeof window !== 'undefined' ? window.innerWidth < 640 : false;
   private previewCpOpen = false;
+  private coachmarkVisible = false;
+  private coachmarkTimer: number | null = null;
   private dynamicSheet: CSSStyleSheet | null = null;
   private dragSheet: CSSStyleSheet | null = null;
   private boundWindowResize: (() => void) | null = null;
@@ -728,6 +731,39 @@ export class MissionBarUI {
       .single-done-title { font-size: 14px; font-weight: 600; color: #059669; }
       .single-done-actions { display: flex; justify-content: center; gap: 8px; }
 
+      @keyframes utest-coachmark-in {
+        from { opacity: 0; transform: translateY(4px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .coachmark-pill {
+        background: #18181B;
+        color: #FFFFFF;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1.35;
+        padding: 6px 10px;
+        border-radius: 8px;
+        margin-bottom: 8px;
+        box-shadow: 0 6px 16px rgba(0,0,0,0.16);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        cursor: pointer;
+        border: 1px solid #27272A;
+        animation: utest-coachmark-in 180ms ease-out;
+      }
+      .coachmark-pill.coachmark-below {
+        margin-bottom: 0;
+        margin-top: 8px;
+      }
+      .coachmark-dismiss {
+        color: #A1A1AA;
+        font-size: 12px;
+        line-height: 1;
+        flex-shrink: 0;
+      }
+
       .compact-bar {
         background: #FFFFFF;
         color: #18181B;
@@ -989,7 +1025,31 @@ export class MissionBarUI {
     this.modalVisible = false;
     this.selectedSeq = null;
     this.spotlight.hide();
+    if (!this.minimized && !sessionStorage.getItem(COACHMARK_STORAGE_KEY)) {
+      this.coachmarkVisible = true;
+      try {
+        sessionStorage.setItem(COACHMARK_STORAGE_KEY, '1');
+      } catch {
+        // ignore
+      }
+      if (this.coachmarkTimer !== null) window.clearTimeout(this.coachmarkTimer);
+      this.coachmarkTimer = window.setTimeout(() => {
+        this.coachmarkVisible = false;
+        this.coachmarkTimer = null;
+        this.render();
+      }, 4500);
+    }
     this.render();
+  }
+
+  private dismissCoachmark(rerender = true) {
+    if (!this.coachmarkVisible && this.coachmarkTimer === null) return;
+    this.coachmarkVisible = false;
+    if (this.coachmarkTimer !== null) {
+      window.clearTimeout(this.coachmarkTimer);
+      this.coachmarkTimer = null;
+    }
+    if (rerender) this.render();
   }
 
   setBriefingPending(pending: boolean) {
@@ -1227,6 +1287,10 @@ export class MissionBarUI {
     if (this.snapAnimTimer !== null) {
       window.clearTimeout(this.snapAnimTimer);
       this.snapAnimTimer = null;
+    }
+    if (this.coachmarkTimer !== null) {
+      window.clearTimeout(this.coachmarkTimer);
+      this.coachmarkTimer = null;
     }
     this.setDragTransform(null, null);
     if (this.boundWindowResize) {
@@ -1799,9 +1863,23 @@ export class MissionBarUI {
     `;
 
     const toastBelow = this.isPanelNearTop();
+    const coachmarkEl =
+      this.coachmarkVisible && !this.toastMessage && !this.briefingPending
+        ? document.createElement('button')
+        : null;
+    if (coachmarkEl) {
+      coachmarkEl.type = 'button';
+      coachmarkEl.className = `coachmark-pill ${toastBelow ? 'coachmark-below' : ''}`.trim();
+      coachmarkEl.setAttribute('aria-label', 'Tutup tips geser panel');
+      coachmarkEl.innerHTML = `<span>Geser atau ringkaskan panel jika menutupi layar</span><span class="coachmark-dismiss" aria-hidden="true">×</span>`;
+      coachmarkEl.addEventListener('click', () => this.dismissCoachmark(true));
+    }
+
     if (toastEl && !toastBelow) wrap.appendChild(toastEl);
+    if (coachmarkEl && !toastBelow) wrap.appendChild(coachmarkEl);
     wrap.appendChild(card);
     if (toastEl && toastBelow) wrap.appendChild(toastEl);
+    if (coachmarkEl && toastBelow) wrap.appendChild(coachmarkEl);
     this.shadow.appendChild(wrap);
     syncWrapPositionAfterMount(false);
 
@@ -1810,11 +1888,13 @@ export class MissionBarUI {
     });
 
     card.querySelector('#utest-min-btn')?.addEventListener('click', () => {
+      this.dismissCoachmark(false);
       this.minimized = true;
       this.render();
     });
 
     card.querySelector('#utest-dock-btn')?.addEventListener('click', () => {
+      this.dismissCoachmark(false);
       this.dockCorner = getNextDockCorner(this.dockCorner);
       this.dragPos = null;
       this.persistedNormPos = null;
@@ -1824,6 +1904,7 @@ export class MissionBarUI {
     });
 
     card.querySelector('#utest-mobile-dock-btn')?.addEventListener('click', () => {
+      this.dismissCoachmark(false);
       this.mobileDock = this.mobileDock === 'bottom' ? 'top' : 'bottom';
       this.mobileCompactY = null;
       sessionStorage.setItem(MOBILE_DOCK_STORAGE_KEY, this.mobileDock);
@@ -2002,6 +2083,9 @@ export class MissionBarUI {
         if (!didDrag) {
           if (Math.hypot(rawDx, rawDy) < FLOATING_DRAG_THRESHOLD_PX) return;
           didDrag = true;
+          this.dismissCoachmark(false);
+          const pill = this.shadow.querySelector('.coachmark-pill');
+          pill?.remove();
           this.isDragging = true;
           this.topLayer.setPaused(true);
           wrap.classList.remove('snapping');

@@ -1,16 +1,26 @@
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import {
   STUDY_TEMPLATES,
+  buildAutoIssueFlags,
   createPickerSessionSchema,
   createStudySchema,
   normalizeGuardrailConfig,
   updateStudySchema,
   updateStudyStatusSchema,
+  type HintSource,
+  type MissionResultStatus,
 } from '@utest/shared';
 import { db, ensurePrototypeSchema } from '../db/index.js';
-import { missions, sessions, studies, surveyQuestions } from '../db/schema.js';
+import {
+  missionResults,
+  missions,
+  prototypeScreens,
+  sessions,
+  studies,
+  surveyQuestions,
+} from '../db/schema.js';
 import { env } from '../config/env.js';
 import { requireAuth, type AuthVariables } from '../middleware/auth.js';
 import { apiError } from '../utils/api-error.js';
@@ -43,11 +53,76 @@ studyRoutes.get('/', async (c) => {
     userStudies.map(async (study) => {
       const nonPreviewSessions = await db
         .select({
+          id: sessions.id,
           status: sessions.status,
           susScore: sessions.susScore,
+          startedAt: sessions.startedAt,
+          completedAt: sessions.completedAt,
         })
         .from(sessions)
         .where(and(eq(sessions.studyId, study.id), eq(sessions.isPreview, false)));
+
+      const studyMissions = await db
+        .select({ id: missions.id })
+        .from(missions)
+        .where(eq(missions.studyId, study.id));
+
+      const nonPreviewIds = nonPreviewSessions.map((s) => s.id);
+      const studyResults =
+        nonPreviewIds.length > 0
+          ? await db
+              .select({
+                status: missionResults.status,
+                usedHint: missionResults.usedHint,
+                hintSource: missionResults.hintSource,
+                wrongClickCount: missionResults.wrongClickCount,
+                offPathCount: missionResults.offPathCount,
+                rageClickCount: missionResults.rageClickCount,
+                deadClickCount: missionResults.deadClickCount,
+                seqScore: missionResults.seqScore,
+                usabilityIssue: missionResults.usabilityIssue,
+              })
+              .from(missionResults)
+              .where(inArray(missionResults.sessionId, nonPreviewIds))
+          : [];
+
+      let openIssueCount = 0;
+      for (const r of studyResults) {
+        const flags = buildAutoIssueFlags({
+          status: r.status as MissionResultStatus,
+          usedHint: r.usedHint,
+          hintSource: r.hintSource as HintSource,
+          wrongClickCount: r.wrongClickCount,
+          offPathCount: r.offPathCount,
+          rageClickCount: r.rageClickCount,
+          deadClickCount: r.deadClickCount,
+          seqScore: r.seqScore,
+        });
+        if (flags.length > 0 || r.usabilityIssue.trim() !== '') {
+          openIssueCount += 1;
+        }
+      }
+
+      let firstScreenImageUrl: string | null = null;
+      if (study.targetType === 'prototype') {
+        const [firstScreen] = await db
+          .select({ id: prototypeScreens.id })
+          .from(prototypeScreens)
+          .where(eq(prototypeScreens.studyId, study.id))
+          .orderBy(asc(prototypeScreens.orderIndex))
+          .limit(1);
+        if (firstScreen) {
+          firstScreenImageUrl = `/api/public/prototype/screens/${firstScreen.id}/image`;
+        }
+      }
+
+      let lastResponseMs = 0;
+      for (const s of nonPreviewSessions) {
+        const dt = s.completedAt ?? s.startedAt;
+        if (dt && dt.getTime() > lastResponseMs) {
+          lastResponseMs = dt.getTime();
+        }
+      }
 
       const sessionCount = nonPreviewSessions.length;
       const completedCount = nonPreviewSessions.filter((s) => s.status === 'completed').length;
@@ -72,6 +147,10 @@ studyRoutes.get('/', async (c) => {
         status: study.status,
         maxRespondents: study.maxRespondents,
         verifiedAt: study.verifiedAt,
+        missionCount: studyMissions.length,
+        openIssueCount,
+        firstScreenImageUrl,
+        lastResponseAt: lastResponseMs > 0 ? new Date(lastResponseMs).toISOString() : null,
         sessionCount,
         completedCount,
         completionRate,
@@ -106,7 +185,14 @@ studyRoutes.post('/', async (c) => {
     maxRespondents,
   } = parsed.data;
   const isPrototype = targetType === 'prototype';
-  const tpl = STUDY_TEMPLATES[isPrototype ? 'blank' : template];
+  const resolvedTemplateKey = isPrototype
+    ? template === 'prototype_sus_3tasks'
+      ? 'prototype_sus_3tasks'
+      : 'blank'
+    : template === 'web_sus_3tasks'
+      ? 'web_sus_3tasks'
+      : 'blank';
+  const tpl = STUDY_TEMPLATES[resolvedTemplateKey];
   const effectiveBaseUrl = isPrototype ? 'https://prototype.utest.local' : baseUrl;
   const targetOrigin = isPrototype ? extractOrigin(env.APP_URL) : extractOrigin(effectiveBaseUrl);
 

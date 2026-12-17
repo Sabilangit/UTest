@@ -137,6 +137,7 @@ publicRunnerRoutes.get('/studies/:shortCode', async (c) => {
       collectParticipantName: study.collectParticipantName,
       profileFields: study.profileFields,
       targetType: study.targetType,
+      prototypeViewport: study.prototypeConfig?.viewportPreset ?? null,
       status: study.status,
       isQuotaReached,
       isPreview,
@@ -226,6 +227,8 @@ publicRunnerRoutes.post('/sessions', async (c) => {
   const userAgent = c.req.header('User-Agent') || '';
 
   const createdSession = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT id FROM studies WHERE id = ${study.id} FOR UPDATE`);
+
     const [maxRow] = await tx
       .select({
         maxSeq: sql<number>`COALESCE(MAX(${sessions.participantSeq}), 0)`,

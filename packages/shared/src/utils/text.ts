@@ -125,3 +125,74 @@ export function countWords(text: string): number {
   if (!cleaned) return 0;
   return cleaned.split(/\s+/).filter(Boolean).length;
 }
+
+export interface ParsedThankYouMessage {
+  body: string;
+  ctaLabel: string | null;
+  ctaUrl: string | null;
+}
+
+function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Parses an optional trailing markdown CTA link line (`[Label](https://...)`)
+ * from `thankYouMessage` while keeping non-http(s) links inert.
+ */
+export function parseThankYouMessage(raw: string): ParsedThankYouMessage {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) {
+    return { body: '', ctaLabel: null, ctaUrl: null };
+  }
+
+  const lines = trimmed.split(/\r?\n/);
+  const lastLine = lines[lines.length - 1]?.trim() ?? '';
+  const match = /^\[([^\]\r\n]+)\]\(([^)\s]+)\)$/.exec(lastLine);
+  if (match && isSafeHttpUrl(match[2])) {
+    const body = lines.slice(0, -1).join('\n').trim();
+    return {
+      body,
+      ctaLabel: match[1].trim(),
+      ctaUrl: match[2].trim(),
+    };
+  }
+
+  return { body: trimmed, ctaLabel: null, ctaUrl: null };
+}
+
+/**
+ * Serializes body text and optional CTA link into `thankYouMessage` without schema changes.
+ */
+export function formatThankYouMessage(body: string, ctaLabel: string, ctaUrl: string): string {
+  const cleanBody = body.trim();
+  const cleanLabel = ctaLabel.replace(/[\[\]\r\n]/g, '').trim();
+  const cleanUrl = ctaUrl.trim();
+  if (cleanLabel && cleanUrl && isSafeHttpUrl(cleanUrl)) {
+    return cleanBody ? `${cleanBody}\n\n[${cleanLabel}](${cleanUrl})` : `[${cleanLabel}](${cleanUrl})`;
+  }
+  return cleanBody;
+}
+
+export const SUS_NEGATIVE_HIGHLIGHT_WORDS = [
+  'rumit untuk digunakan',
+  'membutuhkan bantuan',
+  'tidak konsisten',
+  'membingungkan',
+  'membiasakan diri terlebih dahulu',
+] as const;
+
+/**
+ * Returns true when all 10 SUS answers are filled with the exact same number.
+ */
+export function isSusStraightLining(answers: (number | null)[]): boolean {
+  if (answers.length !== 10) return false;
+  const first = answers[0];
+  if (first === null) return false;
+  return answers.every((ans) => ans === first);
+}

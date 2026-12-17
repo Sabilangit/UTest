@@ -95,3 +95,58 @@ export function normalizeHotspotBounds(
 
   return { xPct, yPct, wPct, hPct };
 }
+
+export interface PrototypeFlowHealth {
+  deadEndScreenIds: string[];
+  orphanScreenIds: string[];
+}
+
+/**
+ * Detects dead-end screens (no outgoing hotspot and not a task goal screen)
+ * and orphan screens (no incoming hotspot and not a task start screen / first screen).
+ */
+export function analyzePrototypeFlow(
+  screens: { id: string }[],
+  hotspots: { screenId: string; actionType: string; targetScreenId: string | null }[],
+  missions: { startUrl: string; successType: string; successValue: string }[],
+): PrototypeFlowHealth {
+  if (screens.length <= 1) {
+    return { deadEndScreenIds: [], orphanScreenIds: [] };
+  }
+
+  const goalScreenIds = new Set(
+    missions
+      .filter((m) => m.successType === 'screen_reached' && Boolean(m.successValue))
+      .map((m) => m.successValue),
+  );
+  const startScreenIds = new Set<string>([screens[0].id]);
+  for (const m of missions) {
+    if (m.startUrl) startScreenIds.add(m.startUrl);
+  }
+
+  const incoming = new Set<string>();
+  const outgoing = new Set<string>();
+
+  for (const h of hotspots) {
+    if (
+      h.actionType === 'back' ||
+      h.actionType === 'close_overlay' ||
+      Boolean(h.targetScreenId)
+    ) {
+      outgoing.add(h.screenId);
+    }
+    if (h.targetScreenId && h.targetScreenId !== h.screenId) {
+      incoming.add(h.targetScreenId);
+    }
+  }
+
+  const deadEndScreenIds = screens
+    .filter((s) => !outgoing.has(s.id) && !goalScreenIds.has(s.id))
+    .map((s) => s.id);
+
+  const orphanScreenIds = screens
+    .filter((s) => !incoming.has(s.id) && !startScreenIds.has(s.id))
+    .map((s) => s.id);
+
+  return { deadEndScreenIds, orphanScreenIds };
+}

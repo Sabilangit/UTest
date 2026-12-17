@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calculateSusBreakdown,
+  computeSusItemDiagnostics,
   getSusInterpretation,
   buildAutoIssueFlags,
   generateNarrativeSummary,
@@ -11,8 +12,12 @@ import {
   detectStartSuccessConflict,
   validateMissionConfig,
   parseCopyableTokens,
+  parseThankYouMessage,
+  formatThankYouMessage,
+  isSusStraightLining,
   normalizeGuardrailConfig,
   getViewportBucket,
+  bulkDeleteSessionsSchema,
 } from '../index.js';
 
 describe('SUS Calculator & Interpretation', () => {
@@ -261,5 +266,76 @@ describe('Copyable tokens & guardrail normalization', () => {
     assert.equal(normalized.checkpointEnforce, true);
     assert.equal(normalized.checkpointOrder, 'any');
     assert.equal(normalized.showCheckpointsInBar, false);
+  });
+});
+
+describe('bulkDeleteSessionsSchema', () => {
+  it('accepts valid sessionIds array or deleteAll: true', () => {
+    const withIds = bulkDeleteSessionsSchema.safeParse({
+      sessionIds: ['11111111-1111-4111-8111-111111111111'],
+    });
+    assert.equal(withIds.success, true);
+
+    const withAll = bulkDeleteSessionsSchema.safeParse({ deleteAll: true });
+    assert.equal(withAll.success, true);
+  });
+
+  it('rejects empty payload, empty sessionIds, deleteAll: false, and invalid UUIDs', () => {
+    assert.equal(bulkDeleteSessionsSchema.safeParse({}).success, false);
+    assert.equal(bulkDeleteSessionsSchema.safeParse({ sessionIds: [] }).success, false);
+    assert.equal(bulkDeleteSessionsSchema.safeParse({ deleteAll: false }).success, false);
+    assert.equal(
+      bulkDeleteSessionsSchema.safeParse({ sessionIds: ['not-a-uuid'] }).success,
+      false,
+    );
+  });
+});
+
+describe('SUS Diagnostics, ThankYou CTA & Straight-Lining', () => {
+  it('computes per-item SUS diagnostics and flags up to 2 weakest items below 3.0', () => {
+    const rows = [
+      [4, 1, 4, 1, 3, 2, 4, 1, 4, 3],
+      [4, 1, 3, 1, 3, 2, 3, 1, 3, 3],
+    ];
+    const diag = computeSusItemDiagnostics(rows);
+    assert.equal(diag.length, 10);
+    assert.equal(diag[0].code, 'Q1');
+    assert.equal(diag[0].avgConverted, 4);
+    assert.equal(diag[0].scorePct, 100);
+    assert.equal(diag[0].isWeakest, false);
+    const flagged = diag.filter((d) => d.isWeakest).map((d) => d.code);
+    assert.deepEqual(flagged, ['Q2', 'Q4']);
+  });
+
+  it('parses and formats ThankYou CTA markdown link safely while rejecting non-http(s)', () => {
+    const formatted = formatThankYouMessage(
+      'Terima kasih sudah membantu!',
+      'Klaim Voucher',
+      'https://example.com/reward?id=1',
+    );
+    assert.equal(
+      formatted,
+      'Terima kasih sudah membantu!\n\n[Klaim Voucher](https://example.com/reward?id=1)',
+    );
+    assert.deepEqual(parseThankYouMessage(formatted), {
+      body: 'Terima kasih sudah membantu!',
+      ctaLabel: 'Klaim Voucher',
+      ctaUrl: 'https://example.com/reward?id=1',
+    });
+
+    const unsafe = formatThankYouMessage('Halo', 'Klik', 'javascript:alert(1)');
+    assert.equal(unsafe, 'Halo');
+    assert.deepEqual(parseThankYouMessage('Halo\n\n[Klik](javascript:alert(1))'), {
+      body: 'Halo\n\n[Klik](javascript:alert(1))',
+      ctaLabel: null,
+      ctaUrl: null,
+    });
+  });
+
+  it('detects SUS straight-lining only when all 10 answers are equal and filled', () => {
+    assert.equal(isSusStraightLining([5, 5, 5, 5, 5, 5, 5, 5, 5, 5]), true);
+    assert.equal(isSusStraightLining([3, 3, 3, 3, 3, 3, 3, 3, 3, 3]), true);
+    assert.equal(isSusStraightLining([5, 5, 5, 5, 5, 5, 5, 5, 5, 4]), false);
+    assert.equal(isSusStraightLining([5, 5, 5, 5, 5, 5, 5, 5, 5, null]), false);
   });
 });

@@ -1,9 +1,27 @@
 import { useState } from 'react';
-import { Copy, Download } from 'lucide-react';
-import type { ProfileFieldDef, SusInterpretation } from '@utest/shared';
+import { Copy, Download, Trash2 } from 'lucide-react';
+import {
+  computeSusItemDiagnostics,
+  type ProfileFieldDef,
+  type SurveyQuestionType,
+  type SusInterpretation,
+} from '@utest/shared';
 import { copyTableToClipboard } from '../utils/copyTable.js';
 import { SessionStatusBadge, ViewportBadge } from './StatusBadge.js';
+import type { DeleteSessionRequest } from './TaskReportTables.js';
 import { useToast } from './ToastProvider.js';
+
+export interface CustomSurveySummary {
+  questionId: string;
+  orderIndex: number;
+  questionType: SurveyQuestionType;
+  prompt: string;
+  options: string[];
+  responseCount: number;
+  avgScale: number | null;
+  distribution: { label: string; count: number; pct: number }[];
+  responses: { sessionId: string; participantCode: string; answerValue: string }[];
+}
 
 export interface SusAndProfileProps {
   studyId: string;
@@ -35,6 +53,8 @@ export interface SusAndProfileProps {
     avgSusScore: number | null;
     interpretation: SusInterpretation | null;
   };
+  customSurvey?: CustomSurveySummary[];
+  onRequestDeleteSession?: (target: DeleteSessionRequest) => void;
 }
 
 function susScoreTint(score: number): string {
@@ -48,9 +68,15 @@ export function SusReportTables({
   profileFields,
   profiles,
   sus,
+  customSurvey = [],
+  onRequestDeleteSession,
 }: SusAndProfileProps) {
   const { toast } = useToast();
   const [showRaw, setShowRaw] = useState(true);
+  const nameBySessionId = new Map(profiles.map((p) => [p.sessionId, p.participantName]));
+  const susDiagnostics = computeSusItemDiagnostics(
+    sus.calculationTable.map((c) => c.convertedScores),
+  );
 
   const avgRawPerQ = Array.from({ length: 10 }, (_, idx) => {
     if (sus.rawTable.length === 0) return 0;
@@ -134,6 +160,67 @@ export function SusReportTables({
         </div>
       </div>
 
+      {/* Per-Item SUS Diagnostics (Q1-Q10) */}
+      {sus.calculationTable.length > 0 && (
+        <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-zinc-900">
+              Diagnostik per Butir SUS (Q1–Q10)
+            </h3>
+            <span className="text-[11px] text-zinc-500">
+              Skala kontribusi terkonversi 0.0 – 4.0
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            {susDiagnostics.map((item) => {
+              const barCls =
+                item.avgConverted >= 3.0
+                  ? 'bg-emerald-600'
+                  : item.avgConverted >= 2.0
+                    ? 'bg-amber-400'
+                    : 'bg-rose-500';
+              return (
+                <div key={item.code} className="space-y-1 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono font-semibold text-zinc-700 shrink-0">
+                        {item.code}
+                      </span>
+                      <span
+                        title={
+                          item.polarity === 'positive'
+                            ? 'Pernyataan positif'
+                            : 'Pernyataan negatif'
+                        }
+                        className="px-1 py-0.2 rounded text-[10px] font-mono border border-zinc-200 bg-zinc-50 text-zinc-500 shrink-0"
+                      >
+                        {item.polarity === 'positive' ? '+' : '−'}
+                      </span>
+                      <span className="text-zinc-700 truncate">{item.text}</span>
+                      {item.isWeakest && (
+                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-rose-50 text-rose-700 border border-rose-200 shrink-0">
+                          Prioritas Perbaikan
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-semibold text-zinc-900 tabular-nums shrink-0">
+                      {item.avgConverted.toFixed(1)} / 4.0
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full bg-zinc-100 rounded-full overflow-hidden">
+                    <div
+                      className={`h-1.5 rounded-full ${barCls}`}
+                      style={{ width: `${item.scorePct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Raw SUS Table */}
       <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
         <div className="px-4 py-3 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-2">
@@ -183,12 +270,18 @@ export function SusReportTables({
                       Q{i + 1}
                     </th>
                   ))}
+                  {onRequestDeleteSession && (
+                    <th className="px-3 py-2 font-medium text-right">Aksi</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
                 {sus.rawTable.length === 0 ? (
                   <tr>
-                    <td colSpan={11} className="px-4 py-6 text-center text-zinc-500">
+                    <td
+                      colSpan={onRequestDeleteSession ? 12 : 11}
+                      className="px-4 py-6 text-center text-zinc-500"
+                    >
                       Belum ada jawaban SUS dari responden.
                     </td>
                   </tr>
@@ -203,6 +296,25 @@ export function SusReportTables({
                           {ans}
                         </td>
                       ))}
+                      {onRequestDeleteSession && (
+                        <td className="px-3 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onRequestDeleteSession({
+                                sessionId: r.sessionId,
+                                participantCode: r.participantCode,
+                                participantName: nameBySessionId.get(r.sessionId),
+                              })
+                            }
+                            aria-label={`Hapus sesi ${r.participantCode}`}
+                            title={`Hapus sesi ${r.participantCode}`}
+                            className="inline-flex items-center justify-center p-1.5 rounded border border-transparent text-zinc-400 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-200 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))
                 )}
@@ -216,6 +328,9 @@ export function SusReportTables({
                         {avg}
                       </td>
                     ))}
+                    {onRequestDeleteSession && (
+                      <td className="px-3 py-2 text-right text-zinc-400">—</td>
+                    )}
                   </tr>
                 )}
               </tbody>
@@ -274,12 +389,18 @@ export function SusReportTables({
                 <th className="px-3 py-2 text-center font-medium">Jumlah</th>
                 <th className="px-3 py-2 text-center font-medium">Skor ×2.5</th>
                 <th className="px-3 py-2 font-medium">Kategori</th>
+                {onRequestDeleteSession && (
+                  <th className="px-3 py-2 font-medium text-right">Aksi</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100">
               {sus.calculationTable.length === 0 ? (
                 <tr>
-                  <td colSpan={14} className="px-4 py-6 text-center text-zinc-500">
+                  <td
+                    colSpan={onRequestDeleteSession ? 15 : 14}
+                    className="px-4 py-6 text-center text-zinc-500"
+                  >
                     Belum ada perhitungan SUS.
                   </td>
                 </tr>
@@ -299,6 +420,25 @@ export function SusReportTables({
                       {c.totalScore.toFixed(1)}
                     </td>
                     <td className="px-3 py-2">{c.acceptability}</td>
+                    {onRequestDeleteSession && (
+                      <td className="px-3 py-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onRequestDeleteSession({
+                              sessionId: c.sessionId,
+                              participantCode: c.participantCode,
+                              participantName: nameBySessionId.get(c.sessionId),
+                            })
+                          }
+                          aria-label={`Hapus sesi ${c.participantCode}`}
+                          title={`Hapus sesi ${c.participantCode}`}
+                          className="inline-flex items-center justify-center p-1.5 rounded border border-transparent text-zinc-400 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-200 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))
               )}
@@ -317,6 +457,9 @@ export function SusReportTables({
                     {sus.avgSusScore.toFixed(1)}
                   </td>
                   <td className="px-3 py-2">{sus.interpretation?.acceptability ?? '—'}</td>
+                  {onRequestDeleteSession && (
+                    <td className="px-3 py-2 text-right text-zinc-400">—</td>
+                  )}
                 </tr>
               )}
             </tbody>
@@ -349,13 +492,16 @@ export function SusReportTables({
                   </th>
                 ))}
                 <th className="px-3 py-2 font-medium">Status</th>
+                {onRequestDeleteSession && (
+                  <th className="px-3 py-2 font-medium text-right">Aksi</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100">
               {profiles.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={4 + profileFields.length}
+                    colSpan={4 + profileFields.length + (onRequestDeleteSession ? 1 : 0)}
                     className="px-4 py-6 text-center text-zinc-500"
                   >
                     Belum ada profil responden tercatat.
@@ -377,6 +523,24 @@ export function SusReportTables({
                     <td className="px-3 py-2">
                       <SessionStatusBadge status={p.status} />
                     </td>
+                    {onRequestDeleteSession && (
+                      <td className="px-3 py-2 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onRequestDeleteSession({
+                              sessionId: p.sessionId,
+                              participantCode: p.participantCode,
+                              participantName: p.participantName,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-zinc-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" aria-hidden="true" />
+                          Hapus
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))
               )}
@@ -384,6 +548,97 @@ export function SusReportTables({
           </table>
         </div>
       </div>
+
+      {/* Custom Post-Survey Results */}
+      {customSurvey.length > 0 && (
+        <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-zinc-900">
+              Hasil Pertanyaan Tambahan ({customSurvey.length})
+            </h3>
+          </div>
+
+          <div className="space-y-4 divide-y divide-zinc-100">
+            {customSurvey.map((q, idx) => (
+              <div key={q.questionId} className={idx > 0 ? 'pt-4 space-y-2.5' : 'space-y-2.5'}>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-semibold text-zinc-900">
+                      {idx + 1}. {q.prompt}
+                    </div>
+                    <div className="text-[11px] text-zinc-500 tabular-nums">
+                      {q.responseCount} jawaban
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {q.questionType === 'scale_5' && q.avgScale !== null && (
+                      <span className="px-2 py-0.5 rounded-full border border-zinc-200 bg-zinc-50 text-xs font-semibold text-zinc-900 tabular-nums">
+                        Rata-rata {q.avgScale.toFixed(1)} / 5
+                      </span>
+                    )}
+                    {q.questionType === 'open_text' && q.responses.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(
+                            q.responses
+                              .map((r) => `${r.participantCode}: ${r.answerValue}`)
+                              .join('\n'),
+                          );
+                          toast('Jawaban esai disalin');
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                        Salin Semua
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {q.questionType === 'open_text' ? (
+                  q.responses.length === 0 ? (
+                    <div className="text-xs text-zinc-400">Belum ada jawaban teks.</div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {q.responses.map((r) => (
+                        <div
+                          key={r.sessionId}
+                          className="border border-zinc-200 rounded-md px-3 py-2 bg-zinc-50/60 text-xs space-y-1"
+                        >
+                          <div className="text-[11px] font-semibold text-zinc-700 tabular-nums">
+                            {r.participantCode}
+                          </div>
+                          <p className="text-zinc-800 leading-relaxed">{r.answerValue}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : (
+                  <div className="space-y-1.5">
+                    {q.distribution.map((d) => (
+                      <div key={d.label} className="flex items-center gap-3 text-xs tabular-nums">
+                        <span className="w-32 truncate text-zinc-700 font-medium">
+                          {q.questionType === 'scale_5' ? `Skor ${d.label}` : d.label}
+                        </span>
+                        <div className="flex-1 h-2 bg-zinc-100 rounded-full overflow-hidden">
+                          <div
+                            className="h-2 bg-zinc-900 rounded-full"
+                            style={{ width: `${d.pct}%` }}
+                          />
+                        </div>
+                        <span className="w-16 text-right text-zinc-600">
+                          {d.count} ({d.pct}%)
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

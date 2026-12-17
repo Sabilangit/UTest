@@ -50,6 +50,7 @@ export function buildCombinedReport(bundles: ReportBundle[]) {
     totalSessions: b.analytics.totalSessions,
     completedCount: b.analytics.completedCount,
     completionRate: b.analytics.overallCompletionRate,
+    avgTaskDurationSec: b.analytics.avgTaskDurationSec,
     susCount: b.tables.sus.calculationTable.length,
     avgSusScore: b.analytics.avgSusScore,
     susInterpretation: b.analytics.susInterpretation,
