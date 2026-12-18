@@ -33,7 +33,7 @@ export function buttonClasses({
   className?: string;
 } = {}): string {
   return [
-    'inline-flex items-center justify-center gap-1.5 font-medium whitespace-nowrap transition-[background-color,border-color,color,opacity,transform] duration-150 disabled:opacity-45 disabled:cursor-not-allowed utest-pressable',
+    'inline-flex items-center justify-center gap-1.5 font-medium whitespace-nowrap transition-[background-color,border-color,color,opacity,transform] duration-150 disabled:opacity-60 disabled:cursor-not-allowed utest-pressable',
     VARIANT_CLASSES[variant],
     SIZE_CLASSES[size],
     className,

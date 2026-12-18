@@ -28,7 +28,7 @@ export function Input({
   return (
     <input
       className={[
-        'w-full rounded-xl text-ios-ink placeholder:text-ios-secondary/75 transition-[border-color,background-color,box-shadow] duration-150 focus:outline-none disabled:bg-ios-fill-secondary disabled:text-ios-secondary',
+        'w-full rounded-[var(--radius-control)] text-ios-ink placeholder:text-ios-secondary transition-[border-color,background-color,box-shadow] duration-150 focus:outline-none disabled:bg-ios-fill-secondary disabled:text-ios-secondary',
         variant === 'filled'
           ? 'bg-ios-fill border border-transparent focus:bg-ios-surface focus:border-ios-sep-strong'
           : 'bg-ios-surface border border-ios-sep focus:border-ios-ink',
@@ -56,7 +56,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
     <textarea
       ref={ref}
       className={[
-        'w-full border border-ios-sep rounded-xl bg-ios-surface text-ios-ink placeholder:text-ios-secondary/75 transition-[border-color,background-color,box-shadow] duration-150 focus:outline-none focus:border-ios-ink disabled:bg-ios-fill-secondary disabled:text-ios-secondary',
+        'w-full border border-ios-sep rounded-[var(--radius-control)] bg-ios-surface text-ios-ink placeholder:text-ios-secondary transition-[border-color,background-color,box-shadow] duration-150 focus:outline-none focus:border-ios-ink disabled:bg-ios-fill-secondary disabled:text-ios-secondary',
         INPUT_SIZE[controlSize],
         mono ? 'font-mono' : '',
         className,
@@ -81,7 +81,7 @@ export function Select({
   return (
     <select
       className={[
-        'utest-select border border-ios-sep rounded-xl bg-ios-surface text-ios-ink transition-[border-color,background-color] duration-150 focus:outline-none focus:border-ios-ink disabled:bg-ios-fill-secondary disabled:text-ios-secondary cursor-pointer',
+        'utest-select border border-ios-sep rounded-[var(--radius-control)] bg-ios-surface text-ios-ink transition-[border-color,background-color] duration-150 focus:outline-none focus:border-ios-ink disabled:bg-ios-fill-secondary disabled:text-ios-secondary cursor-pointer',
         INPUT_SIZE[controlSize],
         className,
       ]

@@ -215,7 +215,7 @@ export function TaskReportTables({
       </div>
 
       {/* Hairline 6-stat Issue Summary Bar */}
-      <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-ios-sep">
+      <div className="bg-ios-surface border border-ios-sep rounded-xl shadow-[var(--ios-shadow-card)] overflow-hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-ios-sep">
         {[
           {
             label: 'Sukses Murni',

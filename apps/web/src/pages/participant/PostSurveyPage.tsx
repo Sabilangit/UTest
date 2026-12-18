@@ -191,7 +191,7 @@ export function PostSurveyPage() {
                     type="button"
                     onClick={() => jumpToQuestion(idx)}
                     aria-label={`Pernyataan ${idx + 1}${ans !== null ? ', sudah dijawab' : ''}`}
-                    className={`w-5 h-5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                    className={`min-w-9 min-h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                       ans !== null
                         ? 'bg-ios-primary text-ios-primary-fg'
                         : isMissingFlagged

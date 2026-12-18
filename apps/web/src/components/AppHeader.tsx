@@ -99,7 +99,7 @@ export function AppHeader({
             type="button"
             onClick={() => setPaletteOpen(true)}
             aria-label="Navigasi cepat"
-            className="ios-touch-target inline-flex items-center gap-2 px-2.5 py-1.5 text-xs text-ios-secondary rounded-xl bg-ios-fill hover:text-ios-ink transition-colors utest-pressable cursor-pointer"
+            className="ios-touch-target inline-flex items-center gap-2 px-2.5 py-1.5 text-xs text-ios-secondary rounded-xl bg-ios-fill hover:text-ios-ink transition-colors utest-pressable cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ios-primary"
           >
             <Search className="w-3.5 h-3.5 text-ios-secondary" aria-hidden="true" />
             <span className="hidden md:inline">Cari...</span>
@@ -127,6 +127,7 @@ export function AppHeader({
           <button
             type="button"
             onClick={handleLogout}
+            aria-label="Keluar"
             className="ios-touch-target inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-xl border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill-secondary utest-pressable cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5 text-ios-secondary" aria-hidden="true" />

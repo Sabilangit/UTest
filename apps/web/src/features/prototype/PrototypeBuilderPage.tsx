@@ -423,7 +423,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
 
   if (studyQuery.isError || protoQuery.isError) {
     return (
-      <div className="min-h-dvh bg-zinc-50">
+      <div className="min-h-dvh bg-ios-bg">
         <AppHeader
           user={user}
           breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: 'Prototype Editor' }]}
@@ -444,7 +444,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
 
   if (studyQuery.isLoading || !studyDraft) {
     return (
-      <div className="min-h-dvh bg-zinc-50">
+      <div className="min-h-dvh bg-ios-bg">
         <AppHeader
           user={user}
           breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: 'Prototype Editor' }]}

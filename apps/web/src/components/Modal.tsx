@@ -157,7 +157,7 @@ export function Modal({
   return (
     <div
       data-state={animState}
-      className={`ios-backdrop fixed inset-0 z-50 bg-black/40 dark:bg-black/60 backdrop-blur-[4px] flex items-end sm:items-center justify-center p-0 sm:p-4 ${
+      className={`ios-backdrop fixed inset-0 z-50 bg-black/40 dark:bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4 ${
         animState === 'open' ? 'opacity-100' : 'opacity-0 pointer-events-none'
       }`}
       onMouseDown={(e) => {
