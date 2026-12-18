@@ -3,30 +3,41 @@ import {
   FLOATING_CORNER_MARGIN,
   FLOATING_DRAG_THRESHOLD_PX,
   FLOATING_MARGIN,
+  PARTICIPANT_PIN_CHIPS,
   clampFloatingPoint,
+  detectEdgePeekIntent,
   formatCompactInstruction,
   fromNormalizedPosition,
   getNextDockCorner,
   normalizeGuardrailConfig,
   normalizeRouteUrl,
   parseDockCorner,
+  parseEdgeTabState,
   parseMobileDockEdge,
   parsePersistedPosition,
   parseRichInstruction,
+  projectMomentum,
   reanchorOnResize,
+  rubberbandOffset,
   snapFloatingPointToEdges,
   toNormalizedPosition,
   type DockCorner,
+  type FloatingDisplayMode,
   type FloatingPoint,
   type FloatingRect,
   type HintSource,
   type MissionGuardrailConfig,
   type MobileDockEdge,
+  type PersistedEdgeTabState,
   type PersistedFloatingPosition,
+  type RectBox,
   type RichInlineToken,
+  type SideTabEdge,
 } from '@utest/shared';
 import { nativeAddListener, nativeRemoveListener } from '../modules/native-dom.js';
 import type { RunnerDemoAccount, RunnerMission } from '../modules/types.js';
+import { AdaptiveThemeWatcher, type SurfaceTone } from './adaptive-theme.js';
+import { AutoDodgeController } from './auto-dodge.js';
 import { ICONS } from './icons.js';
 import { SpotlightOverlay } from './spotlight.js';
 import { TopLayerHostManager } from './top-layer.js';
@@ -43,6 +54,8 @@ export interface MissionBarCallbacks {
   onRestartSinglePreview: () => void;
   onExitPreview: () => void;
   onResetCheckpoints: () => void;
+  onPinMoment: (payload: { note: string; chip: string; timestampMs: number }) => void;
+  getTargetElements?: () => Element[];
   onSubmitPostModal: (
     seqScore: number | null,
     feedbackText: string | null,
@@ -53,6 +66,7 @@ export interface MissionBarCallbacks {
 const DOCK_STORAGE_KEY = '__utest_dock_corner';
 const POS_STORAGE_KEY = '__utest_panel_pos';
 const MOBILE_DOCK_STORAGE_KEY = '__utest_mobile_dock';
+const EDGE_TAB_STORAGE_KEY = '__utest_edge_tab';
 const COACHMARK_STORAGE_KEY = '__utest_coachmark_seen';
 
 function getCornerLabelAndIcon(corner: DockCorner): { label: string; icon: string } {
@@ -83,7 +97,21 @@ export class MissionBarUI {
   private dockCorner: DockCorner = 'bottom-right';
   private mobileDock: MobileDockEdge = 'top';
   private mobileCompactY: number | null = null;
-  private minimized = false;
+  private displayMode: FloatingDisplayMode = 'card';
+  private edgeTab: PersistedEdgeTabState | null = null;
+  private surfaceTone: SurfaceTone = 'light';
+  private ghosted = false;
+  private lastManualMoveAt = 0;
+  private activeMorphAnim: Animation | null = null;
+  private livePulse: { text: string; tone: 'success' | 'info' | 'warning' } | null = null;
+  private livePulseTimer: number | null = null;
+  private pinOpen = false;
+  private pinCapturedAtMs = 0;
+  private pinChip = '';
+  private pinNoteDraft = '';
+  private pinCount = 0;
+  private edgeDockPreview: SideTabEdge | null = null;
+  private edgeGuideEl: HTMLDivElement | null = null;
   private hintOpen = false;
   private hintIsAuto = false;
   private spotlightTriggered = false;
@@ -125,6 +153,9 @@ export class MissionBarUI {
   private dynamicSheet: CSSStyleSheet | null = null;
   private dragSheet: CSSStyleSheet | null = null;
   private boundWindowResize: (() => void) | null = null;
+  private boundKeyDown: ((e: KeyboardEvent) => void) | null = null;
+  private adaptiveTheme: AdaptiveThemeWatcher;
+  private autoDodge: AutoDodgeController;
 
   constructor(
     isPreview: boolean,
@@ -138,6 +169,7 @@ export class MissionBarUI {
     this.dockCorner = parseDockCorner(sessionStorage.getItem(DOCK_STORAGE_KEY));
     this.mobileDock = parseMobileDockEdge(sessionStorage.getItem(MOBILE_DOCK_STORAGE_KEY));
     this.persistedNormPos = parsePersistedPosition(sessionStorage.getItem(POS_STORAGE_KEY));
+    this.edgeTab = parseEdgeTabState(sessionStorage.getItem(EDGE_TAB_STORAGE_KEY));
 
     this.host = document.createElement('div');
     this.host.id = 'utest-root';
@@ -147,10 +179,86 @@ export class MissionBarUI {
     this.topLayer = new TopLayerHostManager(this.host);
     this.topLayer.mount();
 
+    this.edgeGuideEl = document.createElement('div');
+    this.edgeGuideEl.className = 'edge-dock-guide';
+    this.shadow.appendChild(this.edgeGuideEl);
+
+    this.adaptiveTheme = new AdaptiveThemeWatcher();
+    this.adaptiveTheme.start((tone) => {
+      this.surfaceTone = tone;
+      const wrap = this.shadow.querySelector<HTMLElement>('.wrap');
+      if (wrap) {
+        wrap.classList.toggle('theme-dark', tone === 'dark');
+      }
+    });
+    this.surfaceTone = this.adaptiveTheme.getTone();
+
+    this.autoDodge = new AutoDodgeController({
+      getPanelRect: () => this.getWrapRectBox(),
+      isEligible: () =>
+        window.innerWidth >= 640 &&
+        !this.isDragging &&
+        this.displayMode !== 'edge-tab' &&
+        !this.modalVisible &&
+        !this.pinOpen &&
+        !this.briefingPending &&
+        !this.successFeedbackVisible &&
+        Date.now() - this.lastManualMoveAt > 10000,
+      getTargetElements: () => this.callbacks.getTargetElements?.() ?? [],
+      onDodgePoint: (point, corner) => {
+        const fromRect = this.captureWrapRect();
+        this.dockCorner = corner;
+        this.dragPos = point;
+        sessionStorage.setItem(DOCK_STORAGE_KEY, corner);
+        if (this.lastWrapSize) {
+          this.persistDesktopPosition(point, this.lastWrapSize);
+        }
+        this.render();
+        this.animateMorphFromCapture(fromRect);
+        this.pulseActivity('Menghindar agar area tetap terlihat', 'info', 2000);
+      },
+      onDodgeCollapse: () => {
+        if (this.displayMode === 'card') {
+          const fromRect = this.captureWrapRect();
+          this.displayMode = 'pill';
+          this.render();
+          this.animateMorphFromCapture(fromRect);
+          this.pulseActivity('Diringkaskan agar tidak menghalangi', 'info', 2000);
+        }
+      },
+      onGhostChange: (ghosted) => {
+        this.ghosted = ghosted;
+        const wrap = this.shadow.querySelector<HTMLElement>('.wrap');
+        if (wrap) {
+          wrap.classList.toggle('is-ghosted', ghosted);
+        }
+      },
+    });
+    this.autoDodge.start();
+
+    this.boundKeyDown = (ev: KeyboardEvent) => {
+      if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+      if (ev.key.toLowerCase() !== 'm') return;
+      const active = (this.shadow.activeElement || document.activeElement) as HTMLElement | null;
+      const tag = active?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || active?.isContentEditable) {
+        return;
+      }
+      if (this.modalVisible || this.briefingPending || this.successFeedbackVisible) return;
+      ev.preventDefault();
+      this.dismissCoachmark(false);
+      this.displayMode = this.displayMode === 'card' ? 'pill' : 'card';
+      this.render();
+    };
+    nativeAddListener(window, 'keydown', this.boundKeyDown as EventListener);
+
     this.boundWindowResize = () => {
       const isMobile = window.innerWidth < 640;
       if (isMobile !== this.lastIsMobile) {
         this.lastIsMobile = isMobile;
+        if (isMobile && this.displayMode === 'edge-tab') {
+          this.displayMode = 'pill';
+        }
         this.render();
         return;
       }
@@ -160,6 +268,10 @@ export class MissionBarUI {
       const viewport = { width: window.innerWidth, height: window.innerHeight };
 
       if (!isMobile) {
+        if (this.displayMode === 'edge-tab') {
+          this.applyDynamicStyles(this.getProgressPct(), null, null, this.getEdgeTabTopPx(rect.height));
+          return;
+        }
         if (this.persistedNormPos) {
           this.dragPos = fromNormalizedPosition(
             this.persistedNormPos,
@@ -167,23 +279,23 @@ export class MissionBarUI {
             viewport,
           );
           wrap.classList.add('dragged');
-          this.applyDynamicStyles(this.getProgressPct(), this.dragPos, null);
+          this.applyDynamicStyles(this.getProgressPct(), this.dragPos, null, null);
         } else if (this.dragPos) {
           this.dragPos = clampFloatingPoint(
             this.dragPos,
             { width: rect.width, height: rect.height },
             viewport,
           );
-          this.applyDynamicStyles(this.getProgressPct(), this.dragPos, null);
+          this.applyDynamicStyles(this.getProgressPct(), this.dragPos, null, null);
         }
-      } else if (this.minimized && this.mobileCompactY !== null) {
+      } else if (this.displayMode === 'pill' && this.mobileCompactY !== null) {
         const clamped = clampFloatingPoint(
           { x: FLOATING_MARGIN, y: this.mobileCompactY },
           { width: rect.width, height: rect.height },
           viewport,
         );
         this.mobileCompactY = clamped.y;
-        this.applyDynamicStyles(this.getProgressPct(), null, this.mobileCompactY);
+        this.applyDynamicStyles(this.getProgressPct(), null, this.mobileCompactY, null);
       }
     };
     nativeAddListener(window, 'resize', this.boundWindowResize);
@@ -193,11 +305,11 @@ export class MissionBarUI {
     const css = `
       * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif; }
       button {
-        transition: background-color 120ms ease, border-color 120ms ease, transform 100ms ease;
+        transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 100ms ease;
       }
       button:not(:disabled):active { transform: scale(0.97); }
-      button:focus-visible, textarea:focus-visible {
-        outline: 2px solid #18181B;
+      button:focus-visible, textarea:focus-visible, input:focus-visible {
+        outline: 2px solid var(--ut-ink, #18181B);
         outline-offset: 2px;
       }
       @media (prefers-reduced-motion: reduce) {
@@ -208,17 +320,64 @@ export class MissionBarUI {
         }
       }
       .wrap {
+        --ut-bg: rgba(255, 255, 255, 0.92);
+        --ut-bg-solid: #FFFFFF;
+        --ut-border: rgba(24, 24, 27, 0.12);
+        --ut-border-strong: rgba(24, 24, 27, 0.22);
+        --ut-specular: rgba(255, 255, 255, 0.78);
+        --ut-ink: #18181B;
+        --ut-muted: #52525B;
+        --ut-subtle: #F4F4F5;
+        --ut-divider: #E4E4E7;
+        --ut-ctx-bg: #F8FAFC;
+        --ut-ctx-accent: #D4D4D8;
+        --ut-btn-bg: #FFFFFF;
+        --ut-btn-hover: #F4F4F5;
+        --ut-btn-primary: #18181B;
+        --ut-btn-primary-fg: #FFFFFF;
+        --ut-shadow: 0 18px 42px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05);
         position: fixed;
         width: 350px;
         z-index: 2147483647;
-        color: #18181B;
+        color: var(--ut-ink);
         pointer-events: auto;
+      }
+      .wrap.theme-dark {
+        --ut-bg: rgba(24, 24, 27, 0.90);
+        --ut-bg-solid: #18181B;
+        --ut-border: rgba(255, 255, 255, 0.14);
+        --ut-border-strong: rgba(255, 255, 255, 0.26);
+        --ut-specular: rgba(255, 255, 255, 0.12);
+        --ut-ink: #F4F4F5;
+        --ut-muted: #A1A1AA;
+        --ut-subtle: rgba(255, 255, 255, 0.09);
+        --ut-divider: rgba(255, 255, 255, 0.12);
+        --ut-ctx-bg: rgba(39, 39, 42, 0.78);
+        --ut-ctx-accent: #52525B;
+        --ut-btn-bg: rgba(39, 39, 42, 0.85);
+        --ut-btn-hover: rgba(63, 63, 70, 0.9);
+        --ut-btn-primary: #FAFAFA;
+        --ut-btn-primary-fg: #18181B;
+        --ut-shadow: 0 20px 44px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.28);
       }
       .wrap.bottom-right { right: ${FLOATING_CORNER_MARGIN}px; bottom: ${FLOATING_CORNER_MARGIN}px; left: auto; top: auto; }
       .wrap.bottom-left { left: ${FLOATING_CORNER_MARGIN}px; bottom: ${FLOATING_CORNER_MARGIN}px; right: auto; top: auto; }
       .wrap.top-left { left: ${FLOATING_CORNER_MARGIN}px; top: ${FLOATING_CORNER_MARGIN}px; right: auto; bottom: auto; }
       .wrap.top-right { right: ${FLOATING_CORNER_MARGIN}px; top: ${FLOATING_CORNER_MARGIN}px; left: auto; bottom: auto; }
-      .wrap.minimized { width: auto; max-width: min(410px, calc(100vw - 24px)); }
+      .wrap.minimized { width: auto; max-width: min(440px, calc(100vw - 24px)); }
+      .wrap.edge-tab-mode { width: auto; top: 45%; bottom: auto; }
+      .wrap.edge-tab-mode.edge-left { left: 0; right: auto; }
+      .wrap.edge-tab-mode.edge-right { right: 0; left: auto; }
+      .wrap.is-ghosted .card,
+      .wrap.is-ghosted .compact-bar {
+        opacity: 0.72;
+      }
+      .wrap.is-ghosted:hover .card,
+      .wrap.is-ghosted:hover .compact-bar,
+      .wrap.is-ghosted:focus-within .card,
+      .wrap.is-ghosted:focus-within .compact-bar {
+        opacity: 1;
+      }
       .wrap.snap-prep {
         transition: none !important;
         will-change: transform;
@@ -233,8 +392,30 @@ export class MissionBarUI {
       }
       .wrap.dragging .card,
       .wrap.dragging .compact-bar {
-        box-shadow: 0 14px 32px rgba(0,0,0,0.16);
-        border-color: #A1A1AA;
+        box-shadow: 0 18px 36px rgba(0, 0, 0, 0.22);
+        border-color: var(--ut-border-strong);
+      }
+
+      .edge-dock-guide {
+        position: fixed;
+        top: 18vh;
+        bottom: 18vh;
+        width: 5px;
+        border-radius: 999px;
+        background: #10B981;
+        box-shadow: 0 0 16px rgba(16, 185, 129, 0.5);
+        pointer-events: none;
+        z-index: 2147483645;
+        opacity: 0;
+        transform: scaleY(0.85);
+        transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1), transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
+        display: none;
+      }
+      .edge-dock-guide.edge-left { left: 6px; right: auto; display: block; }
+      .edge-dock-guide.edge-right { right: 6px; left: auto; display: block; }
+      .edge-dock-guide.is-visible {
+        opacity: 1;
+        transform: scaleY(1);
       }
 
       .spotlight-box {
@@ -326,17 +507,18 @@ export class MissionBarUI {
       }
 
       .card {
-        background: rgba(255, 255, 255, 0.94);
-        backdrop-filter: blur(18px) saturate(160%);
-        -webkit-backdrop-filter: blur(18px) saturate(160%);
-        border: 1px solid rgba(60, 60, 67, 0.14);
+        background: var(--ut-bg);
+        backdrop-filter: blur(20px) saturate(165%);
+        -webkit-backdrop-filter: blur(20px) saturate(165%);
+        border: 1px solid var(--ut-border);
         border-radius: 20px;
-        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05);
+        box-shadow: var(--ut-shadow), inset 0 1px 0 var(--ut-specular);
         overflow: hidden;
+        transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1), border-color 150ms ease;
       }
       @media (prefers-reduced-transparency: reduce) {
         .card {
-          background: #FFFFFF;
+          background: var(--ut-bg-solid);
           backdrop-filter: none;
           -webkit-backdrop-filter: none;
         }
@@ -344,12 +526,12 @@ export class MissionBarUI {
       .progress-track {
         height: 3px;
         width: 100%;
-        background: #F4F4F5;
+        background: var(--ut-subtle);
       }
       .progress-fill {
         height: 100%;
-        background: #18181B;
-        transition: width 200ms ease;
+        background: var(--ut-btn-primary);
+        transition: width 220ms cubic-bezier(0.23, 1, 0.32, 1);
       }
 
       .card.shake {
@@ -458,7 +640,7 @@ export class MissionBarUI {
 
       .header {
         padding: 10px 12px;
-        border-bottom: 1px solid #E4E4E7;
+        border-bottom: 1px solid var(--ut-divider);
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -468,55 +650,65 @@ export class MissionBarUI {
         user-select: none;
       }
       .wrap.dragging .header,
-      .wrap.dragging .compact-bar {
+      .wrap.dragging .compact-bar,
+      .wrap.dragging .edge-tab {
         cursor: grabbing;
       }
       .drag-grip {
         display: inline-flex;
         align-items: center;
-        color: #A1A1AA;
+        color: var(--ut-muted);
+        opacity: 0.7;
         flex-shrink: 0;
-        transition: color 120ms ease;
+        transition: color 120ms ease, opacity 120ms ease;
       }
-      .header:hover .drag-grip,
-      .compact-bar:hover .drag-grip {
-        color: #52525B;
+      @media (hover: hover) and (pointer: fine) {
+        .header:hover .drag-grip,
+        .compact-bar:hover .drag-grip {
+          color: var(--ut-ink);
+          opacity: 1;
+        }
       }
       .header-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
       .badge {
-        background: #F4F4F5;
-        color: #3F3F46;
+        background: var(--ut-subtle);
+        color: var(--ut-ink);
         font-size: 11px;
         font-weight: 600;
         padding: 2px 7px;
-        border-radius: 5px;
+        border-radius: 6px;
         font-variant-numeric: tabular-nums;
         flex-shrink: 0;
       }
       .title {
         font-size: 12.5px;
         font-weight: 600;
-        color: #18181B;
+        color: var(--ut-ink);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
       .header-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
       .icon-btn {
-        background: #FFFFFF;
-        border: 1px solid #E4E4E7;
-        border-radius: 6px;
+        background: var(--ut-btn-bg);
+        border: 1px solid var(--ut-divider);
+        border-radius: 7px;
         padding: 3px 6px;
         font-size: 11.5px;
-        color: #52525B;
+        color: var(--ut-muted);
         cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
       }
-      .icon-btn:hover { background: #F4F4F5; color: #18181B; }
+      @media (hover: hover) and (pointer: fine) {
+        .icon-btn:hover { background: var(--ut-btn-hover); color: var(--ut-ink); }
+      }
 
       .ctx-box {
-        background: #F8FAFC;
-        border-bottom: 1px solid #E4E4E7;
-        border-left: 3px solid #D4D4D8;
+        background: var(--ut-ctx-bg);
+        border-bottom: 1px solid var(--ut-divider);
+        border-left: 3px solid var(--ut-ctx-accent);
         padding: 8px 10px;
       }
       .ctx-head {
@@ -529,22 +721,24 @@ export class MissionBarUI {
         font-weight: 600;
         text-transform: uppercase;
         letter-spacing: 0.04em;
-        color: #52525B;
+        color: var(--ut-muted);
       }
       .ctx-toggle {
         background: none;
         border: none;
         font-size: 11px;
-        color: #52525B;
+        color: var(--ut-muted);
         cursor: pointer;
         padding: 0;
       }
-      .ctx-toggle:hover { color: #18181B; }
+      @media (hover: hover) and (pointer: fine) {
+        .ctx-toggle:hover { color: var(--ut-ink); }
+      }
       .ctx-body {
         margin-top: 4px;
         font-size: 12px;
         line-height: 1.45;
-        color: #52525B;
+        color: var(--ut-muted);
       }
 
       .body { padding: 12px; }
@@ -552,7 +746,7 @@ export class MissionBarUI {
         font-size: 13.5px;
         line-height: 1.45;
         font-weight: 500;
-        color: #18181B;
+        color: var(--ut-ink);
         margin: 0;
       }
       .rich-line + .rich-line { margin-top: 4px; }
@@ -563,22 +757,24 @@ export class MissionBarUI {
         flex-direction: column;
         gap: 3px;
       }
-      .rich-line strong, .rich-list strong { font-weight: 700; color: #18181B; }
+      .rich-line strong, .rich-list strong { font-weight: 700; color: var(--ut-ink); }
       .copy-chip {
         display: inline-flex;
         align-items: center;
         gap: 3px;
-        background: #F4F4F5;
-        border: 1px solid #D4D4D8;
+        background: var(--ut-subtle);
+        border: 1px solid var(--ut-divider);
         border-radius: 5px;
         padding: 1px 6px;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 11.5px;
-        color: #18181B;
+        color: var(--ut-ink);
         cursor: pointer;
         vertical-align: baseline;
       }
-      .copy-chip:hover { background: #E4E4E7; }
+      @media (hover: hover) and (pointer: fine) {
+        .copy-chip:hover { background: var(--ut-btn-hover); }
+      }
       .copy-chip.copied {
         background: #ECFDF5;
         border-color: #A7F3D0;
@@ -588,8 +784,8 @@ export class MissionBarUI {
       .checkpoints {
         margin-top: 8px;
         padding: 6px 8px;
-        background: #FAFAFA;
-        border: 1px solid #E4E4E7;
+        background: var(--ut-subtle);
+        border: 1px solid var(--ut-divider);
         border-radius: 8px;
         display: flex;
         flex-direction: column;
@@ -600,9 +796,9 @@ export class MissionBarUI {
         align-items: center;
         gap: 6px;
         font-size: 11.5px;
-        color: #52525B;
+        color: var(--ut-muted);
       }
-      .cp-item.done { color: #047857; text-decoration: line-through; }
+      .cp-item.done { color: #10B981; text-decoration: line-through; }
 
       .offpath, .idle-offer {
         margin-top: 10px;
@@ -703,35 +899,165 @@ export class MissionBarUI {
         gap: 8px;
       }
       .btn-primary {
-        background: #18181B;
-        color: #FFFFFF;
+        background: var(--ut-btn-primary);
+        color: var(--ut-btn-primary-fg);
         border: none;
-        border-radius: 6px;
+        border-radius: 8px;
         padding: 6px 12px;
         font-size: 12px;
         font-weight: 500;
         cursor: pointer;
       }
       .btn-secondary {
-        background: #FFFFFF;
-        color: #3F3F46;
-        border: 1px solid #E4E4E7;
-        border-radius: 6px;
+        background: var(--ut-btn-bg);
+        color: var(--ut-ink);
+        border: 1px solid var(--ut-divider);
+        border-radius: 8px;
         padding: 5px 10px;
         font-size: 12px;
         font-weight: 500;
         cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+      @media (hover: hover) and (pointer: fine) {
+        .btn-secondary:hover { background: var(--ut-btn-hover); }
+      }
+      .btn-secondary.active-pin {
+        background: #F5F3FF;
+        border-color: #C4B5FD;
+        color: #6D28D9;
+      }
+      .wrap.theme-dark .btn-secondary.active-pin {
+        background: rgba(139, 92, 246, 0.22);
+        border-color: rgba(167, 139, 250, 0.45);
+        color: #DDD6FE;
+      }
+      .pin-count-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 15px;
+        height: 15px;
+        padding: 0 4px;
+        border-radius: 999px;
+        background: var(--ut-btn-primary);
+        color: var(--ut-btn-primary-fg);
+        font-size: 10px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
       }
       .btn-link {
         background: none;
         border: none;
-        color: #52525B;
+        color: var(--ut-muted);
         font-size: 12px;
         cursor: pointer;
         padding: 4px;
       }
-      .btn-link:hover { color: #18181B; }
+      @media (hover: hover) and (pointer: fine) {
+        .btn-link:hover { color: var(--ut-ink); }
+      }
       .btn-link.danger { color: #BE123C; font-weight: 500; }
+      .wrap.theme-dark .btn-link.danger { color: #FDA4AF; }
+
+      .live-pulse {
+        margin-top: 8px;
+        padding: 6px 10px;
+        border-radius: 10px;
+        font-size: 11.5px;
+        font-weight: 500;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        border: 1px solid var(--ut-divider);
+        background: var(--ut-subtle);
+        color: var(--ut-ink);
+        animation: utest-coachmark-in 180ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      .live-pulse.success {
+        background: rgba(16, 185, 129, 0.14);
+        border-color: rgba(16, 185, 129, 0.32);
+        color: #047857;
+      }
+      .wrap.theme-dark .live-pulse.success {
+        color: #6EE7B7;
+      }
+      .live-pulse.warning {
+        background: rgba(245, 158, 11, 0.14);
+        border-color: rgba(245, 158, 11, 0.35);
+        color: #92400E;
+      }
+      .wrap.theme-dark .live-pulse.warning {
+        color: #FCD34D;
+      }
+
+      .pin-drawer {
+        margin-top: 10px;
+        padding: 10px;
+        border-radius: 12px;
+        background: var(--ut-subtle);
+        border: 1px solid var(--ut-divider);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        animation: utest-coachmark-in 160ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      .pin-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--ut-ink);
+      }
+      .pin-close {
+        background: none;
+        border: none;
+        color: var(--ut-muted);
+        cursor: pointer;
+        padding: 2px;
+        display: inline-flex;
+        align-items: center;
+      }
+      .pin-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+      .pin-chip {
+        background: var(--ut-btn-bg);
+        border: 1px solid var(--ut-divider);
+        color: var(--ut-muted);
+        border-radius: 999px;
+        padding: 4px 9px;
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .pin-chip.selected {
+        background: var(--ut-btn-primary);
+        border-color: var(--ut-btn-primary);
+        color: var(--ut-btn-primary-fg);
+      }
+      .pin-input-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .pin-input {
+        flex: 1;
+        min-width: 0;
+        background: var(--ut-btn-bg);
+        color: var(--ut-ink);
+        border: 1px solid var(--ut-divider);
+        border-radius: 8px;
+        padding: 5px 8px;
+        font-size: 12px;
+      }
+      .pin-input::placeholder { color: var(--ut-muted); opacity: 0.75; }
 
       .success-flash {
         background: #ECFDF5;
@@ -785,12 +1111,14 @@ export class MissionBarUI {
       }
 
       .compact-bar {
-        background: #FFFFFF;
-        color: #18181B;
-        border: 1px solid #D4D4D8;
+        background: var(--ut-bg);
+        backdrop-filter: blur(20px) saturate(165%);
+        -webkit-backdrop-filter: blur(20px) saturate(165%);
+        color: var(--ut-ink);
+        border: 1px solid var(--ut-border);
         border-radius: 999px;
         padding: 5px 7px 5px 9px;
-        box-shadow: 0 8px 24px rgba(0,0,0,0.12);
+        box-shadow: var(--ut-shadow), inset 0 1px 0 var(--ut-specular);
         display: flex;
         align-items: center;
         gap: 6px;
@@ -799,6 +1127,14 @@ export class MissionBarUI {
         cursor: grab;
         touch-action: none;
         user-select: none;
+        transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1), border-color 150ms ease;
+      }
+      @media (prefers-reduced-transparency: reduce) {
+        .compact-bar {
+          background: var(--ut-bg-solid);
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
+        }
       }
       .compact-open-btn {
         background: none;
@@ -819,8 +1155,8 @@ export class MissionBarUI {
         border-radius: 6px;
       }
       .badge-dark {
-        background: #18181B;
-        color: #FFFFFF;
+        background: var(--ut-btn-primary);
+        color: var(--ut-btn-primary-fg);
         font-size: 11px;
         font-weight: 600;
         padding: 2px 7px;
@@ -831,12 +1167,37 @@ export class MissionBarUI {
       .compact-instr {
         font-size: 12.5px;
         font-weight: 500;
-        color: #18181B;
+        color: var(--ut-ink);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
         min-width: 0;
         flex: 1;
+      }
+      .compact-pulse {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: #10B981;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+        flex: 1;
+      }
+      .pill-cp-dots {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        flex-shrink: 0;
+      }
+      .pill-cp-dot {
+        width: 5px;
+        height: 5px;
+        border-radius: 999px;
+        background: var(--ut-divider);
+      }
+      .pill-cp-dot.done {
+        background: #10B981;
       }
       .compact-actions {
         display: flex;
@@ -845,8 +1206,8 @@ export class MissionBarUI {
         flex-shrink: 0;
       }
       .compact-icon-btn {
-        background: #FFFFFF;
-        border: 1px solid #E4E4E7;
+        background: var(--ut-btn-bg);
+        border: 1px solid var(--ut-divider);
         border-radius: 999px;
         width: 28px;
         height: 28px;
@@ -854,14 +1215,91 @@ export class MissionBarUI {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        color: #52525B;
+        color: var(--ut-muted);
         cursor: pointer;
       }
-      .compact-icon-btn:hover { background: #F4F4F5; color: #18181B; }
+      @media (hover: hover) and (pointer: fine) {
+        .compact-icon-btn:hover { background: var(--ut-btn-hover); color: var(--ut-ink); }
+      }
       .compact-icon-btn.hint-active {
         background: #FEFCE8;
         border-color: #FDE047;
         color: #92400E;
+      }
+
+      .edge-tab {
+        background: var(--ut-bg);
+        backdrop-filter: blur(20px) saturate(165%);
+        -webkit-backdrop-filter: blur(20px) saturate(165%);
+        color: var(--ut-ink);
+        border: 1px solid var(--ut-border);
+        box-shadow: var(--ut-shadow), inset 0 1px 0 var(--ut-specular);
+        width: 42px;
+        padding: 10px 6px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        cursor: grab;
+        touch-action: none;
+        user-select: none;
+        transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1), background-color 150ms ease;
+      }
+      .wrap.edge-left .edge-tab {
+        border-left: none;
+        border-radius: 0 16px 16px 0;
+      }
+      .wrap.edge-right .edge-tab {
+        border-right: none;
+        border-radius: 16px 0 0 16px;
+      }
+      @media (hover: hover) and (pointer: fine) {
+        .wrap.edge-left .edge-tab:hover { transform: translateX(4px); }
+        .wrap.edge-right .edge-tab:hover { transform: translateX(-4px); }
+      }
+      .edge-tab-btn {
+        background: none;
+        border: none;
+        padding: 0;
+        color: inherit;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        width: 100%;
+      }
+      .edge-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: #10B981;
+        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+      }
+      .edge-code {
+        font-size: 10.5px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.02em;
+        color: var(--ut-ink);
+      }
+      .edge-cp-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        align-items: center;
+      }
+      .edge-pin-dot {
+        font-size: 9.5px;
+        font-weight: 700;
+        padding: 1px 4px;
+        border-radius: 999px;
+        background: #8B5CF6;
+        color: #FFFFFF;
+        font-variant-numeric: tabular-nums;
+      }
+      @media (max-width: 639px) {
+        .edge-tab-btn-desktop { display: none !important; }
       }
 
       .modal-backdrop {
@@ -1057,7 +1495,7 @@ export class MissionBarUI {
       guardrailConfig: normalizeGuardrailConfig(mission.guardrailConfig),
     };
     this.totalMissions = totalMissions;
-    this.minimized = false;
+    this.displayMode = 'card';
     this.hintOpen = Boolean(opts?.hintOpen);
     this.hintIsAuto = Boolean(opts?.hintIsAuto);
     this.spotlightTriggered = false;
@@ -1072,8 +1510,18 @@ export class MissionBarUI {
     this.modalVisible = false;
     this.selectedSeq = null;
     this.selectedFeedbackTags.clear();
+    this.pinOpen = false;
+    this.pinChip = '';
+    this.pinNoteDraft = '';
+    this.pinCount = 0;
+    this.livePulse = null;
+    if (this.livePulseTimer !== null) {
+      window.clearTimeout(this.livePulseTimer);
+      this.livePulseTimer = null;
+    }
     this.spotlight.hide();
-    if (!this.minimized && !sessionStorage.getItem(COACHMARK_STORAGE_KEY)) {
+    this.autoDodge.resetMemory();
+    if (!sessionStorage.getItem(COACHMARK_STORAGE_KEY)) {
       this.coachmarkVisible = true;
       try {
         sessionStorage.setItem(COACHMARK_STORAGE_KEY, '1');
@@ -1087,6 +1535,20 @@ export class MissionBarUI {
         this.render();
       }, 4500);
     }
+    this.render();
+    this.adaptiveTheme.refresh(this.getWrapRectBox());
+    this.autoDodge.checkTargets(350);
+  }
+
+  pulseActivity(text: string, tone: 'success' | 'info' | 'warning' = 'success', durationMs = 2200) {
+    if (!text) return;
+    this.livePulse = { text, tone };
+    if (this.livePulseTimer !== null) window.clearTimeout(this.livePulseTimer);
+    this.livePulseTimer = window.setTimeout(() => {
+      this.livePulse = null;
+      this.livePulseTimer = null;
+      this.render();
+    }, durationMs);
     this.render();
   }
 
@@ -1118,9 +1580,11 @@ export class MissionBarUI {
 
   showIdleOffer() {
     if (this.hintOpen || this.briefingPending || this.modalVisible) return;
+    const fromRect = this.captureWrapRect();
     this.idleOfferVisible = true;
-    this.minimized = false;
+    this.displayMode = 'card';
     this.render();
+    this.animateMorphFromCapture(fromRect);
   }
 
   triggerSpotlight(
@@ -1179,10 +1643,12 @@ export class MissionBarUI {
 
   showToast(message: string, variant: 'danger' | 'warning' = 'danger') {
     if (!message) return;
+    const fromRect = this.captureWrapRect();
     this.toastMessage = message;
     this.toastVariant = variant;
-    this.minimized = false;
+    this.displayMode = 'card';
     this.render();
+    this.animateMorphFromCapture(fromRect);
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => {
       this.toastMessage = '';
@@ -1191,18 +1657,21 @@ export class MissionBarUI {
   }
 
   openHint(isAuto: boolean) {
-    this.minimized = false;
+    const fromRect = this.captureWrapRect();
+    this.displayMode = 'card';
     this.hintOpen = true;
     this.hintIsAuto = isAuto;
     this.idleOfferVisible = false;
     this.spotlightError = '';
     this.render();
+    this.animateMorphFromCapture(fromRect);
     this.tryAutoSpotlight();
   }
 
   showOffPath(visible: boolean, shake = false) {
+    const fromRect = visible ? this.captureWrapRect() : null;
     this.offPathVisible = visible;
-    if (visible) this.minimized = false;
+    if (visible) this.displayMode = 'card';
     if (shake) {
       this.shakeActive = true;
       setTimeout(() => {
@@ -1211,14 +1680,18 @@ export class MissionBarUI {
       }, 400);
     }
     this.render();
+    if (visible) this.animateMorphFromCapture(fromRect);
   }
 
   showSuccessFeedback() {
+    const fromRect = this.captureWrapRect();
     this.spotlight.hide();
     this.spotlightTriggered = false;
     this.successFeedbackVisible = true;
-    this.minimized = false;
+    this.displayMode = 'card';
+    this.pinOpen = false;
     this.render();
+    this.animateMorphFromCapture(fromRect);
   }
 
   showPostMissionModal() {
@@ -1247,7 +1720,7 @@ export class MissionBarUI {
     this.successFeedbackVisible = false;
     this.modalVisible = false;
     this.singlePreviewDone = true;
-    this.minimized = false;
+    this.displayMode = 'card';
     this.render();
   }
 
@@ -1259,16 +1732,115 @@ export class MissionBarUI {
     );
   }
 
+  private getEdgeTabTopPx(panelHeight: number): number {
+    const ry = this.edgeTab?.ry ?? 0.45;
+    const minY = FLOATING_MARGIN;
+    const maxY = Math.max(minY, window.innerHeight - panelHeight - FLOATING_MARGIN);
+    return Math.round(minY + ry * (maxY - minY));
+  }
+
+  private getWrapRectBox(): RectBox | null {
+    const wrap = this.shadow.querySelector<HTMLElement>('.wrap');
+    if (!wrap) return null;
+    const r = wrap.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    return {
+      left: r.left,
+      top: r.top,
+      right: r.right,
+      bottom: r.bottom,
+      width: r.width,
+      height: r.height,
+    };
+  }
+
+  private captureWrapRect(): RectBox | null {
+    return this.getWrapRectBox();
+  }
+
+  private animateMorphFromCapture(fromRect: RectBox | null) {
+    if (!fromRect) return;
+    const wrap = this.shadow.querySelector<HTMLElement>('.wrap');
+    if (!wrap || typeof wrap.animate !== 'function') return;
+
+    this.activeMorphAnim?.cancel();
+    this.activeMorphAnim = null;
+
+    const toRect = wrap.getBoundingClientRect();
+    if (toRect.width <= 0 || toRect.height <= 0) return;
+
+    const reducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) {
+      this.activeMorphAnim = wrap.animate([{ opacity: 0.85 }, { opacity: 1 }], {
+        duration: 140,
+        easing: 'ease-out',
+      });
+      this.activeMorphAnim.onfinish = () => {
+        this.activeMorphAnim = null;
+      };
+      return;
+    }
+
+    const dx = fromRect.left + fromRect.width / 2 - (toRect.left + toRect.width / 2);
+    const dy = fromRect.top + fromRect.height / 2 - (toRect.top + toRect.height / 2);
+    const sx = Math.max(0.75, Math.min(1.3, fromRect.width / toRect.width));
+    const sy = Math.max(0.75, Math.min(1.3, fromRect.height / toRect.height));
+    const originX = toRect.left + toRect.width / 2 > window.innerWidth / 2 ? 'right' : 'left';
+    const originY = toRect.top + toRect.height / 2 > window.innerHeight / 2 ? 'bottom' : 'top';
+
+    this.activeMorphAnim = wrap.animate(
+      [
+        {
+          transform: `translate3d(${Math.round(dx)}px, ${Math.round(dy)}px, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`,
+          opacity: 0.92,
+          transformOrigin: `${originX} ${originY}`,
+        },
+        {
+          transform: 'translate3d(0, 0, 0) scale(1, 1)',
+          opacity: 1,
+          transformOrigin: `${originX} ${originY}`,
+        },
+      ],
+      {
+        duration: 240,
+        easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
+      },
+    );
+    this.activeMorphAnim.onfinish = () => {
+      this.activeMorphAnim = null;
+    };
+  }
+
+  private setEdgeDockGuide(edge: SideTabEdge | null) {
+    if (this.edgeDockPreview === edge) return;
+    this.edgeDockPreview = edge;
+    if (!this.edgeGuideEl) return;
+    this.edgeGuideEl.classList.remove('edge-left', 'edge-right', 'is-visible');
+    if (edge === 'left') {
+      this.edgeGuideEl.classList.add('edge-left', 'is-visible');
+    } else if (edge === 'right') {
+      this.edgeGuideEl.classList.add('edge-right', 'is-visible');
+    }
+  }
+
   private applyDynamicStyles(
     progressPct: number,
     dragPos: FloatingPoint | null,
     mobileCompactY: number | null,
+    edgeTopPx: number | null,
   ) {
     if (!this.dynamicSheet) return;
     const rules: string[] = [`.progress-fill { width: ${progressPct}%; }`];
     if (dragPos) {
       rules.push(
         `@media (min-width: 640px) { .wrap.dragged { left: ${dragPos.x}px; top: ${dragPos.y}px; right: auto; bottom: auto; } }`,
+      );
+    }
+    if (edgeTopPx !== null) {
+      rules.push(
+        `@media (min-width: 640px) { .wrap.edge-tab-mode { top: ${edgeTopPx}px; bottom: auto; } }`,
       );
     }
     if (mobileCompactY !== null) {
@@ -1335,10 +1907,13 @@ export class MissionBarUI {
 
   private isPanelNearTop(): boolean {
     if (window.innerWidth < 640) {
-      if (this.minimized && this.mobileCompactY !== null) {
+      if (this.displayMode === 'pill' && this.mobileCompactY !== null) {
         return this.mobileCompactY < window.innerHeight / 2;
       }
       return this.mobileDock === 'top';
+    }
+    if (this.displayMode === 'edge-tab' && this.edgeTab) {
+      return this.edgeTab.ry < 0.5;
     }
     if (this.dragPos) {
       const h = this.lastWrapSize?.height ?? 160;
@@ -1349,6 +1924,10 @@ export class MissionBarUI {
 
   destroy() {
     this.spotlight.hide();
+    this.adaptiveTheme.stop();
+    this.autoDodge.stop();
+    this.activeMorphAnim?.cancel();
+    this.activeMorphAnim = null;
     if (this.dragRafId !== null) {
       cancelAnimationFrame(this.dragRafId);
       this.dragRafId = null;
@@ -1361,10 +1940,18 @@ export class MissionBarUI {
       window.clearTimeout(this.coachmarkTimer);
       this.coachmarkTimer = null;
     }
+    if (this.livePulseTimer !== null) {
+      window.clearTimeout(this.livePulseTimer);
+      this.livePulseTimer = null;
+    }
     this.setDragTransform(null, null);
     if (this.boundWindowResize) {
       nativeRemoveListener(window, 'resize', this.boundWindowResize);
       this.boundWindowResize = null;
+    }
+    if (this.boundKeyDown) {
+      nativeRemoveListener(window, 'keydown', this.boundKeyDown as EventListener);
+      this.boundKeyDown = null;
     }
     this.topLayer.destroy();
   }
@@ -1582,24 +2169,58 @@ export class MissionBarUI {
 
     const wrap = document.createElement('div');
     const isMobile = window.innerWidth < 640;
-    const isDragged = !isMobile && Boolean(this.dragPos || this.persistedNormPos);
+    const effectiveMode: FloatingDisplayMode =
+      isMobile && this.displayMode === 'edge-tab' ? 'pill' : this.displayMode;
+    const isDragged =
+      !isMobile && effectiveMode !== 'edge-tab' && Boolean(this.dragPos || this.persistedNormPos);
     const mobileCustomClass =
-      isMobile && this.minimized && this.mobileCompactY !== null ? 'mobile-compact-custom' : '';
+      isMobile && effectiveMode === 'pill' && this.mobileCompactY !== null
+        ? 'mobile-compact-custom'
+        : '';
+    const edgeClass =
+      effectiveMode === 'edge-tab'
+        ? `edge-tab-mode edge-${this.edgeTab?.edge ?? 'right'}`
+        : '';
+    const themeClass = this.surfaceTone === 'dark' ? 'theme-dark' : '';
+    const ghostClass = this.ghosted ? 'is-ghosted' : '';
     wrap.className = `wrap ${this.dockCorner} mobile-${this.mobileDock} ${
-      this.minimized ? 'minimized' : ''
-    } ${isDragged ? 'dragged' : ''} ${mobileCustomClass}`.trim();
+      effectiveMode === 'pill' ? 'minimized' : ''
+    } ${edgeClass} ${isDragged ? 'dragged' : ''} ${mobileCustomClass} ${themeClass} ${ghostClass}`
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    wrap.addEventListener('pointerenter', () => {
+      if (this.ghosted) {
+        this.ghosted = false;
+        wrap.classList.remove('is-ghosted');
+      }
+    });
 
     const m = this.mission;
     const cfg = normalizeGuardrailConfig(m.guardrailConfig);
     const hasHint = m.hintText.trim().length > 0 || this.hintOpen || cfg.visualHintEnabled;
     const progressPct = this.getProgressPct();
+    const completedCheckpoints = cfg.checkpoints.filter((cp) =>
+      this.completedCheckpointIds.has(cp.id),
+    );
 
-    const syncWrapPositionAfterMount = (isCompactRender: boolean) => {
+    const syncWrapPositionAfterMount = (mode: FloatingDisplayMode) => {
       const nextRect = wrap.getBoundingClientRect();
       const nextSize: FloatingRect = { width: nextRect.width, height: nextRect.height };
       const viewport = { width: window.innerWidth, height: window.innerHeight };
 
       if (!isMobile) {
+        if (mode === 'edge-tab') {
+          const edgeTop = this.getEdgeTabTopPx(nextSize.height);
+          this.applyDynamicStyles(progressPct, null, null, edgeTop);
+          if (!this.dynamicSheet) {
+            wrap.style.top = `${edgeTop}px`;
+            wrap.style.bottom = 'auto';
+          }
+          this.lastWrapSize = nextSize;
+          return;
+        }
+
         if (this.dragPos === null && this.persistedNormPos !== null) {
           this.dragPos = fromNormalizedPosition(this.persistedNormPos, nextSize, viewport);
         } else if (this.dragPos !== null) {
@@ -1616,7 +2237,7 @@ export class MissionBarUI {
 
         if (this.dragPos !== null) {
           wrap.classList.add('dragged');
-          this.applyDynamicStyles(progressPct, this.dragPos, null);
+          this.applyDynamicStyles(progressPct, this.dragPos, null, null);
           if (!this.dynamicSheet) {
             wrap.style.left = `${this.dragPos.x}px`;
             wrap.style.top = `${this.dragPos.y}px`;
@@ -1625,28 +2246,76 @@ export class MissionBarUI {
           }
           this.persistDesktopPosition(this.dragPos, nextSize);
         } else {
-          this.applyDynamicStyles(progressPct, null, null);
+          this.applyDynamicStyles(progressPct, null, null, null);
         }
-      } else if (isCompactRender && this.mobileCompactY !== null) {
+      } else if (mode === 'pill' && this.mobileCompactY !== null) {
         const clamped = clampFloatingPoint(
           { x: FLOATING_MARGIN, y: this.mobileCompactY },
           nextSize,
           viewport,
         );
         this.mobileCompactY = clamped.y;
-        this.applyDynamicStyles(progressPct, null, this.mobileCompactY);
+        this.applyDynamicStyles(progressPct, null, this.mobileCompactY, null);
         if (!this.dynamicSheet) {
           wrap.style.top = `${this.mobileCompactY}px`;
           wrap.style.bottom = 'auto';
         }
       } else {
-        this.applyDynamicStyles(progressPct, this.dragPos, null);
+        this.applyDynamicStyles(progressPct, this.dragPos, null, null);
       }
 
       this.lastWrapSize = nextSize;
     };
 
-    if (this.minimized) {
+    if (effectiveMode === 'edge-tab') {
+      const edge = this.edgeTab?.edge ?? 'right';
+      const edgePanel = document.createElement('div');
+      edgePanel.className = 'edge-tab';
+      edgePanel.id = 'utest-edge-tab';
+      edgePanel.innerHTML = `
+        <span class="drag-grip" aria-hidden="true" title="Geser vertikal atau tarik ke tengah">${ICONS.gripVertical}</span>
+        <button type="button" class="edge-tab-btn" id="utest-edge-expand-btn" title="${this.escapeHtml(m.title)}" aria-label="Buka panel tugas">
+          <span class="edge-dot" aria-hidden="true"></span>
+          <span class="edge-code">T${m.orderIndex}/${this.totalMissions}</span>
+          ${
+            cfg.checkpoints.length > 0
+              ? `<span class="edge-cp-stack" aria-hidden="true">${cfg.checkpoints
+                  .map(
+                    (cp) =>
+                      `<span class="pill-cp-dot ${this.completedCheckpointIds.has(cp.id) ? 'done' : ''}"></span>`,
+                  )
+                  .join('')}</span>`
+              : ''
+          }
+          ${this.pinCount > 0 ? `<span class="edge-pin-dot">${this.pinCount}</span>` : ''}
+          <span>${edge === 'left' ? ICONS.chevronRight : ICONS.chevronLeft}</span>
+        </button>
+      `;
+      wrap.appendChild(edgePanel);
+      this.shadow.appendChild(wrap);
+      syncWrapPositionAfterMount('edge-tab');
+
+      edgePanel.querySelector('#utest-edge-expand-btn')?.addEventListener('click', () => {
+        if (this.suppressNextCompactClick) {
+          this.suppressNextCompactClick = false;
+          return;
+        }
+        const fromRect = this.captureWrapRect();
+        this.displayMode = 'card';
+        this.lastManualMoveAt = Date.now();
+        this.render();
+        this.animateMorphFromCapture(fromRect);
+      });
+
+      this.attachDragBehavior(edgePanel, wrap, {
+        ignoreSelector: '',
+        isCompact: true,
+        isEdgeTab: true,
+      });
+      return;
+    }
+
+    if (effectiveMode === 'pill') {
       const compactInstr = formatCompactInstruction(m.instruction) || m.title;
       const nearTop = this.isPanelNearTop();
       const compactBar = document.createElement('div');
@@ -1656,14 +2325,32 @@ export class MissionBarUI {
         <span class="drag-grip" aria-hidden="true" title="Geser posisi">${ICONS.gripVertical}</span>
         <button type="button" class="compact-open-btn" id="utest-compact-open" title="${this.escapeHtml(compactInstr)}">
           <span class="badge-dark">Task ${m.orderIndex}/${this.totalMissions}</span>
-          <span class="compact-instr">${this.escapeHtml(compactInstr)}</span>
+          ${
+            this.livePulse
+              ? `<span class="compact-pulse">${this.escapeHtml(this.livePulse.text)}</span>`
+              : `<span class="compact-instr">${this.escapeHtml(compactInstr)}</span>`
+          }
         </button>
+        ${
+          cfg.checkpoints.length > 0 && !this.livePulse
+            ? `<div class="pill-cp-dots" aria-hidden="true">${cfg.checkpoints
+                .map(
+                  (cp) =>
+                    `<span class="pill-cp-dot ${this.completedCheckpointIds.has(cp.id) ? 'done' : ''}"></span>`,
+                )
+                .join('')}</div>`
+            : ''
+        }
         <div class="compact-actions">
+          <button type="button" class="compact-icon-btn" id="utest-compact-pin-btn" title="Tandai kendala di momen ini" aria-label="Tandai kendala">${ICONS.pin}</button>
           ${
             hasHint
               ? `<button type="button" class="compact-icon-btn ${this.hintOpen ? 'hint-active' : ''}" id="utest-compact-hint-btn" title="Petunjuk" aria-label="Buka petunjuk">${ICONS.lightbulb}</button>`
               : ''
           }
+          <button type="button" class="compact-icon-btn edge-tab-btn-desktop" id="utest-compact-edge-btn" title="Sematkan ke tepi layar" aria-label="Sematkan ke tepi layar">${
+            this.dockCorner.endsWith('left') ? ICONS.panelLeft : ICONS.panelRight
+          }</button>
           <button type="button" class="compact-icon-btn mobile-dock-toggle" id="utest-compact-mobile-dock-btn" title="${
             this.mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'
           }" aria-label="${
@@ -1677,24 +2364,51 @@ export class MissionBarUI {
 
       wrap.appendChild(compactBar);
       this.shadow.appendChild(wrap);
-      syncWrapPositionAfterMount(true);
+      syncWrapPositionAfterMount('pill');
 
       compactBar.querySelector('#utest-compact-open')?.addEventListener('click', () => {
         if (this.suppressNextCompactClick) {
           this.suppressNextCompactClick = false;
           return;
         }
-        this.minimized = false;
+        const fromRect = this.captureWrapRect();
+        this.displayMode = 'card';
+        this.lastManualMoveAt = Date.now();
         this.render();
+        this.animateMorphFromCapture(fromRect);
       });
 
       compactBar.querySelector('#utest-expand-btn')?.addEventListener('click', () => {
-        this.minimized = false;
+        const fromRect = this.captureWrapRect();
+        this.displayMode = 'card';
+        this.lastManualMoveAt = Date.now();
         this.render();
+        this.animateMorphFromCapture(fromRect);
+      });
+
+      compactBar.querySelector('#utest-compact-pin-btn')?.addEventListener('click', () => {
+        const fromRect = this.captureWrapRect();
+        this.displayMode = 'card';
+        this.pinOpen = true;
+        this.pinCapturedAtMs = Date.now();
+        this.render();
+        this.animateMorphFromCapture(fromRect);
+      });
+
+      compactBar.querySelector('#utest-compact-edge-btn')?.addEventListener('click', () => {
+        const fromRect = this.captureWrapRect();
+        const edge: SideTabEdge = this.dockCorner.endsWith('left') ? 'left' : 'right';
+        this.edgeTab = { edge, ry: this.edgeTab?.ry ?? 0.45 };
+        sessionStorage.setItem(EDGE_TAB_STORAGE_KEY, JSON.stringify(this.edgeTab));
+        this.displayMode = 'edge-tab';
+        this.lastManualMoveAt = Date.now();
+        this.render();
+        this.animateMorphFromCapture(fromRect);
       });
 
       compactBar.querySelector('#utest-compact-hint-btn')?.addEventListener('click', () => {
-        this.minimized = false;
+        const fromRect = this.captureWrapRect();
+        this.displayMode = 'card';
         if (!this.hintOpen) {
           this.hintOpen = true;
           this.hintIsAuto = false;
@@ -1702,6 +2416,7 @@ export class MissionBarUI {
           this.callbacks.onHintOpened('manual');
         }
         this.render();
+        this.animateMorphFromCapture(fromRect);
         this.tryAutoSpotlight();
       });
 
@@ -1715,6 +2430,7 @@ export class MissionBarUI {
       this.attachDragBehavior(compactBar, wrap, {
         ignoreSelector: '.compact-actions button',
         isCompact: true,
+        isEdgeTab: false,
       });
       return;
     }
@@ -1734,7 +2450,7 @@ export class MissionBarUI {
       card.innerHTML = `<div class="success-flash">${ICONS.check} Task Selesai!</div>`;
       wrap.appendChild(card);
       this.shadow.appendChild(wrap);
-      syncWrapPositionAfterMount(false);
+      syncWrapPositionAfterMount('card');
       return;
     }
 
@@ -1751,7 +2467,7 @@ export class MissionBarUI {
       `;
       wrap.appendChild(card);
       this.shadow.appendChild(wrap);
-      syncWrapPositionAfterMount(false);
+      syncWrapPositionAfterMount('card');
       card.querySelector('#utest-restart-preview')?.addEventListener('click', () => {
         this.callbacks.onRestartSinglePreview();
       });
@@ -1771,13 +2487,11 @@ export class MissionBarUI {
       normalizeRouteUrl(window.location.pathname + window.location.hash) !==
         normalizeRouteUrl(m.startUrl);
 
-    const completedCheckpoints = cfg.checkpoints.filter((cp) =>
-      this.completedCheckpointIds.has(cp.id),
-    );
     const canVisualHint = this.canShowVisualHint(m, cfg);
 
     const nextCorner = getNextDockCorner(this.dockCorner);
     const nextCornerUi = getCornerLabelAndIcon(nextCorner);
+    const preferredEdge: SideTabEdge = this.dockCorner.endsWith('left') ? 'left' : 'right';
 
     card.innerHTML = `
       <div class="progress-track" aria-hidden="true"><div class="progress-fill"></div></div>
@@ -1821,12 +2535,15 @@ export class MissionBarUI {
               : ''
           }
           <button type="button" class="icon-btn dock-toggle" id="utest-dock-btn" title="${nextCornerUi.label}" aria-label="${nextCornerUi.label}">${nextCornerUi.icon}</button>
+          <button type="button" class="icon-btn edge-tab-btn-desktop" id="utest-edge-btn" title="Sematkan ke tepi layar" aria-label="Sematkan ke tepi layar">${
+            preferredEdge === 'left' ? ICONS.panelLeft : ICONS.panelRight
+          }</button>
           <button type="button" class="icon-btn mobile-dock-toggle" id="utest-mobile-dock-btn" title="${
             this.mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'
           }" aria-label="${
             this.mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'
           }">${this.mobileDock === 'bottom' ? ICONS.arrowUp : ICONS.arrowDown}</button>
-          <button type="button" class="icon-btn" id="utest-min-btn" title="Ringkaskan" aria-label="Ringkaskan panel">${ICONS.minus}</button>
+          <button type="button" class="icon-btn" id="utest-min-btn" title="Ringkaskan (Alt+M)" aria-label="Ringkaskan panel">${ICONS.minus}</button>
         </div>
       </div>
 
@@ -1939,6 +2656,37 @@ export class MissionBarUI {
               : ''
           }
 
+          ${
+            this.livePulse
+              ? `<div class="live-pulse ${this.livePulse.tone}">${
+                  this.livePulse.tone === 'success' ? ICONS.check : ICONS.dodge
+                }<span>${this.escapeHtml(this.livePulse.text)}</span></div>`
+              : ''
+          }
+
+          ${
+            this.pinOpen
+              ? `
+            <div class="pin-drawer" id="utest-pin-drawer">
+              <div class="pin-head">
+                <span>Tandai kendala di momen ini</span>
+                <button type="button" class="pin-close" id="utest-pin-close" aria-label="Tutup penanda">${ICONS.x}</button>
+              </div>
+              <div class="pin-chips" role="group" aria-label="Pilih jenis kendala">
+                ${PARTICIPANT_PIN_CHIPS.map(
+                  (chip) =>
+                    `<button type="button" class="pin-chip ${this.pinChip === chip ? 'selected' : ''}" data-pin-chip="${this.escapeHtml(chip)}">${this.escapeHtml(chip)}</button>`,
+                ).join('')}
+              </div>
+              <div class="pin-input-row">
+                <input type="text" class="pin-input" id="utest-pin-input" maxlength="200" placeholder="Catatan singkat (opsional)..." value="${this.escapeHtml(this.pinNoteDraft)}" />
+                <button type="button" class="btn-primary" id="utest-pin-submit">Simpan</button>
+              </div>
+            </div>
+          `
+              : ''
+          }
+
           <div class="footer">
             <div class="footer-left">
               ${
@@ -1951,6 +2699,9 @@ export class MissionBarUI {
                   ? `<button type="button" class="btn-secondary" id="utest-hint-btn">${ICONS.lightbulb} Petunjuk</button>`
                   : ''
               }
+              <button type="button" class="btn-secondary ${this.pinOpen ? 'active-pin' : ''}" id="utest-pin-btn" title="Tandai momen membingungkan">
+                ${ICONS.pin}<span>Tandai</span>${this.pinCount > 0 ? `<span class="pin-count-badge">${this.pinCount}</span>` : ''}
+              </button>
             </div>
             <button type="button" class="btn-link ${this.skipConfirm ? 'danger' : ''}" id="utest-skip-btn">
               ${this.skipConfirm ? 'Yakin lewati?' : 'Lewati'}
@@ -1980,7 +2731,7 @@ export class MissionBarUI {
     if (toastEl && toastBelow) wrap.appendChild(toastEl);
     if (coachmarkEl && toastBelow) wrap.appendChild(coachmarkEl);
     this.shadow.appendChild(wrap);
-    syncWrapPositionAfterMount(false);
+    syncWrapPositionAfterMount('card');
 
     card.querySelector('#utest-exit-preview')?.addEventListener('click', () => {
       this.callbacks.onExitPreview();
@@ -1988,18 +2739,41 @@ export class MissionBarUI {
 
     card.querySelector('#utest-min-btn')?.addEventListener('click', () => {
       this.dismissCoachmark(false);
-      this.minimized = true;
+      const fromRect = this.captureWrapRect();
+      this.displayMode = 'pill';
+      this.pinOpen = false;
+      this.lastManualMoveAt = Date.now();
       this.render();
+      this.animateMorphFromCapture(fromRect);
+    });
+
+    card.querySelector('#utest-edge-btn')?.addEventListener('click', () => {
+      this.dismissCoachmark(false);
+      const fromRect = this.captureWrapRect();
+      const edge: SideTabEdge = this.dockCorner.endsWith('left') ? 'left' : 'right';
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+      const curTop = fromRect?.top ?? viewport.height * 0.45;
+      const ry = Math.min(1, Math.max(0, curTop / Math.max(1, viewport.height - 120)));
+      this.edgeTab = { edge, ry };
+      sessionStorage.setItem(EDGE_TAB_STORAGE_KEY, JSON.stringify(this.edgeTab));
+      this.displayMode = 'edge-tab';
+      this.pinOpen = false;
+      this.lastManualMoveAt = Date.now();
+      this.render();
+      this.animateMorphFromCapture(fromRect);
     });
 
     card.querySelector('#utest-dock-btn')?.addEventListener('click', () => {
       this.dismissCoachmark(false);
+      const fromRect = this.captureWrapRect();
       this.dockCorner = getNextDockCorner(this.dockCorner);
       this.dragPos = null;
       this.persistedNormPos = null;
+      this.lastManualMoveAt = Date.now();
       sessionStorage.setItem(DOCK_STORAGE_KEY, this.dockCorner);
       sessionStorage.removeItem(POS_STORAGE_KEY);
       this.render();
+      this.animateMorphFromCapture(fromRect);
     });
 
     card.querySelector('#utest-mobile-dock-btn')?.addEventListener('click', () => {
@@ -2099,6 +2873,71 @@ export class MissionBarUI {
       this.callbacks.onReturnToPath();
     });
 
+    const submitPin = () => {
+      const chip = this.pinChip.trim();
+      const rawNote = this.pinNoteDraft.trim();
+      const note = rawNote || chip;
+      if (!note) return;
+      this.callbacks.onPinMoment({
+        note,
+        chip,
+        timestampMs: this.pinCapturedAtMs || Date.now(),
+      });
+      this.pinCount += 1;
+      this.pinOpen = false;
+      this.pinChip = '';
+      this.pinNoteDraft = '';
+      this.pulseActivity('Momen ditandai ke replay', 'success');
+    };
+
+    card.querySelector('#utest-pin-btn')?.addEventListener('click', () => {
+      this.pinOpen = !this.pinOpen;
+      if (this.pinOpen) {
+        this.pinCapturedAtMs = Date.now();
+      }
+      this.render();
+      if (this.pinOpen) {
+        const inp = this.shadow.querySelector<HTMLInputElement>('#utest-pin-input');
+        inp?.focus();
+      }
+    });
+
+    card.querySelector('#utest-pin-close')?.addEventListener('click', () => {
+      this.pinOpen = false;
+      this.render();
+    });
+
+    card.querySelectorAll<HTMLButtonElement>('[data-pin-chip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const chip = btn.dataset.pinChip || '';
+        if (!chip) return;
+        if (this.pinChip === chip && !this.pinNoteDraft.trim()) {
+          submitPin();
+          return;
+        }
+        this.pinChip = this.pinChip === chip ? '' : chip;
+        this.render();
+      });
+    });
+
+    const pinInput = card.querySelector<HTMLInputElement>('#utest-pin-input');
+    pinInput?.addEventListener('input', () => {
+      this.pinNoteDraft = pinInput.value;
+    });
+    pinInput?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        submitPin();
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        this.pinOpen = false;
+        this.render();
+      }
+    });
+    card.querySelector('#utest-pin-submit')?.addEventListener('click', () => {
+      submitPin();
+    });
+
     card.querySelector('#utest-done-btn')?.addEventListener('click', () => {
       this.callbacks.onManualComplete();
     });
@@ -2121,16 +2960,20 @@ export class MissionBarUI {
       dragHandle.addEventListener('dblclick', (ev) => {
         if ((ev.target as HTMLElement).closest('.header-actions button')) return;
         if (window.innerWidth < 640) return;
+        const fromRect = this.captureWrapRect();
         this.dockCorner = 'bottom-right';
         this.dragPos = null;
         this.persistedNormPos = null;
+        this.lastManualMoveAt = Date.now();
         sessionStorage.setItem(DOCK_STORAGE_KEY, this.dockCorner);
         sessionStorage.removeItem(POS_STORAGE_KEY);
         this.render();
+        this.animateMorphFromCapture(fromRect);
       });
       this.attachDragBehavior(dragHandle, wrap, {
         ignoreSelector: '.header-actions button',
         isCompact: false,
+        isEdgeTab: false,
       });
     }
   }
@@ -2138,11 +2981,13 @@ export class MissionBarUI {
   private attachDragBehavior(
     handleEl: HTMLElement,
     wrap: HTMLElement,
-    opts: { ignoreSelector: string; isCompact: boolean },
+    opts: { ignoreSelector: string; isCompact: boolean; isEdgeTab?: boolean },
   ) {
     handleEl.addEventListener('pointerdown', (ev) => {
       if (ev.pointerType === 'mouse' && ev.button !== 0) return;
-      if ((ev.target as HTMLElement).closest(opts.ignoreSelector)) return;
+      if (!opts.isEdgeTab && opts.ignoreSelector && (ev.target as HTMLElement).closest(opts.ignoreSelector)) {
+        return;
+      }
 
       const isMobile = window.innerWidth < 640;
       if (isMobile && !opts.isCompact) {
@@ -2175,10 +3020,17 @@ export class MissionBarUI {
       const downY = ev.clientY;
       let didDrag = false;
       let latestTarget: FloatingPoint = { x: originRect.left, y: originRect.top };
+      let lastRawX = originRect.left;
+      let lastRawDx = 0;
+      const samples: { x: number; y: number; t: number }[] = [
+        { x: downX, y: downY, t: performance.now() },
+      ];
 
       const onMove = (moveEv: PointerEvent) => {
         const rawDx = moveEv.clientX - downX;
         const rawDy = moveEv.clientY - downY;
+        lastRawDx = rawDx;
+
         if (!didDrag) {
           if (Math.hypot(rawDx, rawDy) < FLOATING_DRAG_THRESHOLD_PX) return;
           didDrag = true;
@@ -2196,29 +3048,56 @@ export class MissionBarUI {
           }
         }
 
+        const now = performance.now();
+        samples.push({ x: moveEv.clientX, y: moveEv.clientY, t: now });
+        while (samples.length > 5 || (samples.length > 2 && now - samples[0].t > 110)) {
+          samples.shift();
+        }
+
         const viewport = { width: window.innerWidth, height: window.innerHeight };
-        if (isMobile) {
-          const clamped = clampFloatingPoint(
-            { x: originRect.left, y: originRect.top + rawDy },
+        if (isMobile || opts.isEdgeTab) {
+          const rawY = originRect.top + rawDy;
+          const minY = FLOATING_MARGIN;
+          const maxY = Math.max(minY, viewport.height - size.height - FLOATING_MARGIN);
+          let visualY = rawY;
+          if (rawY < minY) visualY = minY + rubberbandOffset(rawY - minY);
+          else if (rawY > maxY) visualY = maxY + rubberbandOffset(rawY - maxY);
+
+          latestTarget = clampFloatingPoint(
+            { x: originRect.left, y: rawY },
             size,
             viewport,
           );
-          latestTarget = clamped;
-          const dy = clamped.y - originRect.top;
+          const dy = visualY - originRect.top;
+          const edgeDx = opts.isEdgeTab ? rubberbandOffset(rawDx, 80, 0.45) : 0;
           if (this.dragRafId !== null) cancelAnimationFrame(this.dragRafId);
           this.dragRafId = requestAnimationFrame(() => {
             this.dragRafId = null;
-            this.setDragTransform(0, dy, wrap);
+            this.setDragTransform(edgeDx, dy, wrap);
           });
         } else {
-          const clamped = clampFloatingPoint(
-            { x: originRect.left + rawDx, y: originRect.top + rawDy },
-            size,
-            viewport,
-          );
-          latestTarget = clamped;
-          const dx = clamped.x - originRect.left;
-          const dy = clamped.y - originRect.top;
+          const rawX = originRect.left + rawDx;
+          const rawY = originRect.top + rawDy;
+          lastRawX = rawX;
+
+          const minX = FLOATING_MARGIN;
+          const maxX = Math.max(minX, viewport.width - size.width - FLOATING_MARGIN);
+          const minY = FLOATING_MARGIN;
+          const maxY = Math.max(minY, viewport.height - size.height - FLOATING_MARGIN);
+
+          let visualX = rawX;
+          if (rawX < minX) visualX = minX + rubberbandOffset(rawX - minX);
+          else if (rawX > maxX) visualX = maxX + rubberbandOffset(rawX - maxX);
+
+          let visualY = rawY;
+          if (rawY < minY) visualY = minY + rubberbandOffset(rawY - minY);
+          else if (rawY > maxY) visualY = maxY + rubberbandOffset(rawY - maxY);
+
+          latestTarget = clampFloatingPoint({ x: rawX, y: rawY }, size, viewport);
+          this.setEdgeDockGuide(detectEdgePeekIntent(rawX, 0, size, viewport));
+
+          const dx = visualX - originRect.left;
+          const dy = visualY - originRect.top;
           if (this.dragRafId !== null) cancelAnimationFrame(this.dragRafId);
           this.dragRafId = requestAnimationFrame(() => {
             this.dragRafId = null;
@@ -2232,6 +3111,7 @@ export class MissionBarUI {
         nativeRemoveListener(window, 'pointerup', finish);
         nativeRemoveListener(window, 'pointercancel', finish);
 
+        this.setEdgeDockGuide(null);
         if (!didDrag) return;
 
         if (this.dragRafId !== null) {
@@ -2246,10 +3126,12 @@ export class MissionBarUI {
           // ignore
         }
 
+        const fromRect = wrap.getBoundingClientRect();
         this.setDragTransform(null, null, wrap);
         wrap.classList.remove('dragging');
         this.isDragging = false;
         this.topLayer.setPaused(false);
+        this.lastManualMoveAt = Date.now();
 
         if (opts.isCompact) {
           this.suppressNextCompactClick = true;
@@ -2258,9 +3140,24 @@ export class MissionBarUI {
           }, 80);
         }
 
+        let vx = 0;
+        let vy = 0;
+        if (samples.length >= 2) {
+          const first = samples[0];
+          const last = samples[samples.length - 1];
+          const dtSec = Math.max(0.016, (last.t - first.t) / 1000);
+          vx = (last.x - first.x) / dtSec;
+          vy = (last.y - first.y) / dtSec;
+        }
+
         const viewport = { width: window.innerWidth, height: window.innerHeight };
         if (isMobile) {
-          const snapped = snapFloatingPointToEdges(latestTarget, size, viewport);
+          const projectedY = latestTarget.y + projectMomentum(vy, 0.99, 140);
+          const snapped = snapFloatingPointToEdges(
+            { x: latestTarget.x, y: projectedY },
+            size,
+            viewport,
+          );
           const maxY = Math.max(FLOATING_MARGIN, viewport.height - size.height - FLOATING_MARGIN);
           if (snapped.y <= FLOATING_MARGIN) {
             this.mobileDock = 'top';
@@ -2278,11 +3175,70 @@ export class MissionBarUI {
           return;
         }
 
-        const snapped = snapFloatingPointToEdges(latestTarget, size, viewport);
+        if (opts.isEdgeTab) {
+          const edge = this.edgeTab?.edge ?? 'right';
+          const pulledOut =
+            (edge === 'left' && lastRawDx > 56) || (edge === 'right' && lastRawDx < -56);
+          if (pulledOut) {
+            this.displayMode = 'card';
+            this.dockCorner = edge === 'left' ? 'top-left' : 'top-right';
+            this.dragPos = null;
+            this.persistedNormPos = null;
+            sessionStorage.setItem(DOCK_STORAGE_KEY, this.dockCorner);
+            sessionStorage.removeItem(POS_STORAGE_KEY);
+            this.pendingRenderAfterDrag = false;
+            this.render();
+            this.animateMorphFromCapture({
+              left: fromRect.left,
+              top: fromRect.top,
+              right: fromRect.right,
+              bottom: fromRect.bottom,
+              width: fromRect.width,
+              height: fromRect.height,
+            });
+            return;
+          }
+
+          const minY = FLOATING_MARGIN;
+          const maxY = Math.max(minY, viewport.height - size.height - FLOATING_MARGIN);
+          const ry = maxY > minY ? Math.min(1, Math.max(0, (latestTarget.y - minY) / (maxY - minY))) : 0.45;
+          this.edgeTab = { edge, ry };
+          sessionStorage.setItem(EDGE_TAB_STORAGE_KEY, JSON.stringify(this.edgeTab));
+          this.pendingRenderAfterDrag = false;
+          this.render();
+          return;
+        }
+
+        const edgeIntent = detectEdgePeekIntent(lastRawX, vx, size, viewport);
+        if (edgeIntent) {
+          const minY = FLOATING_MARGIN;
+          const maxY = Math.max(minY, viewport.height - 120 - FLOATING_MARGIN);
+          const ry = maxY > minY ? Math.min(1, Math.max(0, (latestTarget.y - minY) / (maxY - minY))) : 0.45;
+          this.edgeTab = { edge: edgeIntent, ry };
+          sessionStorage.setItem(EDGE_TAB_STORAGE_KEY, JSON.stringify(this.edgeTab));
+          this.displayMode = 'edge-tab';
+          this.pendingRenderAfterDrag = false;
+          this.render();
+          this.animateMorphFromCapture({
+            left: fromRect.left,
+            top: fromRect.top,
+            right: fromRect.right,
+            bottom: fromRect.bottom,
+            width: fromRect.width,
+            height: fromRect.height,
+          });
+          return;
+        }
+
+        const projected: FloatingPoint = {
+          x: latestTarget.x + projectMomentum(vx),
+          y: latestTarget.y + projectMomentum(vy),
+        };
+        const snapped = snapFloatingPointToEdges(projected, size, viewport);
         const didSnap = snapped.x !== latestTarget.x || snapped.y !== latestTarget.y;
         this.dragPos = snapped;
         wrap.classList.add('dragged');
-        this.applyDynamicStyles(this.getProgressPct(), this.dragPos, null);
+        this.applyDynamicStyles(this.getProgressPct(), this.dragPos, null, null);
         if (!this.dynamicSheet) {
           wrap.style.left = `${this.dragPos.x}px`;
           wrap.style.top = `${this.dragPos.y}px`;
@@ -2290,6 +3246,7 @@ export class MissionBarUI {
           wrap.style.bottom = 'auto';
         }
         this.persistDesktopPosition(this.dragPos, size);
+        this.adaptiveTheme.refresh(this.getWrapRectBox());
         if (didSnap) {
           this.triggerSnapAnimation(wrap, latestTarget, snapped);
         }

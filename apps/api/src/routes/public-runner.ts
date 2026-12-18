@@ -2,11 +2,13 @@ import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import {
+  PARTICIPANT_PIN_TAG_PREFIX,
   calculateSusBreakdown,
   getViewportBucket,
   missionHintSchema,
   missionStateSchema,
   normalizeGuardrailConfig,
+  participantPinNoteSchema,
   pickerSelectSchema,
   startSessionSchema,
   submitSurveySchema,
@@ -16,6 +18,7 @@ import {
   missionResults,
   missions,
   replayChunks,
+  replayNotes,
   sessions,
   studies,
   surveyAnswers,
@@ -514,6 +517,81 @@ publicRunnerRoutes.post('/sessions/mission-hint', async (c) => {
     .where(eq(sessions.id, session.id));
 
   return c.json({ ok: true });
+});
+
+publicRunnerRoutes.post('/sessions/pin-note', async (c) => {
+  const body = await parseJsonOrTextBody(c);
+  const parsed = participantPinNoteSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Payload penanda momen tidak valid.');
+  }
+
+  const { sessionToken, missionId, note, chip, pageUrl, timestampMs } = parsed.data;
+  const [session] = await db
+    .select()
+    .from(sessions)
+    .where(eq(sessions.sessionToken, sessionToken));
+  if (!session) {
+    return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+  }
+
+  if (session.isPreview) {
+    return c.json({ ok: true, isPreview: true });
+  }
+
+  await ensureResearchUpgradeSchema();
+
+  const [countRow] = await db
+    .select({ count: sql<number>`COUNT(*)::int` })
+    .from(replayNotes)
+    .where(
+      and(
+        eq(replayNotes.sessionId, session.id),
+        sql`${replayNotes.tag} LIKE ${`${PARTICIPANT_PIN_TAG_PREFIX}%`}`,
+      ),
+    );
+  if (Number(countRow?.count ?? 0) >= 30) {
+    return apiError(c, 429, 'RATE_LIMITED', 'Batas penanda momen per sesi tercapai.');
+  }
+
+  let validMissionId: string | null = null;
+  if (missionId) {
+    const [m] = await db
+      .select({ id: missions.id })
+      .from(missions)
+      .where(and(eq(missions.id, missionId), eq(missions.studyId, session.studyId)));
+    if (m) validMissionId = m.id;
+  }
+
+  const tag = chip
+    ? `${PARTICIPANT_PIN_TAG_PREFIX}: ${chip}`.slice(0, 64)
+    : PARTICIPANT_PIN_TAG_PREFIX;
+
+  const cleanPageUrl = pageUrl.trim();
+  const fullNote =
+    cleanPageUrl && !note.includes(cleanPageUrl)
+      ? `${note} (${cleanPageUrl})`.slice(0, 2000)
+      : note.slice(0, 2000);
+
+  const [inserted] = await db
+    .insert(replayNotes)
+    .values({
+      studyId: session.studyId,
+      sessionId: session.id,
+      missionId: validMissionId,
+      issueId: null,
+      timestampMs: timestampMs || Date.now(),
+      note: fullNote,
+      tag,
+    })
+    .returning({ id: replayNotes.id });
+
+  await db
+    .update(sessions)
+    .set({ lastActivityAt: new Date() })
+    .where(eq(sessions.id, session.id));
+
+  return c.json({ ok: true, noteId: inserted.id }, 201);
 });
 
 publicRunnerRoutes.post('/sessions/mission-state', async (c) => {

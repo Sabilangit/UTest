@@ -2,16 +2,23 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DOCK_CORNER_ORDER,
+  FLOATING_CORNER_MARGIN,
   FLOATING_EDGE_SNAP_THRESHOLD,
   FLOATING_MARGIN,
   clampFloatingPoint,
+  computeDodgePosition,
+  detectEdgePeekIntent,
   formatCompactInstruction,
   fromNormalizedPosition,
   getNextDockCorner,
   parseDockCorner,
+  parseEdgeTabState,
   parseMobileDockEdge,
   parsePersistedPosition,
+  projectMomentum,
   reanchorOnResize,
+  rectsOverlap,
+  rubberbandOffset,
   snapFloatingPointToEdges,
   toNormalizedPosition,
 } from './floating-position.js';
@@ -137,5 +144,63 @@ describe('floating-position utilities', () => {
       formatCompactInstruction('  - Cari **kopi arabika** `promo`\n 1. klik `Tambah`  '),
       'Cari kopi arabika promo klik Tambah',
     );
+  });
+
+  it('parses edge tab state safely and clamps ry', () => {
+    assert.equal(parseEdgeTabState(null), null);
+    assert.equal(parseEdgeTabState('{bad'), null);
+    assert.equal(parseEdgeTabState('{"edge":"top","ry":0.5}'), null);
+    assert.deepEqual(parseEdgeTabState('{"edge":"left","ry":1.5}'), { edge: 'left', ry: 1 });
+    assert.deepEqual(parseEdgeTabState('{"edge":"right","ry":0.35}'), { edge: 'right', ry: 0.35 });
+  });
+
+  it('projects momentum with threshold and max clamp, and computes rubberband resistance', () => {
+    assert.equal(projectMomentum(80), 0);
+    assert.equal(projectMomentum(Number.NaN), 0);
+    assert.equal(projectMomentum(5000), 220);
+    assert.equal(projectMomentum(-5000), -220);
+    assert.ok(projectMomentum(600) > 0 && projectMomentum(600) <= 220);
+
+    assert.equal(rubberbandOffset(0), 0);
+    const rb = rubberbandOffset(40, 160, 0.55);
+    assert.ok(rb > 0 && rb < 40);
+    assert.ok(rubberbandOffset(-40, 160, 0.55) < 0);
+  });
+
+  it('detects magnetic edge-peek intent on overshoot or fast fling', () => {
+    assert.equal(detectEdgePeekIntent(-25, 0, panel, viewport), 'left');
+    assert.equal(detectEdgePeekIntent(14, -500, panel, viewport), 'left');
+    assert.equal(detectEdgePeekIntent(viewport.width - panel.width + 25, 0, panel, viewport), 'right');
+    assert.equal(detectEdgePeekIntent(viewport.width - panel.width - 14, 500, panel, viewport), 'right');
+    assert.equal(detectEdgePeekIntent(300, 100, panel, viewport), null);
+  });
+
+  it('detects overlap and computes nearest non-overlapping dodge corner or null when cramped', () => {
+    const panelBox = {
+      left: viewport.width - panel.width - FLOATING_CORNER_MARGIN,
+      top: viewport.height - panel.height - FLOATING_CORNER_MARGIN,
+      right: viewport.width - FLOATING_CORNER_MARGIN,
+      bottom: viewport.height - FLOATING_CORNER_MARGIN,
+      width: panel.width,
+      height: panel.height,
+    };
+    const obstacleBR = {
+      left: viewport.width - 180,
+      top: viewport.height - 90,
+      right: viewport.width - 40,
+      bottom: viewport.height - 30,
+      width: 140,
+      height: 60,
+    };
+    assert.equal(rectsOverlap(panelBox, obstacleBR), true);
+
+    const dodge = computeDodgePosition(panelBox, obstacleBR, viewport);
+    assert.ok(dodge !== null);
+    assert.notEqual(dodge.corner, 'bottom-right');
+
+    // Cramped viewport where obstacle covers everything
+    const tinyViewport = { width: 400, height: 300 };
+    const hugeObstacle = { left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 };
+    assert.equal(computeDodgePosition(panelBox, hugeObstacle, tinyViewport), null);
   });
 });

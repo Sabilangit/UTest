@@ -485,3 +485,12 @@ export const updateReplayNoteSchema = z.object({
   note: z.string().trim().min(1).max(2000).optional(),
   tag: z.string().trim().max(64).optional(),
 });
+
+export const participantPinNoteSchema = z.object({
+  sessionToken: z.string().min(1).max(64),
+  missionId: z.string().uuid().nullable().optional().default(null),
+  note: z.string().trim().min(1).max(500),
+  chip: z.string().trim().max(48).optional().default(''),
+  pageUrl: z.string().trim().max(512).optional().default(''),
+  timestampMs: z.number().int().nonnegative(),
+});

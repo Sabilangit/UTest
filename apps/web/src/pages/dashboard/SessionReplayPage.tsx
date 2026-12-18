@@ -5,6 +5,7 @@ import { ArrowLeft, Bookmark, ChevronLeft, ChevronRight, Clock, Trash2 } from 'l
 import {
   DEFAULT_ISSUE_TAGS,
   NIELSEN_SEVERITY_LEVELS,
+  PARTICIPANT_PIN_TAG_PREFIX,
   type NielsenSeverity,
   type ReplayNoteDto,
 } from '@utest/shared';
@@ -524,7 +525,12 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
                     Belum ada catatan ber-timestamp. Klik <strong>Tandai Momen</strong> di player saat menemukan kejadian penting.
                   </div>
                 ) : (
-                  replayNotes.map((n) => (
+                  replayNotes.map((n) => {
+                    const isParticipantPin = n.tag.startsWith(PARTICIPANT_PIN_TAG_PREFIX);
+                    const pinChipLabel = isParticipantPin
+                      ? n.tag.slice(PARTICIPANT_PIN_TAG_PREFIX.length).replace(/^:\s*/, '').trim()
+                      : '';
+                    return (
                     <div key={n.id} className="p-3.5 space-y-1.5 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -543,10 +549,23 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
                               Task {n.missionOrderIndex}
                             </span>
                           )}
-                          {n.tag && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-ios-fill-secondary border border-ios-sep text-[11px] text-ios-secondary">
-                              {n.tag}
-                            </span>
+                          {isParticipantPin ? (
+                            <>
+                              <span className="px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:border-violet-500/30 text-[11px] font-semibold">
+                                Pin Responden
+                              </span>
+                              {pinChipLabel && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 text-[11px]">
+                                  {pinChipLabel}
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            n.tag && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-ios-fill-secondary border border-ios-sep text-[11px] text-ios-secondary">
+                                {n.tag}
+                              </span>
+                            )
                           )}
                         </div>
                         <button
@@ -571,7 +590,8 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
                         </div>
                       )}
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             ) : (

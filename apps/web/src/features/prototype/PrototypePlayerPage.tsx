@@ -10,44 +10,61 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   CornerUpLeft,
   GripVertical,
   KeyRound,
   Lightbulb,
   Minus,
+  PanelLeft,
+  PanelRight,
+  Pin,
   RotateCcw,
   ShieldAlert,
+  X,
 } from 'lucide-react';
 import {
   FLOATING_DRAG_THRESHOLD_PX,
   FLOATING_MARGIN,
+  PARTICIPANT_PIN_CHIPS,
   clampFloatingPoint,
+  computeDodgePosition,
+  detectEdgePeekIntent,
   formatCompactInstruction,
   fromNormalizedPosition,
   getNextDockCorner,
   getViewportBucket,
   normalizeGuardrailConfig,
   parseDockCorner,
+  parseEdgeTabState,
   parseMobileDockEdge,
   parsePersistedPosition,
   parseRichInstruction,
+  projectMomentum,
   reanchorOnResize,
+  rectsOverlap,
+  rubberbandOffset,
   screenPageUrl,
   snapFloatingPointToEdges,
   toNormalizedPosition,
   type DockCorner,
+  type FloatingDisplayMode,
   type FloatingPoint,
   type FloatingRect,
   type HintSource,
   type MissionGuardrailConfig,
   type MissionSuccessType,
   type MobileDockEdge,
+  type PersistedEdgeTabState,
   type PersistedFloatingPosition,
   type PrototypeConfig,
   type PrototypeHotspotDto,
   type PrototypeScreenDto,
+  type RectBox,
   type RichInlineToken,
+  type SideTabEdge,
 } from '@utest/shared';
 import { apiFetch } from '../../api/client.js';
 import { EmptyState } from '../../components/EmptyState.js';
@@ -136,6 +153,7 @@ function sendBeaconJson(url: string, body: unknown) {
 const PROTO_DOCK_STORAGE_KEY = '__utest_proto_dock_corner';
 const PROTO_POS_STORAGE_KEY = '__utest_proto_panel_pos';
 const PROTO_MOBILE_DOCK_STORAGE_KEY = '__utest_proto_mobile_dock';
+const PROTO_EDGE_TAB_STORAGE_KEY = '__utest_proto_edge_tab';
 const PROTO_COACHMARK_STORAGE_KEY = '__utest_proto_coachmark_seen';
 
 function getProtoCornerMeta(corner: DockCorner): {
@@ -249,7 +267,20 @@ export function PrototypePlayerPage() {
   const [mobileCompactY, setMobileCompactY] = useState<number | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isSnapping, setIsSnapping] = useState(false);
-  const [minimized, setMinimized] = useState(false);
+  const [displayMode, setDisplayMode] = useState<FloatingDisplayMode>('card');
+  const [edgeTab, setEdgeTab] = useState<PersistedEdgeTabState | null>(() =>
+    parseEdgeTabState(sessionStorage.getItem(PROTO_EDGE_TAB_STORAGE_KEY)),
+  );
+  const [edgeDockPreview, setEdgeDockPreview] = useState<SideTabEdge | null>(null);
+  const [livePulse, setLivePulse] = useState<{ text: string; tone: 'success' | 'info' } | null>(
+    null,
+  );
+  const [pinOpen, setPinOpen] = useState(false);
+  const [pinCapturedAtMs, setPinCapturedAtMs] = useState(0);
+  const [pinChip, setPinChip] = useState('');
+  const [pinNoteDraft, setPinNoteDraft] = useState('');
+  const [pinCount, setPinCount] = useState(0);
+  const minimized = displayMode === 'pill';
   const [ctxOpen, setCtxOpen] = useState(true);
   const [hintOpen, setHintOpen] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
@@ -272,11 +303,15 @@ export function PrototypePlayerPage() {
   const [coachmarkVisible, setCoachmarkVisible] = useState(false);
   const coachmarkTimerRef = useRef<number | null>(null);
   const skipTimerRef = useRef<number | null>(null);
+  const livePulseTimerRef = useRef<number | null>(null);
   const preloadedUrlsRef = useRef<Set<string>>(new Set());
 
   // Floating bar positioning refs
   const asideRef = useRef<HTMLElement | null>(null);
   const prevSizeRef = useRef<FloatingRect | null>(null);
+  const morphFromRectRef = useRef<RectBox | null>(null);
+  const morphAnimRef = useRef<Animation | null>(null);
+  const lastManualMoveAtRef = useRef(0);
   const persistedNormPosRef = useRef<PersistedFloatingPosition | null>(
     parsePersistedPosition(sessionStorage.getItem(PROTO_POS_STORAGE_KEY)),
   );
@@ -346,7 +381,12 @@ export function PrototypePlayerPage() {
       setCurrentScreenId(startId);
       setOverlayScreenId(null);
       setHistoryStack([]);
-      setMinimized(false);
+      setDisplayMode('card');
+      setPinOpen(false);
+      setPinChip('');
+      setPinNoteDraft('');
+      setPinCount(0);
+      setLivePulse(null);
       setCtxOpen(true);
       setHintOpen(false);
       setDemoOpen(false);
@@ -510,9 +550,25 @@ export function PrototypePlayerPage() {
     };
   }, [config]);
 
+  const captureMorphOrigin = useCallback(() => {
+    const el = asideRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    morphFromRectRef.current = {
+      left: r.left,
+      top: r.top,
+      right: r.right,
+      bottom: r.bottom,
+      width: r.width,
+      height: r.height,
+    };
+  }, []);
+
   const recordHintOpened = useCallback(
     (source: HintSource) => {
-      setMinimized(false);
+      captureMorphOrigin();
+      setDisplayMode('card');
       setHintOpen(true);
       if (!usedHintRef.current) {
         usedHintRef.current = true;
@@ -534,7 +590,7 @@ export function PrototypePlayerPage() {
         if (targetId) setSpotlightHotspotId(targetId);
       }
     },
-    [config, activeMission, activeCfg],
+    [config, activeMission, activeCfg, captureMorphOrigin],
   );
 
   // Idle timer for Smart Friction
@@ -566,7 +622,9 @@ export function PrototypePlayerPage() {
     (status: 'success' | 'give_up') => {
       if (postModal || successBanner || singlePreviewDone || !activeMission) return;
       if (status === 'success') {
-        setMinimized(false);
+        captureMorphOrigin();
+        setDisplayMode('card');
+        setPinOpen(false);
         setSuccessBanner(true);
         window.setTimeout(() => {
           setSuccessBanner(false);
@@ -643,9 +701,43 @@ export function PrototypePlayerPage() {
   };
 
   const showToast = (msg: string) => {
-    setMinimized(false);
+    setDisplayMode('card');
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 3200);
+  };
+
+  const pulseProtoActivity = useCallback((text: string, tone: 'success' | 'info' = 'success') => {
+    setLivePulse({ text, tone });
+    if (livePulseTimerRef.current !== null) window.clearTimeout(livePulseTimerRef.current);
+    livePulseTimerRef.current = window.setTimeout(() => {
+      setLivePulse(null);
+      livePulseTimerRef.current = null;
+    }, 2200);
+  }, []);
+
+  const handlePinSubmit = () => {
+    if (!config || !activeMission) return;
+    const chip = pinChip.trim();
+    const rawNote = pinNoteDraft.trim();
+    const note = rawNote || chip;
+    if (!note) return;
+
+    const screenName = currentScreenId ? screensById.get(currentScreenId)?.name : '';
+    if (!config.isPreview) {
+      sendBeaconJson('/api/public/sessions/pin-note', {
+        sessionToken: config.sessionToken,
+        missionId: activeMission.id,
+        note,
+        chip,
+        pageUrl: screenName ? `Screen: ${screenName}` : '',
+        timestampMs: pinCapturedAtMs || Date.now(),
+      });
+    }
+    setPinCount((c) => c + 1);
+    setPinOpen(false);
+    setPinChip('');
+    setPinNoteDraft('');
+    pulseProtoActivity('Momen ditandai ke replay', 'success');
   };
 
   const triggerSnapAnimation = useCallback(() => {
@@ -665,7 +757,7 @@ export function PrototypePlayerPage() {
     const viewport = { width: window.innerWidth, height: window.innerHeight };
     const isMobile = viewport.width < 640;
 
-    if (!isMobile) {
+    if (!isMobile && displayMode !== 'edge-tab') {
       if (dragPos === null && persistedNormPosRef.current !== null) {
         const restored = fromNormalizedPosition(persistedNormPosRef.current, nextSize, viewport);
         setDragPos(restored);
@@ -689,7 +781,7 @@ export function PrototypePlayerPage() {
           }
         }
       }
-    } else if (minimized && mobileCompactY !== null) {
+    } else if (isMobile && minimized && mobileCompactY !== null) {
       const clamped = clampFloatingPoint(
         { x: FLOATING_MARGIN, y: mobileCompactY },
         nextSize,
@@ -700,9 +792,50 @@ export function PrototypePlayerPage() {
       }
     }
 
+    const fromRect = morphFromRectRef.current;
+    if (fromRect && typeof el.animate === 'function') {
+      morphFromRectRef.current = null;
+      morphAnimRef.current?.cancel();
+      morphAnimRef.current = null;
+      const reduced =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reduced) {
+        morphAnimRef.current = el.animate([{ opacity: 0.85 }, { opacity: 1 }], {
+          duration: 140,
+          easing: 'ease-out',
+        });
+      } else {
+        const dx = fromRect.left + fromRect.width / 2 - (rect.left + rect.width / 2);
+        const dy = fromRect.top + fromRect.height / 2 - (rect.top + rect.height / 2);
+        const sx = Math.max(0.75, Math.min(1.3, fromRect.width / Math.max(1, rect.width)));
+        const sy = Math.max(0.75, Math.min(1.3, fromRect.height / Math.max(1, rect.height)));
+        const originX = rect.left + rect.width / 2 > viewport.width / 2 ? 'right' : 'left';
+        const originY = rect.top + rect.height / 2 > viewport.height / 2 ? 'bottom' : 'top';
+        morphAnimRef.current = el.animate(
+          [
+            {
+              transform: `translate3d(${Math.round(dx)}px, ${Math.round(dy)}px, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`,
+              opacity: 0.92,
+              transformOrigin: `${originX} ${originY}`,
+            },
+            {
+              transform: 'translate3d(0, 0, 0) scale(1, 1)',
+              opacity: 1,
+              transformOrigin: `${originX} ${originY}`,
+            },
+          ],
+          { duration: 240, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
+        );
+      }
+    }
+
     prevSizeRef.current = nextSize;
   }, [
+    displayMode,
     minimized,
+    edgeTab,
+    pinOpen,
     hintOpen,
     demoOpen,
     ctxOpen,
@@ -752,12 +885,97 @@ export function PrototypePlayerPage() {
     return () => {
       window.removeEventListener('resize', onResize);
       if (snapTimerRef.current) window.clearTimeout(snapTimerRef.current);
+      if (livePulseTimerRef.current) window.clearTimeout(livePulseTimerRef.current);
+      morphAnimRef.current?.cancel();
     };
   }, [dragPos, minimized, mobileCompactY]);
 
+  // Smart Auto-Dodge when floating bar overlaps the active mission's target hotspot
+  useEffect(() => {
+    if (!activeMission || !currentScreenId) return;
+    if (window.innerWidth < 640) return;
+    if (isDraggingRef.current || displayMode === 'edge-tab' || postModal || pinOpen) return;
+    if (Date.now() - lastManualMoveAtRef.current <= 10000) return;
+
+    const timer = window.setTimeout(() => {
+      const aside = asideRef.current;
+      const stage = stageRef.current;
+      if (!aside || !stage || isDraggingRef.current) return;
+      const curHotspots = hotspotsByScreen.get(currentScreenId) ?? [];
+      const targetHs =
+        activeMission.successType === 'hotspot_click'
+          ? curHotspots.find((h) => h.id === activeMission.successValue)
+          : activeMission.successType === 'screen_reached'
+            ? curHotspots.find((h) => h.targetScreenId === activeMission.successValue)
+            : undefined;
+      if (!targetHs) return;
+
+      const stageRect = stage.getBoundingClientRect();
+      if (stageRect.width <= 0 || stageRect.height <= 0) return;
+      const obLeft = stageRect.left + (targetHs.xPct / 100) * stageRect.width;
+      const obTop = stageRect.top + (targetHs.yPct / 100) * stageRect.height;
+      const obW = (targetHs.wPct / 100) * stageRect.width;
+      const obH = (targetHs.hPct / 100) * stageRect.height;
+      const obRect: RectBox = {
+        left: obLeft,
+        top: obTop,
+        right: obLeft + obW,
+        bottom: obTop + obH,
+        width: obW,
+        height: obH,
+      };
+
+      const pRect = aside.getBoundingClientRect();
+      const panelRect: RectBox = {
+        left: pRect.left,
+        top: pRect.top,
+        right: pRect.right,
+        bottom: pRect.bottom,
+        width: pRect.width,
+        height: pRect.height,
+      };
+
+      if (!rectsOverlap(panelRect, obRect, 10)) return;
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+      const dodge = computeDodgePosition(panelRect, obRect, viewport);
+      captureMorphOrigin();
+      if (dodge) {
+        setCorner(dodge.corner);
+        setDragPos(dodge.point);
+        sessionStorage.setItem(PROTO_DOCK_STORAGE_KEY, dodge.corner);
+        const norm = toNormalizedPosition(
+          dodge.point,
+          { width: panelRect.width, height: panelRect.height },
+          viewport,
+        );
+        persistedNormPosRef.current = norm;
+        try {
+          sessionStorage.setItem(PROTO_POS_STORAGE_KEY, JSON.stringify(norm));
+        } catch {
+          // ignore
+        }
+        pulseProtoActivity('Menghindar agar target terlihat', 'info');
+      } else if (displayMode === 'card') {
+        setDisplayMode('pill');
+        pulseProtoActivity('Diringkaskan agar target terlihat', 'info');
+      }
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    activeMission,
+    currentScreenId,
+    displayMode,
+    hotspotsByScreen,
+    postModal,
+    pinOpen,
+    captureMorphOrigin,
+    pulseProtoActivity,
+  ]);
+
   const startFloatingDrag = (
     e: React.PointerEvent<HTMLElement>,
-    opts: { isCompact: boolean },
+    opts: { isCompact: boolean; isEdgeTab?: boolean },
   ) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const target = e.target as HTMLElement;
@@ -801,10 +1019,16 @@ export function PrototypePlayerPage() {
     let didDrag = false;
     let rafId: number | null = null;
     let latestTarget: FloatingPoint = { x: originRect.left, y: originRect.top };
+    let lastRawX = originRect.left;
+    let lastRawDx = 0;
+    const samples: { x: number; y: number; t: number }[] = [
+      { x: downX, y: downY, t: performance.now() },
+    ];
 
     const onMove = (moveEv: PointerEvent) => {
       const rawDx = moveEv.clientX - downX;
       const rawDy = moveEv.clientY - downY;
+      lastRawDx = rawDx;
       if (!didDrag) {
         if (Math.hypot(rawDx, rawDy) < FLOATING_DRAG_THRESHOLD_PX) return;
         didDrag = true;
@@ -819,31 +1043,58 @@ export function PrototypePlayerPage() {
         }
       }
 
+      const now = performance.now();
+      samples.push({ x: moveEv.clientX, y: moveEv.clientY, t: now });
+      while (samples.length > 5 || (samples.length > 2 && now - samples[0].t > 110)) {
+        samples.shift();
+      }
+
       const viewport = { width: window.innerWidth, height: window.innerHeight };
-      if (isMobile) {
-        const clamped = clampFloatingPoint(
-          { x: originRect.left, y: originRect.top + rawDy },
+      if (isMobile || opts.isEdgeTab) {
+        const rawY = originRect.top + rawDy;
+        const minY = FLOATING_MARGIN;
+        const maxY = Math.max(minY, viewport.height - size.height - FLOATING_MARGIN);
+        let visualY = rawY;
+        if (rawY < minY) visualY = minY + rubberbandOffset(rawY - minY);
+        else if (rawY > maxY) visualY = maxY + rubberbandOffset(rawY - maxY);
+
+        latestTarget = clampFloatingPoint(
+          { x: originRect.left, y: rawY },
           size,
           viewport,
         );
-        latestTarget = clamped;
-        const dy = clamped.y - originRect.top;
+        const dy = visualY - originRect.top;
+        const edgeDx = opts.isEdgeTab ? rubberbandOffset(rawDx, 80, 0.45) : 0;
         if (rafId !== null) cancelAnimationFrame(rafId);
         rafId = requestAnimationFrame(() => {
           rafId = null;
           if (asideRef.current) {
-            asideRef.current.style.transform = `translate3d(0px, ${dy}px, 0)`;
+            asideRef.current.style.transform = `translate3d(${edgeDx}px, ${dy}px, 0)`;
           }
         });
       } else {
-        const clamped = clampFloatingPoint(
-          { x: originRect.left + rawDx, y: originRect.top + rawDy },
-          size,
-          viewport,
-        );
-        latestTarget = clamped;
-        const dx = clamped.x - originRect.left;
-        const dy = clamped.y - originRect.top;
+        const rawX = originRect.left + rawDx;
+        const rawY = originRect.top + rawDy;
+        lastRawX = rawX;
+
+        const minX = FLOATING_MARGIN;
+        const maxX = Math.max(minX, viewport.width - size.width - FLOATING_MARGIN);
+        const minY = FLOATING_MARGIN;
+        const maxY = Math.max(minY, viewport.height - size.height - FLOATING_MARGIN);
+
+        let visualX = rawX;
+        if (rawX < minX) visualX = minX + rubberbandOffset(rawX - minX);
+        else if (rawX > maxX) visualX = maxX + rubberbandOffset(rawX - maxX);
+
+        let visualY = rawY;
+        if (rawY < minY) visualY = minY + rubberbandOffset(rawY - minY);
+        else if (rawY > maxY) visualY = maxY + rubberbandOffset(rawY - maxY);
+
+        latestTarget = clampFloatingPoint({ x: rawX, y: rawY }, size, viewport);
+        setEdgeDockPreview(detectEdgePeekIntent(rawX, 0, size, viewport));
+
+        const dx = visualX - originRect.left;
+        const dy = visualY - originRect.top;
         if (rafId !== null) cancelAnimationFrame(rafId);
         rafId = requestAnimationFrame(() => {
           rafId = null;
@@ -859,6 +1110,7 @@ export function PrototypePlayerPage() {
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish);
 
+      setEdgeDockPreview(null);
       if (!didDrag) return;
       if (rafId !== null) cancelAnimationFrame(rafId);
       try {
@@ -873,6 +1125,7 @@ export function PrototypePlayerPage() {
       }
       isDraggingRef.current = false;
       setIsDragging(false);
+      lastManualMoveAtRef.current = Date.now();
 
       if (opts.isCompact) {
         suppressCompactClickRef.current = true;
@@ -881,9 +1134,24 @@ export function PrototypePlayerPage() {
         }, 80);
       }
 
+      let vx = 0;
+      let vy = 0;
+      if (samples.length >= 2) {
+        const first = samples[0];
+        const last = samples[samples.length - 1];
+        const dtSec = Math.max(0.016, (last.t - first.t) / 1000);
+        vx = (last.x - first.x) / dtSec;
+        vy = (last.y - first.y) / dtSec;
+      }
+
       const viewport = { width: window.innerWidth, height: window.innerHeight };
       if (isMobile) {
-        const snapped = snapFloatingPointToEdges(latestTarget, size, viewport);
+        const projectedY = latestTarget.y + projectMomentum(vy, 0.99, 140);
+        const snapped = snapFloatingPointToEdges(
+          { x: latestTarget.x, y: projectedY },
+          size,
+          viewport,
+        );
         const maxY = Math.max(FLOATING_MARGIN, viewport.height - size.height - FLOATING_MARGIN);
         let nextEdge: MobileDockEdge;
         if (snapped.y <= FLOATING_MARGIN) {
@@ -901,7 +1169,48 @@ export function PrototypePlayerPage() {
         return;
       }
 
-      const snapped = snapFloatingPointToEdges(latestTarget, size, viewport);
+      if (opts.isEdgeTab) {
+        const edge = edgeTab?.edge ?? 'right';
+        const pulledOut =
+          (edge === 'left' && lastRawDx > 56) || (edge === 'right' && lastRawDx < -56);
+        if (pulledOut) {
+          captureMorphOrigin();
+          const nextCorner: DockCorner = edge === 'left' ? 'top-left' : 'top-right';
+          setCorner(nextCorner);
+          setDragPos(null);
+          persistedNormPosRef.current = null;
+          sessionStorage.setItem(PROTO_DOCK_STORAGE_KEY, nextCorner);
+          sessionStorage.removeItem(PROTO_POS_STORAGE_KEY);
+          setDisplayMode('card');
+          return;
+        }
+        const minY = FLOATING_MARGIN;
+        const maxY = Math.max(minY, viewport.height - size.height - FLOATING_MARGIN);
+        const ry = maxY > minY ? Math.min(1, Math.max(0, (latestTarget.y - minY) / (maxY - minY))) : 0.45;
+        const nextTab: PersistedEdgeTabState = { edge, ry };
+        setEdgeTab(nextTab);
+        sessionStorage.setItem(PROTO_EDGE_TAB_STORAGE_KEY, JSON.stringify(nextTab));
+        return;
+      }
+
+      const edgeIntent = detectEdgePeekIntent(lastRawX, vx, size, viewport);
+      if (edgeIntent) {
+        captureMorphOrigin();
+        const minY = FLOATING_MARGIN;
+        const maxY = Math.max(minY, viewport.height - 120 - FLOATING_MARGIN);
+        const ry = maxY > minY ? Math.min(1, Math.max(0, (latestTarget.y - minY) / (maxY - minY))) : 0.45;
+        const nextTab: PersistedEdgeTabState = { edge: edgeIntent, ry };
+        setEdgeTab(nextTab);
+        sessionStorage.setItem(PROTO_EDGE_TAB_STORAGE_KEY, JSON.stringify(nextTab));
+        setDisplayMode('edge-tab');
+        return;
+      }
+
+      const projected: FloatingPoint = {
+        x: latestTarget.x + projectMomentum(vx),
+        y: latestTarget.y + projectMomentum(vy),
+      };
+      const snapped = snapFloatingPointToEdges(projected, size, viewport);
       const didSnap = snapped.x !== latestTarget.x || snapped.y !== latestTarget.y;
       setDragPos(snapped);
       const norm = toNormalizedPosition(snapped, size, viewport);
@@ -1313,16 +1622,31 @@ export function PrototypePlayerPage() {
         />
       )}
 
+      {/* Magnetic Edge-Dock Guide */}
+      {edgeDockPreview && (
+        <div
+          aria-hidden="true"
+          className={`hidden sm:block fixed top-[18vh] bottom-[18vh] w-1.5 rounded-full bg-emerald-500 shadow-[0_0_16px_rgba(16,185,129,0.5)] pointer-events-none z-30 transition-opacity duration-150 ${
+            edgeDockPreview === 'left' ? 'left-1.5' : 'right-1.5'
+          }`}
+        />
+      )}
+
       {/* Floating Mission Bar (Excluded from rrweb) */}
       {activeMission && (() => {
         const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 640;
+        const effectiveMode: FloatingDisplayMode =
+          isMobileViewport && displayMode === 'edge-tab' ? 'pill' : displayMode;
+        const activeEdge = edgeTab?.edge ?? 'right';
         const nearTop = isMobileViewport
-          ? minimized && mobileCompactY !== null
+          ? effectiveMode === 'pill' && mobileCompactY !== null
             ? mobileCompactY < window.innerHeight / 2
             : mobileDock === 'top'
-          : dragPos
-            ? dragPos.y + (prevSizeRef.current?.height ?? 160) / 2 < window.innerHeight / 2
-            : corner === 'top-left' || corner === 'top-right';
+          : effectiveMode === 'edge-tab' && edgeTab
+            ? edgeTab.ry < 0.5
+            : dragPos
+              ? dragPos.y + (prevSizeRef.current?.height ?? 160) / 2 < window.innerHeight / 2
+              : corner === 'top-left' || corner === 'top-right';
 
         const hasHint =
           activeMission.hintText.trim() !== '' || Boolean(activeCfg?.visualHintEnabled);
@@ -1330,36 +1654,56 @@ export function PrototypePlayerPage() {
           formatCompactInstruction(activeMission.instruction) || activeMission.title;
         const nextCorner = getNextDockCorner(corner);
         const { label: nextCornerLabel, Icon: NextCornerIcon } = getProtoCornerMeta(nextCorner);
+        const preferredEdge: SideTabEdge = corner.endsWith('left') ? 'left' : 'right';
 
-        const desktopPosClass = dragPos
-          ? 'sm:right-auto sm:bottom-auto'
-          : corner === 'bottom-right'
-            ? 'sm:bottom-5 sm:right-5 sm:left-auto sm:top-auto'
-            : corner === 'bottom-left'
-              ? 'sm:bottom-5 sm:left-5 sm:right-auto sm:top-auto'
-              : corner === 'top-left'
-                ? 'sm:top-5 sm:left-5 sm:right-auto sm:bottom-auto'
-                : 'sm:top-5 sm:right-5 sm:left-auto sm:bottom-auto';
+        const desktopPosClass =
+          effectiveMode === 'edge-tab'
+            ? activeEdge === 'left'
+              ? 'sm:left-0 sm:right-auto sm:bottom-auto'
+              : 'sm:right-0 sm:left-auto sm:bottom-auto'
+            : dragPos
+              ? 'sm:right-auto sm:bottom-auto'
+              : corner === 'bottom-right'
+                ? 'sm:bottom-5 sm:right-5 sm:left-auto sm:top-auto'
+                : corner === 'bottom-left'
+                  ? 'sm:bottom-5 sm:left-5 sm:right-auto sm:top-auto'
+                  : corner === 'top-left'
+                    ? 'sm:top-5 sm:left-5 sm:right-auto sm:bottom-auto'
+                    : 'sm:top-5 sm:right-5 sm:left-auto sm:bottom-auto';
 
-        const mobilePosClass = minimized
-          ? `max-sm:left-3 max-sm:right-3 max-sm:w-[calc(100vw-24px)] ${
-              mobileCompactY === null
-                ? mobileDock === 'top'
-                  ? 'max-sm:top-3 max-sm:bottom-auto'
-                  : 'max-sm:bottom-3 max-sm:top-auto'
-                : 'max-sm:bottom-auto'
-            }`
-          : `max-sm:left-0 max-sm:right-0 ${
-              mobileDock === 'top' ? 'max-sm:top-0 max-sm:bottom-auto' : 'max-sm:bottom-0 max-sm:top-auto'
-            }`;
+        const mobilePosClass =
+          effectiveMode === 'pill'
+            ? `max-sm:left-3 max-sm:right-3 max-sm:w-[calc(100vw-24px)] ${
+                mobileCompactY === null
+                  ? mobileDock === 'top'
+                    ? 'max-sm:top-3 max-sm:bottom-auto'
+                    : 'max-sm:bottom-3 max-sm:top-auto'
+                  : 'max-sm:bottom-auto'
+              }`
+            : `max-sm:left-0 max-sm:right-0 ${
+                mobileDock === 'top'
+                  ? 'max-sm:top-0 max-sm:bottom-auto'
+                  : 'max-sm:bottom-0 max-sm:top-auto'
+              }`;
+
+        const edgeTopPx =
+          typeof window !== 'undefined'
+            ? Math.round(
+                FLOATING_MARGIN +
+                  (edgeTab?.ry ?? 0.45) *
+                    Math.max(0, window.innerHeight - 130 - FLOATING_MARGIN * 2),
+              )
+            : 240;
 
         const asideStyle: React.CSSProperties | undefined = isMobileViewport
-          ? minimized && mobileCompactY !== null
+          ? effectiveMode === 'pill' && mobileCompactY !== null
             ? { top: mobileCompactY, bottom: 'auto' }
             : undefined
-          : dragPos
-            ? { left: dragPos.x, top: dragPos.y }
-            : undefined;
+          : effectiveMode === 'edge-tab'
+            ? { top: edgeTopPx, bottom: 'auto' }
+            : dragPos
+              ? { left: dragPos.x, top: dragPos.y }
+              : undefined;
 
         const toastBanner = toastMsg ? (
           <div
@@ -1387,26 +1731,69 @@ export function PrototypePlayerPage() {
                   ? 'transition-[left,top] duration-200 ease-out motion-reduce:transition-none'
                   : ''
             } ${
-              minimized
-                ? `sm:w-auto sm:max-w-[410px] ${desktopPosClass} ${mobilePosClass}`
-                : `sm:w-[350px] ${desktopPosClass} ${mobilePosClass}`
+              effectiveMode === 'edge-tab'
+                ? `sm:w-auto ${desktopPosClass}`
+                : effectiveMode === 'pill'
+                  ? `sm:w-auto sm:max-w-[440px] ${desktopPosClass} ${mobilePosClass}`
+                  : `sm:w-[350px] ${desktopPosClass} ${mobilePosClass}`
             }`}
           >
             {!nearTop && toastBanner}
-            {!nearTop && coachmarkVisible && !toastMsg && !minimized && (
+            {!nearTop && coachmarkVisible && !toastMsg && effectiveMode === 'card' && (
               <button
                 type="button"
                 onClick={() => setCoachmarkVisible(false)}
                 className="mb-2 mx-3 sm:mx-0 w-[calc(100%-24px)] sm:w-full bg-ios-primary text-ios-primary-fg text-[11px] font-medium px-3 py-1.5 rounded-xl shadow-[var(--ios-shadow-sheet)] flex items-center justify-between gap-2 cursor-pointer utest-pressable"
               >
-                <span>Geser atau ringkaskan panel jika menutupi layar</span>
+                <span>Geser atau sematkan ke tepi jika menutupi layar</span>
                 <span aria-hidden="true" className="opacity-70">×</span>
               </button>
             )}
 
-            {minimized ? (
+            {effectiveMode === 'edge-tab' ? (
               <div
-                onPointerDown={(e) => startFloatingDrag(e, { isCompact: true })}
+                onPointerDown={(e) => startFloatingDrag(e, { isCompact: true, isEdgeTab: true })}
+                className={`bg-ios-surface/95 backdrop-blur-md text-ios-ink border shadow-[var(--ios-shadow-sheet)] w-[42px] py-2.5 px-1.5 flex flex-col items-center gap-2 touch-none select-none transition-transform duration-150 ${
+                  activeEdge === 'left'
+                    ? 'border-l-0 rounded-r-2xl hover:translate-x-1'
+                    : 'border-r-0 rounded-l-2xl hover:-translate-x-1'
+                } ${isDragging ? 'cursor-grabbing border-ios-sep-strong shadow-2xl' : 'cursor-grab border-ios-sep'}`}
+              >
+                <GripVertical className="w-3 h-3 text-ios-secondary shrink-0" aria-hidden="true" />
+                <button
+                  type="button"
+                  title={activeMission.title}
+                  aria-label="Buka panel tugas"
+                  onClick={() => {
+                    if (suppressCompactClickRef.current) {
+                      suppressCompactClickRef.current = false;
+                      return;
+                    }
+                    captureMorphOrigin();
+                    lastManualMoveAtRef.current = Date.now();
+                    setDisplayMode('card');
+                  }}
+                  className="flex flex-col items-center gap-1.5 w-full cursor-pointer"
+                >
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 ring-4 ring-emerald-500/20" />
+                  <span className="text-[10.5px] font-bold tabular-nums text-ios-ink">
+                    T{missionIdx + 1}/{config.missions.length}
+                  </span>
+                  {pinCount > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-violet-600 text-white text-[9.5px] font-bold tabular-nums">
+                      {pinCount}
+                    </span>
+                  )}
+                  {activeEdge === 'left' ? (
+                    <ChevronRight className="w-3.5 h-3.5 text-ios-secondary" />
+                  ) : (
+                    <ChevronLeft className="w-3.5 h-3.5 text-ios-secondary" />
+                  )}
+                </button>
+              </div>
+            ) : effectiveMode === 'pill' ? (
+              <div
+                onPointerDown={(e) => startFloatingDrag(e, { isCompact: true, isEdgeTab: false })}
                 className={`bg-ios-surface/95 backdrop-blur-md text-ios-ink border rounded-full pl-2.5 pr-1.5 py-1.5 flex items-center gap-1.5 min-h-[40px] touch-none select-none ${
                   isDragging
                     ? 'cursor-grabbing border-ios-sep-strong shadow-2xl'
@@ -1422,25 +1809,48 @@ export function PrototypePlayerPage() {
                       suppressCompactClickRef.current = false;
                       return;
                     }
-                    setMinimized(false);
+                    captureMorphOrigin();
+                    lastManualMoveAtRef.current = Date.now();
+                    setDisplayMode('card');
                   }}
                   className="flex items-center gap-1.5 min-w-0 flex-1 min-h-[28px] text-left cursor-inherit"
                 >
                   <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-ios-primary text-ios-primary-fg tabular-nums shrink-0">
                     Task {missionIdx + 1}/{config.missions.length}
                   </span>
-                  <span className="text-xs font-medium text-ios-ink truncate">
-                    {compactInstr}
-                  </span>
+                  {livePulse ? (
+                    <span className="text-[11.5px] font-semibold text-emerald-600 dark:text-emerald-400 truncate">
+                      {livePulse.text}
+                    </span>
+                  ) : (
+                    <span className="text-xs font-medium text-ios-ink truncate">
+                      {compactInstr}
+                    </span>
+                  )}
                 </button>
                 <div data-compact-action className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    title="Tandai kendala di momen ini"
+                    aria-label="Tandai kendala"
+                    onClick={() => {
+                      captureMorphOrigin();
+                      setDisplayMode('card');
+                      setPinOpen(true);
+                      setPinCapturedAtMs(Date.now());
+                    }}
+                    className="w-9 h-9 sm:w-7 sm:h-7 rounded-full border border-ios-sep bg-ios-surface text-ios-secondary hover:bg-ios-fill hover:text-ios-ink flex items-center justify-center cursor-pointer utest-pressable"
+                  >
+                    <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                   {hasHint && (
                     <button
                       type="button"
                       title="Petunjuk"
                       aria-label="Buka petunjuk"
                       onClick={() => {
-                        setMinimized(false);
+                        captureMorphOrigin();
+                        setDisplayMode('card');
                         if (!hintOpen) recordHintOpened('manual');
                       }}
                       className={`w-9 h-9 sm:w-7 sm:h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors utest-pressable ${
@@ -1452,6 +1862,29 @@ export function PrototypePlayerPage() {
                       <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   )}
+                  <button
+                    type="button"
+                    title="Sematkan ke tepi layar"
+                    aria-label="Sematkan ke tepi layar"
+                    onClick={() => {
+                      captureMorphOrigin();
+                      const nextTab: PersistedEdgeTabState = {
+                        edge: preferredEdge,
+                        ry: edgeTab?.ry ?? 0.45,
+                      };
+                      setEdgeTab(nextTab);
+                      sessionStorage.setItem(PROTO_EDGE_TAB_STORAGE_KEY, JSON.stringify(nextTab));
+                      lastManualMoveAtRef.current = Date.now();
+                      setDisplayMode('edge-tab');
+                    }}
+                    className="hidden sm:flex w-7 h-7 rounded-full border border-ios-sep bg-ios-surface text-ios-secondary hover:bg-ios-fill hover:text-ios-ink items-center justify-center cursor-pointer utest-pressable"
+                  >
+                    {preferredEdge === 'left' ? (
+                      <PanelLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <PanelRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                  </button>
                   <button
                     type="button"
                     title={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
@@ -1474,7 +1907,11 @@ export function PrototypePlayerPage() {
                     type="button"
                     title="Buka detail tugas"
                     aria-label="Buka detail tugas"
-                    onClick={() => setMinimized(false)}
+                    onClick={() => {
+                      captureMorphOrigin();
+                      lastManualMoveAtRef.current = Date.now();
+                      setDisplayMode('card');
+                    }}
                     className="w-9 h-9 sm:w-7 sm:h-7 rounded-full border border-ios-sep bg-ios-surface text-ios-secondary hover:bg-ios-fill hover:text-ios-ink flex items-center justify-center cursor-pointer utest-pressable"
                   >
                     {nearTop ? (
@@ -1575,6 +2012,8 @@ export function PrototypePlayerPage() {
                       type="button"
                       onClick={() => {
                         setCoachmarkVisible(false);
+                        captureMorphOrigin();
+                        lastManualMoveAtRef.current = Date.now();
                         const next = getNextDockCorner(corner);
                         setCorner(next);
                         setDragPos(null);
@@ -1587,6 +2026,31 @@ export function PrototypePlayerPage() {
                       className="hidden sm:inline-flex min-w-[28px] min-h-[28px] items-center justify-center rounded-lg border border-ios-sep text-ios-secondary hover:bg-ios-fill hover:text-ios-ink cursor-pointer utest-pressable"
                     >
                       <NextCornerIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCoachmarkVisible(false);
+                        captureMorphOrigin();
+                        const viewportH = window.innerHeight;
+                        const curTop = asideRef.current?.getBoundingClientRect().top ?? viewportH * 0.45;
+                        const ry = Math.min(1, Math.max(0, curTop / Math.max(1, viewportH - 120)));
+                        const nextTab: PersistedEdgeTabState = { edge: preferredEdge, ry };
+                        setEdgeTab(nextTab);
+                        sessionStorage.setItem(PROTO_EDGE_TAB_STORAGE_KEY, JSON.stringify(nextTab));
+                        lastManualMoveAtRef.current = Date.now();
+                        setPinOpen(false);
+                        setDisplayMode('edge-tab');
+                      }}
+                      title="Sematkan ke tepi layar"
+                      aria-label="Sematkan ke tepi layar"
+                      className="hidden sm:inline-flex min-w-[28px] min-h-[28px] items-center justify-center rounded-lg border border-ios-sep text-ios-secondary hover:bg-ios-fill hover:text-ios-ink cursor-pointer utest-pressable"
+                    >
+                      {preferredEdge === 'left' ? (
+                        <PanelLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                      ) : (
+                        <PanelRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
                     </button>
                     <button
                       type="button"
@@ -1611,7 +2075,10 @@ export function PrototypePlayerPage() {
                       type="button"
                       onClick={() => {
                         setCoachmarkVisible(false);
-                        setMinimized(true);
+                        captureMorphOrigin();
+                        lastManualMoveAtRef.current = Date.now();
+                        setPinOpen(false);
+                        setDisplayMode('pill');
                       }}
                       title="Ringkaskan"
                       aria-label="Ringkaskan panel"
@@ -1682,6 +2149,86 @@ export function PrototypePlayerPage() {
                     </div>
                   )}
 
+                  {livePulse && (
+                    <div
+                      className={`px-2.5 py-1.5 rounded-xl border text-[11.5px] font-medium flex items-center gap-1.5 ${
+                        livePulse.tone === 'success'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-ios-fill-secondary border-ios-sep text-ios-ink'
+                      }`}
+                    >
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span>{livePulse.text}</span>
+                    </div>
+                  )}
+
+                  {pinOpen && (
+                    <div className="bg-ios-fill-secondary border border-ios-sep rounded-xl p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[11.5px] font-semibold text-ios-ink">
+                        <span>Tandai kendala di momen ini</span>
+                        <button
+                          type="button"
+                          aria-label="Tutup penanda"
+                          onClick={() => setPinOpen(false)}
+                          className="text-ios-secondary hover:text-ios-ink cursor-pointer p-0.5"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {PARTICIPANT_PIN_CHIPS.map((chip) => {
+                          const selected = pinChip === chip;
+                          return (
+                            <button
+                              key={chip}
+                              type="button"
+                              onClick={() => {
+                                if (selected && !pinNoteDraft.trim()) {
+                                  handlePinSubmit();
+                                  return;
+                                }
+                                setPinChip(selected ? '' : chip);
+                              }}
+                              className={`px-2.5 py-1 rounded-full border text-[11px] font-medium cursor-pointer ${
+                                selected
+                                  ? 'bg-ios-primary text-ios-primary-fg border-ios-primary'
+                                  : 'bg-ios-surface text-ios-secondary border-ios-sep hover:text-ios-ink'
+                              }`}
+                            >
+                              {chip}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          maxLength={200}
+                          value={pinNoteDraft}
+                          onChange={(e) => setPinNoteDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handlePinSubmit();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setPinOpen(false);
+                            }
+                          }}
+                          placeholder="Catatan singkat (opsional)..."
+                          className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border border-ios-sep bg-ios-surface text-xs text-ios-ink placeholder:text-ios-secondary/70"
+                        />
+                        <button
+                          type="button"
+                          onClick={handlePinSubmit}
+                          className="px-2.5 py-1 rounded-lg bg-ios-primary text-ios-primary-fg text-xs font-medium cursor-pointer shrink-0"
+                        >
+                          Simpan
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center gap-2">
                     {activeMission.successType === 'manual' && (
                       <button
@@ -1724,6 +2271,31 @@ export function PrototypePlayerPage() {
                         {config.demoAccount.label || 'Akun Demo'}
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPinOpen((prev) => {
+                          const next = !prev;
+                          if (next) setPinCapturedAtMs(Date.now());
+                          return next;
+                        });
+                      }}
+                      title="Tandai momen membingungkan"
+                      className={`min-h-[38px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium border cursor-pointer utest-pressable ${
+                        pinOpen
+                          ? 'bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border-violet-300 dark:border-violet-700'
+                          : 'bg-ios-surface text-ios-ink border-ios-sep hover:bg-ios-fill'
+                      }`}
+                    >
+                      <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Tandai</span>
+                      {pinCount > 0 && (
+                        <span className="px-1.5 py-0.2 rounded-full bg-ios-primary text-ios-primary-fg text-[10px] font-semibold tabular-nums">
+                          {pinCount}
+                        </span>
+                      )}
+                    </button>
 
                     <button
                       type="button"
@@ -1804,13 +2376,13 @@ export function PrototypePlayerPage() {
             )}
 
             {nearTop && toastBanner}
-            {nearTop && coachmarkVisible && !toastMsg && !minimized && (
+            {nearTop && coachmarkVisible && !toastMsg && effectiveMode === 'card' && (
               <button
                 type="button"
                 onClick={() => setCoachmarkVisible(false)}
                 className="mt-2 mx-3 sm:mx-0 w-[calc(100%-24px)] sm:w-full bg-ios-primary text-ios-primary-fg text-[11px] font-medium px-3 py-1.5 rounded-xl shadow-[var(--ios-shadow-sheet)] flex items-center justify-between gap-2 cursor-pointer utest-pressable"
               >
-                <span>Geser atau ringkaskan panel jika menutupi layar</span>
+                <span>Geser atau sematkan ke tepi jika menutupi layar</span>
                 <span aria-hidden="true" className="opacity-70">×</span>
               </button>
             )}

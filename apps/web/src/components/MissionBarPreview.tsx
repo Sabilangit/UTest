@@ -20,6 +20,8 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Copy,
   Crosshair,
@@ -28,7 +30,12 @@ import {
   Lightbulb,
   Minus,
   Monitor,
+  Moon,
+  PanelLeft,
+  PanelRight,
+  Pin,
   Smartphone,
+  Sun,
 } from 'lucide-react';
 
 interface MissionBarPreviewProps {
@@ -159,7 +166,8 @@ export function MissionBarPreview({
   const [ctxOpen, setCtxOpen] = useState(true);
   const [hintOpen, setHintOpen] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
-  const [minimized, setMinimized] = useState(false);
+  const [previewMode, setPreviewMode] = useState<'card' | 'pill' | 'edge-tab'>('card');
+  const [surfaceTone, setSurfaceTone] = useState<'light' | 'dark'>('light');
   const [copiedField, setCopiedField] = useState<'email' | 'pass' | null>(null);
   const [corner, setCorner] = useState<DockCorner>(() => parseDockCorner(null));
   const [mobileDock, setMobileDock] = useState<MobileDockEdge>('top');
@@ -235,7 +243,10 @@ export function MissionBarPreview({
               type="button"
               aria-label="Tampilan Mobile"
               aria-pressed={device === 'mobile'}
-              onClick={() => setDevice('mobile')}
+              onClick={() => {
+                setDevice('mobile');
+                if (previewMode === 'edge-tab') setPreviewMode('pill');
+              }}
               className={`p-1.5 rounded-lg cursor-pointer transition-[background-color,color] duration-150 ${
                 device === 'mobile'
                   ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
@@ -245,18 +256,84 @@ export function MissionBarPreview({
               <Smartphone className="w-3 h-3" aria-hidden="true" />
             </button>
           </div>
+          <div
+            role="group"
+            aria-label="Tema permukaan web target"
+            className="inline-flex rounded-xl bg-ios-fill p-0.5"
+          >
+            <button
+              type="button"
+              aria-label="Permukaan Terang"
+              aria-pressed={surfaceTone === 'light'}
+              onClick={() => setSurfaceTone('light')}
+              className={`p-1.5 rounded-lg cursor-pointer transition-[background-color,color] duration-150 ${
+                surfaceTone === 'light'
+                  ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                  : 'text-ios-secondary hover:text-ios-ink'
+              }`}
+            >
+              <Sun className="w-3 h-3" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Permukaan Gelap"
+              aria-pressed={surfaceTone === 'dark'}
+              onClick={() => setSurfaceTone('dark')}
+              className={`p-1.5 rounded-lg cursor-pointer transition-[background-color,color] duration-150 ${
+                surfaceTone === 'dark'
+                  ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                  : 'text-ios-secondary hover:text-ios-ink'
+              }`}
+            >
+              <Moon className="w-3 h-3" aria-hidden="true" />
+            </button>
+          </div>
           {device === 'desktop' && (
             <span className="text-[11px] tabular-nums hidden sm:inline">
               {currentCornerMeta.badge}
             </span>
           )}
-          <button
-            type="button"
-            onClick={() => setMinimized((v) => !v)}
-            className="px-2 py-1 rounded-lg border border-ios-sep bg-ios-surface text-[11px] font-medium text-ios-ink hover:bg-ios-fill-secondary cursor-pointer"
+          <div
+            role="group"
+            aria-label="Mode tampilan floating tab"
+            className="inline-flex rounded-xl bg-ios-fill p-0.5 text-[11px]"
           >
-            {minimized ? 'Mode Penuh' : 'Mode Ringkas'}
-          </button>
+            <button
+              type="button"
+              onClick={() => setPreviewMode('card')}
+              className={`px-2 py-1 rounded-lg font-medium cursor-pointer transition-[background-color,color] duration-150 ${
+                previewMode === 'card'
+                  ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                  : 'text-ios-secondary hover:text-ios-ink'
+              }`}
+            >
+              Kartu
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreviewMode('pill')}
+              className={`px-2 py-1 rounded-lg font-medium cursor-pointer transition-[background-color,color] duration-150 ${
+                previewMode === 'pill'
+                  ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                  : 'text-ios-secondary hover:text-ios-ink'
+              }`}
+            >
+              Pill
+            </button>
+            {device === 'desktop' && (
+              <button
+                type="button"
+                onClick={() => setPreviewMode('edge-tab')}
+                className={`px-2 py-1 rounded-lg font-medium cursor-pointer transition-[background-color,color] duration-150 ${
+                  previewMode === 'edge-tab'
+                    ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                    : 'text-ios-secondary hover:text-ios-ink'
+                }`}
+              >
+                Tepi
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -284,38 +361,111 @@ export function MissionBarPreview({
 
       {/* Dot-Grid Stage */}
       <div
-        className={`utest-dot-grid flex min-h-[250px] ${
+        className={`flex min-h-[250px] transition-colors duration-200 ${
+          surfaceTone === 'dark' ? 'bg-zinc-950' : 'utest-dot-grid'
+        } ${
           device === 'mobile'
             ? mobileDock === 'top'
               ? 'items-start justify-center pt-0 px-3 pb-6'
               : 'items-end justify-center pt-6 px-3 pb-0'
-            : `p-4 ${desktopAlignClass}`
+            : previewMode === 'edge-tab'
+              ? corner.endsWith('left')
+                ? 'items-center justify-start py-4 pr-4 pl-0'
+                : 'items-center justify-end py-4 pl-4 pr-0'
+              : `p-4 ${desktopAlignClass}`
         }`}
       >
-        {minimized ? (
+        {previewMode === 'edge-tab' && device === 'desktop' ? (
           <div
-            className={`bg-white border border-zinc-300 text-zinc-900 rounded-full shadow-sm pl-2.5 pr-1.5 py-1.5 flex items-center gap-1.5 min-h-[40px] ${
-              device === 'mobile' ? 'w-full max-w-[320px] my-2' : 'max-w-[360px] w-full'
+            className={`w-[42px] py-2.5 px-1.5 border flex flex-col items-center gap-2 shadow-lg transition-transform duration-150 cursor-pointer ${
+              corner.endsWith('left')
+                ? 'border-l-0 rounded-r-2xl hover:translate-x-1'
+                : 'border-r-0 rounded-l-2xl hover:-translate-x-1'
+            } ${
+              surfaceTone === 'dark'
+                ? 'bg-zinc-900/90 border-white/15 text-zinc-100'
+                : 'bg-white/95 border-zinc-200 text-zinc-900'
+            }`}
+            onClick={() => setPreviewMode('card')}
+            title="Klik untuk membuka panel"
+          >
+            <GripVertical className="w-3 h-3 opacity-60" aria-hidden="true" />
+            <span className="w-2 h-2 rounded-full bg-emerald-500 ring-4 ring-emerald-500/20" />
+            <span className="text-[10.5px] font-bold tabular-nums">
+              T{orderIndex}/{Math.max(1, totalMissions)}
+            </span>
+            {cfg.checkpoints.length > 0 && (
+              <div className="flex flex-col gap-1" aria-hidden="true">
+                {cfg.checkpoints.map((cp) => (
+                  <span
+                    key={cp.id}
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      surfaceTone === 'dark' ? 'bg-zinc-700' : 'bg-zinc-300'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+            {corner.endsWith('left') ? (
+              <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+            ) : (
+              <ChevronLeft className="w-3.5 h-3.5 opacity-70" />
+            )}
+          </div>
+        ) : previewMode === 'pill' ? (
+          <div
+            className={`border rounded-full pl-2.5 pr-1.5 py-1.5 flex items-center gap-1.5 min-h-[40px] shadow-sm ${
+              device === 'mobile' ? 'w-full max-w-[320px] my-2' : 'max-w-[390px] w-full'
+            } ${
+              surfaceTone === 'dark'
+                ? 'bg-zinc-900/90 border-white/15 text-zinc-100'
+                : 'bg-white/95 border-zinc-300 text-zinc-900'
             }`}
           >
-            <GripVertical className="w-3.5 h-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
+            <GripVertical className="w-3.5 h-3.5 opacity-50 shrink-0" aria-hidden="true" />
             <button
               type="button"
-              onClick={() => setMinimized(false)}
+              onClick={() => setPreviewMode('card')}
               title={compactInstr}
               className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
             >
-              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-900 text-white tabular-nums shrink-0">
+              <span
+                className={`text-[11px] font-semibold px-2 py-0.5 rounded-full tabular-nums shrink-0 ${
+                  surfaceTone === 'dark' ? 'bg-white text-zinc-900' : 'bg-zinc-900 text-white'
+                }`}
+              >
                 Task {orderIndex}/{Math.max(1, totalMissions)}
               </span>
-              <span className="text-xs font-medium text-zinc-900 truncate">{compactInstr}</span>
+              <span className="text-xs font-medium truncate">{compactInstr}</span>
             </button>
+            {cfg.checkpoints.length > 0 && (
+              <div className="flex items-center gap-1 shrink-0" aria-hidden="true">
+                {cfg.checkpoints.map((cp) => (
+                  <span
+                    key={cp.id}
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      surfaceTone === 'dark' ? 'bg-zinc-700' : 'bg-zinc-300'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
             <div className="flex items-center gap-1 shrink-0">
+              <span
+                title="Tandai kendala"
+                className={`w-7 h-7 rounded-full border flex items-center justify-center ${
+                  surfaceTone === 'dark'
+                    ? 'bg-zinc-800 border-white/15 text-zinc-300'
+                    : 'bg-white border-zinc-200 text-zinc-600'
+                }`}
+              >
+                <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+              </span>
               {showHintButton && (
                 <button
                   type="button"
                   onClick={() => {
-                    setMinimized(false);
+                    setPreviewMode('card');
                     setHintOpen(true);
                   }}
                   title="Petunjuk"
@@ -323,10 +473,31 @@ export function MissionBarPreview({
                   className={`w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer ${
                     hintOpen
                       ? 'bg-amber-50 border-amber-300 text-amber-800'
-                      : 'bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+                      : surfaceTone === 'dark'
+                        ? 'bg-zinc-800 border-white/15 text-zinc-300'
+                        : 'bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-50'
                   }`}
                 >
                   <Lightbulb className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {device === 'desktop' && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode('edge-tab')}
+                  title="Sematkan ke tepi layar"
+                  aria-label="Sematkan ke tepi layar"
+                  className={`w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer ${
+                    surfaceTone === 'dark'
+                      ? 'bg-zinc-800 border-white/15 text-zinc-300'
+                      : 'bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+                  }`}
+                >
+                  {corner.endsWith('left') ? (
+                    <PanelLeft className="w-3.5 h-3.5" />
+                  ) : (
+                    <PanelRight className="w-3.5 h-3.5" />
+                  )}
                 </button>
               )}
               {device === 'mobile' && (
@@ -335,7 +506,11 @@ export function MissionBarPreview({
                   onClick={() => setMobileDock((d) => (d === 'bottom' ? 'top' : 'bottom'))}
                   title={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
                   aria-label={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
-                  className="w-7 h-7 rounded-full border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 flex items-center justify-center cursor-pointer"
+                  className={`w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer ${
+                    surfaceTone === 'dark'
+                      ? 'bg-zinc-800 border-white/15 text-zinc-300'
+                      : 'bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+                  }`}
                 >
                   {mobileDock === 'bottom' ? (
                     <ArrowUp className="w-3.5 h-3.5" />
@@ -346,10 +521,14 @@ export function MissionBarPreview({
               )}
               <button
                 type="button"
-                onClick={() => setMinimized(false)}
+                onClick={() => setPreviewMode('card')}
                 title="Buka detail tugas"
                 aria-label="Buka detail tugas"
-                className="w-7 h-7 rounded-full border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 flex items-center justify-center cursor-pointer"
+                className={`w-7 h-7 rounded-full border flex items-center justify-center cursor-pointer ${
+                  surfaceTone === 'dark'
+                    ? 'bg-zinc-800 border-white/15 text-zinc-300'
+                    : 'bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+                }`}
               >
                 {nearTop ? (
                   <ChevronDown className="w-3.5 h-3.5" />
@@ -361,7 +540,11 @@ export function MissionBarPreview({
           </div>
         ) : (
         <div
-          className={`w-full bg-white border border-zinc-200 text-zinc-900 shadow-[0_8px_24px_rgba(0,0,0,0.08)] overflow-hidden ${
+          className={`w-full border shadow-[0_12px_32px_rgba(0,0,0,0.14)] overflow-hidden transition-colors duration-200 ${
+            surfaceTone === 'dark'
+              ? 'bg-zinc-900/92 border-white/15 text-zinc-100'
+              : 'bg-white/95 border-zinc-200 text-zinc-900'
+          } ${
             device === 'mobile'
               ? mobileDock === 'top'
                 ? 'max-w-[320px] rounded-b-2xl border-t-0'
@@ -370,34 +553,69 @@ export function MissionBarPreview({
           }`}
         >
           {/* Header */}
-          <div className="px-3.5 py-2.5 border-b border-zinc-200 flex items-center justify-between gap-2 bg-white">
+          <div
+            className={`px-3.5 py-2.5 border-b flex items-center justify-between gap-2 ${
+              surfaceTone === 'dark' ? 'border-white/10' : 'border-zinc-200'
+            }`}
+          >
             <div className="flex items-center gap-1.5 min-w-0">
-              <GripVertical className="w-3.5 h-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
-              <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-zinc-900 text-white tabular-nums shrink-0">
+              <GripVertical className="w-3.5 h-3.5 opacity-50 shrink-0" aria-hidden="true" />
+              <span
+                className={`text-[11px] font-semibold px-1.5 py-0.5 rounded tabular-nums shrink-0 ${
+                  surfaceTone === 'dark' ? 'bg-white text-zinc-900' : 'bg-zinc-900 text-white'
+                }`}
+              >
                 Task {orderIndex}/{Math.max(1, totalMissions)}
               </span>
-              <span className="text-xs font-medium text-zinc-800 truncate">
+              <span className="text-xs font-medium truncate">
                 {title || 'Judul Task'}
               </span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
               {device === 'desktop' ? (
-                <button
-                  type="button"
-                  onClick={() => setCorner(nextCorner)}
-                  title={nextCornerMeta.nextLabel}
-                  aria-label={nextCornerMeta.nextLabel}
-                  className="p-1 rounded border border-zinc-200 hover:bg-zinc-50 text-zinc-500 cursor-pointer"
-                >
-                  <NextCornerIcon className="w-3.5 h-3.5" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setCorner(nextCorner)}
+                    title={nextCornerMeta.nextLabel}
+                    aria-label={nextCornerMeta.nextLabel}
+                    className={`p-1 rounded border cursor-pointer ${
+                      surfaceTone === 'dark'
+                        ? 'border-white/15 text-zinc-300 hover:bg-zinc-800'
+                        : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50'
+                    }`}
+                  >
+                    <NextCornerIcon className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode('edge-tab')}
+                    title="Sematkan ke tepi layar"
+                    aria-label="Sematkan ke tepi layar"
+                    className={`p-1 rounded border cursor-pointer ${
+                      surfaceTone === 'dark'
+                        ? 'border-white/15 text-zinc-300 hover:bg-zinc-800'
+                        : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50'
+                    }`}
+                  >
+                    {corner.endsWith('left') ? (
+                      <PanelLeft className="w-3.5 h-3.5" />
+                    ) : (
+                      <PanelRight className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </>
               ) : (
                 <button
                   type="button"
                   onClick={() => setMobileDock((d) => (d === 'bottom' ? 'top' : 'bottom'))}
                   title={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
                   aria-label={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
-                  className="p-1 rounded border border-zinc-200 hover:bg-zinc-50 text-zinc-500 cursor-pointer"
+                  className={`p-1 rounded border cursor-pointer ${
+                    surfaceTone === 'dark'
+                      ? 'border-white/15 text-zinc-300 hover:bg-zinc-800'
+                      : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50'
+                  }`}
                 >
                   {mobileDock === 'bottom' ? (
                     <ArrowUp className="w-3.5 h-3.5" />
@@ -408,10 +626,14 @@ export function MissionBarPreview({
               )}
               <button
                 type="button"
-                onClick={() => setMinimized(true)}
+                onClick={() => setPreviewMode('pill')}
                 title="Ringkaskan"
                 aria-label="Ringkaskan panel"
-                className="p-1 rounded border border-zinc-200 hover:bg-zinc-50 text-zinc-500 cursor-pointer"
+                className={`p-1 rounded border cursor-pointer ${
+                  surfaceTone === 'dark'
+                    ? 'border-white/15 text-zinc-300 hover:bg-zinc-800'
+                    : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50'
+                }`}
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
@@ -420,15 +642,29 @@ export function MissionBarPreview({
 
           {/* Konteks Awal (Default Terbuka) */}
           {contextText.trim() !== '' && (
-            <div className="bg-[#F8FAFC] border-b border-zinc-200 border-l-[3px] border-l-zinc-400 px-3.5 py-2">
+            <div
+              className={`border-b border-l-[3px] px-3.5 py-2 ${
+                surfaceTone === 'dark'
+                  ? 'bg-zinc-800/75 border-white/10 border-l-zinc-500'
+                  : 'bg-[#F8FAFC] border-zinc-200 border-l-zinc-400'
+              }`}
+            >
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                <span
+                  className={`text-[11px] font-semibold uppercase tracking-wider ${
+                    surfaceTone === 'dark' ? 'text-zinc-400' : 'text-zinc-500'
+                  }`}
+                >
                   Konteks Awal
                 </span>
                 <button
                   type="button"
                   onClick={() => setCtxOpen((v) => !v)}
-                  className="inline-flex items-center gap-0.5 text-[11px] text-zinc-500 hover:text-zinc-800 cursor-pointer"
+                  className={`inline-flex items-center gap-0.5 text-[11px] cursor-pointer ${
+                    surfaceTone === 'dark'
+                      ? 'text-zinc-400 hover:text-zinc-200'
+                      : 'text-zinc-500 hover:text-zinc-800'
+                  }`}
                 >
                   {ctxOpen ? (
                     <>
@@ -442,7 +678,11 @@ export function MissionBarPreview({
                 </button>
               </div>
               {ctxOpen && (
-                <div className="mt-1 text-xs text-zinc-600 leading-relaxed">
+                <div
+                  className={`mt-1 text-xs leading-relaxed ${
+                    surfaceTone === 'dark' ? 'text-zinc-300' : 'text-zinc-600'
+                  }`}
+                >
                   <RichPreviewText
                     text={contextText}
                     onCopy={(v) => onCopyDemo?.(`Teks disalin: ${v}`)}
@@ -454,7 +694,7 @@ export function MissionBarPreview({
 
           {/* Instruksi Utama */}
           <div className="px-3.5 py-3 space-y-2.5">
-            <div className="text-sm font-medium text-zinc-900 leading-snug">
+            <div className="text-sm font-medium leading-snug">
               {instruction ? (
                 <RichPreviewText
                   text={instruction}
@@ -515,9 +755,22 @@ export function MissionBarPreview({
                 </button>
               )}
 
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border ${
+                  surfaceTone === 'dark'
+                    ? 'bg-zinc-800 text-zinc-200 border-white/15'
+                    : 'bg-white text-zinc-700 border-zinc-200'
+                }`}
+              >
+                <Pin className="w-3.5 h-3.5" />
+                Tandai
+              </span>
+
               <button
                 type="button"
-                className="ml-auto text-xs text-zinc-500 hover:text-zinc-800 cursor-default"
+                className={`ml-auto text-xs cursor-default ${
+                  surfaceTone === 'dark' ? 'text-zinc-400' : 'text-zinc-500 hover:text-zinc-800'
+                }`}
               >
                 Lewati
               </button>

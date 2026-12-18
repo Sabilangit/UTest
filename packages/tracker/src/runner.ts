@@ -9,7 +9,9 @@ import { BeaconQueue } from './modules/beacon-queue.js';
 import { ClickTracker } from './modules/click-tracker.js';
 import {
   ElementVisibilityWatcher,
+  findClickableElementByText,
   findElementByText,
+  findNavElementForUrl,
   isElementVisible,
   isVisibleTextMatch,
   matchesClickText,
@@ -503,7 +505,7 @@ async function fetchWithRetry(
     if (cfg.checkpoints.length === 0) return false;
     const currentFullUrl = getCurrentFullUrl();
     const currentRouteUrl = getCurrentRouteUrl();
-    let changed = false;
+    const newlyCompleted: MissionCheckpoint[] = [];
 
     if (cfg.checkpointOrder === 'strict') {
       const nextCp = cfg.checkpoints.find((cp) => !mState.completedCheckpoints.includes(cp.id));
@@ -512,23 +514,32 @@ async function fetchWithRetry(
         isCheckpointMatched(nextCp, currentFullUrl, currentRouteUrl, clickedTarget, changedInput)
       ) {
         mState.completedCheckpoints.push(nextCp.id);
-        changed = true;
+        newlyCompleted.push(nextCp);
       }
     } else {
       for (const cp of cfg.checkpoints) {
         if (mState.completedCheckpoints.includes(cp.id)) continue;
         if (isCheckpointMatched(cp, currentFullUrl, currentRouteUrl, clickedTarget, changedInput)) {
           mState.completedCheckpoints.push(cp.id);
-          changed = true;
+          newlyCompleted.push(cp);
         }
       }
     }
 
-    if (changed) {
+    if (newlyCompleted.length > 0) {
       saveMissionState();
       ui.setCompletedCheckpoints(mState.completedCheckpoints);
+      const doneCount = cfg.checkpoints.filter((cp) =>
+        mState.completedCheckpoints.includes(cp.id),
+      ).length;
+      const lastCp = newlyCompleted[newlyCompleted.length - 1];
+      ui.pulseActivity(
+        `Langkah ${doneCount}/${cfg.checkpoints.length}: ${lastCp.label}`,
+        'success',
+      );
+      return true;
     }
-    return changed;
+    return false;
   };
 
   const areRequiredCheckpointsDone = (): boolean => {
@@ -726,7 +737,93 @@ async function fetchWithRetry(
       ) => Promise<void>)
     | null = null;
 
+  const collectElementsBySelectors = (raw: string, out: Element[]) => {
+    for (const sel of splitTargetAlternatives(raw)) {
+      try {
+        document.querySelectorAll(sel).forEach((el) => {
+          if (
+            !el.closest('#utest-root, #utest-picker-root') &&
+            isElementVisible(el) &&
+            !out.includes(el)
+          ) {
+            out.push(el);
+          }
+        });
+      } catch {
+        // ignore invalid selector
+      }
+    }
+  };
+
+  const getActiveTargetElements = (): Element[] => {
+    const out: Element[] = [];
+    const cfg = normalizeGuardrailConfig(activeMission.guardrailConfig);
+    const nextCp = cfg.checkpoints.find(
+      (cp) => !mState.completedCheckpoints.includes(cp.id) && cp.value.trim(),
+    );
+    if (nextCp) {
+      if (
+        nextCp.type === 'element_click' ||
+        nextCp.type === 'element_visible' ||
+        nextCp.type === 'input_filled'
+      ) {
+        collectElementsBySelectors(nextCp.value, out);
+      } else if (nextCp.type === 'click_text') {
+        const el = findClickableElementByText(nextCp.value.trim());
+        if (el) out.push(el);
+      } else if (nextCp.type === 'url_contains') {
+        const el = findNavElementForUrl(nextCp.value.trim());
+        if (el) out.push(el);
+      }
+    }
+
+    const val = activeMission.successValue.trim();
+    if (val) {
+      if (
+        activeMission.successType === 'element_click' ||
+        activeMission.successType === 'element_visible'
+      ) {
+        collectElementsBySelectors(val, out);
+      } else if (activeMission.successType === 'click_text') {
+        const el = findClickableElementByText(val);
+        if (el && !out.includes(el)) out.push(el);
+      } else if (
+        activeMission.successType === 'url_contains' ||
+        activeMission.successType === 'url_exact'
+      ) {
+        const el = findNavElementForUrl(val);
+        if (el && !out.includes(el)) out.push(el);
+      }
+    }
+    return out;
+  };
+
   ui = new MissionBarUI(config.isPreview, config.demoAccount, {
+    getTargetElements: getActiveTargetElements,
+    onPinMoment: ({ note, chip, timestampMs }) => {
+      if (config.isPreview) return;
+      const body = JSON.stringify({
+        sessionToken,
+        missionId: activeMission.id,
+        note,
+        chip,
+        pageUrl: getCurrentRouteUrl(),
+        timestampMs,
+      });
+      nativeFetch(`${apiOrigin}/api/public/sessions/pin-note`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        keepalive: true,
+      }).catch(() => {
+        if (typeof navigator.sendBeacon === 'function') {
+          navigator.sendBeacon(
+            `${apiOrigin}/api/public/sessions/pin-note`,
+            new Blob([body], { type: 'text/plain' }),
+          );
+        }
+      });
+    },
     onHintOpened: (source) => {
       sendHintEvent(source);
     },

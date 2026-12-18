@@ -422,6 +422,15 @@ export const STUDY_TEMPLATES: Record<
 export const DEFAULT_CONSENT_TEXT =
   'Saya menyetujui aktivitas klik, navigasi, dan masukan saya direkam untuk keperluan evaluasi usability. Input sensitif seperti kata sandi disamarkan secara otomatis.';
 
+export const PARTICIPANT_PIN_TAG_PREFIX = 'Pin Responden' as const;
+
+export const PARTICIPANT_PIN_CHIPS = [
+  'Tombol tidak jelas',
+  'Bingung langkahnya',
+  'Teks sulit dipahami',
+  'Ada error / bug',
+] as const;
+
 export const DEFAULT_POST_TASK_FEEDBACK_TAGS = [
   'Tombol sulit ditemukan',
   'Teks membingungkan',
