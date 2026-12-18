@@ -19,7 +19,7 @@ export function ErrorState({
   return (
     <div
       role="alert"
-      className={`bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] text-center flex flex-col items-center gap-2.5 ${
+      className={`bg-ios-surface border border-ios-sep rounded-xl shadow-[var(--ios-shadow-card)] text-center flex flex-col items-center gap-2.5 ${
         compact ? 'py-7 px-4' : 'py-12 px-6'
       }`}
     >

@@ -305,6 +305,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
             <button
               type="button"
               onClick={() => setShareOpen(true)}
+              aria-label="Bagikan studi"
               className={buttonClasses({ variant: 'secondary', size: 'sm' })}
             >
               <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -312,6 +313,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
             </button>
             <Link
               to={`/studies/${studyId}/edit`}
+              aria-label="Edit studi"
               className={buttonClasses({ variant: 'secondary', size: 'sm' })}
             >
               <Pencil className="w-3.5 h-3.5" aria-hidden="true" />

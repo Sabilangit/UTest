@@ -670,7 +670,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
 
   if (isError) {
     return (
-      <div className="min-h-dvh bg-zinc-50">
+      <div className="min-h-dvh bg-ios-bg">
         <AppHeader
           user={user}
           breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: 'Editor' }]}
@@ -688,7 +688,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
 
   if (isLoading || !studyDraft) {
     return (
-      <div className="min-h-dvh bg-zinc-50">
+      <div className="min-h-dvh bg-ios-bg">
         <AppHeader
           user={user}
           breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: 'Editor' }]}

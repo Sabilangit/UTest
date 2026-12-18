@@ -10,11 +10,13 @@
     p { margin: 0 0 12px; color: #52525b; line-height: 1.4; }
     label { display: block; font-size: 11px; font-weight: 500; color: #3f3f46; margin-bottom: 4px; }
     input { width: 100%; padding: 8px 10px; border: 1px solid #e4e4e7; border-radius: 6px; font-size: 12px; margin-bottom: 10px; font-family: ui-monospace, monospace; }
-    input:focus { outline: none; border-color: #18181b; }
+    input:focus-visible { outline: 2px solid #18181b; outline-offset: 2px; border-color: #18181b; }
     .row { display: flex; gap: 8px; }
     button { flex: 1; padding: 9px 12px; border-radius: 6px; font-size: 12px; font-weight: 500; cursor: pointer; border: 1px solid #e4e4e7; background: #fff; color: #18181b; }
     button.primary { background: #18181b; color: #fff; border-color: #18181b; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button:focus-visible { outline: 2px solid #18181b; outline-offset: 2px; }
+    @media (max-width: 360px) { body { padding: 12px; } .row { flex-direction: column; } }
     .status { margin-top: 12px; padding: 8px 10px; border-radius: 6px; border: 1px solid #e4e4e7; background: #f4f4f5; color: #3f3f46; font-size: 11.5px; display: none; }
     .status.show { display: block; }
     .status.ok { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }

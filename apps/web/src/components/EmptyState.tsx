@@ -19,7 +19,7 @@ export function EmptyState({
   return (
     <div
       role="status"
-      className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] py-12 px-6 text-center flex flex-col items-center gap-2.5"
+      className="bg-ios-surface border border-ios-sep rounded-xl shadow-[var(--ios-shadow-card)] py-12 px-6 text-center flex flex-col items-center gap-2.5"
     >
       <Icon className="w-7 h-7 text-ios-secondary" strokeWidth={1.75} aria-hidden="true" />
       <p className="text-sm font-medium text-ios-ink">{message}</p>

@@ -54,7 +54,7 @@ export function BuilderHeader({
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           </Link>
-          <h1 className="text-base font-semibold text-ios-ink tracking-tight truncate max-w-[160px] sm:max-w-xs">
+          <h1 className="text-base font-semibold text-ios-ink tracking-tight truncate max-w-[min(42vw,280px)] sm:max-w-xs">
             {title}
           </h1>
           {badgeLabel && (
@@ -77,7 +77,7 @@ export function BuilderHeader({
             <Play className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="hidden xs:inline sm:inline">Preview</span>
           </Button>
-          <Button variant="secondary" size="sm" onClick={onOpenShare}>
+          <Button variant="secondary" size="sm" onClick={onOpenShare} aria-label="Bagikan studi">
             <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">Bagikan</span>
           </Button>

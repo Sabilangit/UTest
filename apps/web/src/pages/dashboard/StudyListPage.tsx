@@ -287,7 +287,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Cari judul atau URL..."
                   aria-label="Cari studi"
-                  className="w-full pl-8 pr-8 py-2 text-xs bg-ios-fill text-ios-ink placeholder:text-ios-secondary/75 border border-transparent focus:bg-ios-surface focus:border-ios-sep-strong rounded-xl focus:outline-none transition-[background-color,border-color] duration-150"
+                  className="w-full pl-8 pr-8 py-2.5 text-sm bg-ios-fill text-ios-ink placeholder:text-ios-secondary border border-transparent focus:bg-ios-surface focus:border-ios-sep-strong rounded-xl focus:outline-none transition-[background-color,border-color] duration-150"
                 />
                 {searchQuery && (
                   <button
@@ -439,7 +439,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
             </Button>
           </div>
         ) : viewMode === 'table' ? (
-          <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
+                  <div className="bg-ios-surface border border-ios-sep rounded-xl shadow-[var(--ios-shadow-card)] overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left border-collapse">
                 <thead className="bg-ios-fill-secondary border-b border-ios-sep text-ios-secondary">
