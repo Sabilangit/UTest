@@ -19,16 +19,16 @@ export function ErrorState({
   return (
     <div
       role="alert"
-      className={`bg-white border border-zinc-200 rounded-lg text-center flex flex-col items-center gap-2.5 ${
+      className={`bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] text-center flex flex-col items-center gap-2.5 ${
         compact ? 'py-7 px-4' : 'py-12 px-6'
       }`}
     >
-      <div className="w-9 h-9 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600">
+      <div className="w-9 h-9 rounded-full bg-rose-50 border border-rose-200 dark:bg-rose-500/15 dark:border-rose-500/30 flex items-center justify-center text-rose-700 dark:text-rose-300">
         <AlertCircle className="w-4 h-4" aria-hidden="true" />
       </div>
       <div className="space-y-1 max-w-md">
-        <h2 className="text-sm font-semibold text-zinc-900">{title}</h2>
-        <p className="text-xs text-zinc-500 leading-relaxed">{message}</p>
+        <h2 className="text-sm font-semibold text-ios-ink">{title}</h2>
+        <p className="text-xs text-ios-secondary leading-relaxed">{message}</p>
       </div>
       {onRetry && (
         <Button variant="secondary" size="sm" onClick={onRetry} className="mt-1">

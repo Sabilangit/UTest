@@ -26,18 +26,18 @@ export function SurveyStepSection({
     <div className="max-w-3xl space-y-4">
       <Card className="p-5 flex items-center justify-between gap-4">
         <div>
-          <label htmlFor={susSwitchId} className="text-sm font-semibold text-zinc-900 cursor-pointer">
+          <label htmlFor={susSwitchId} className="text-sm font-semibold text-ios-ink cursor-pointer">
             Kuesioner SUS (10 Butir Baku)
           </label>
-          <p className="text-xs text-zinc-500 mt-0.5">
-            Otomatis menghitung skor 0–100, Grade, dan Acceptability.
+          <p className="text-xs text-ios-secondary mt-0.5">
+            Otomatis menghitung skor 0-100, Grade, dan Acceptability.
           </p>
         </div>
         <Switch id={susSwitchId} checked={enableSus} onCheckedChange={onToggleSus} />
       </Card>
 
       <CollapsibleSection title="Daftar 10 Pernyataan SUS" badge="Standar Brooke">
-        <ol className="space-y-2 text-xs text-zinc-700 list-decimal list-inside">
+        <ol className="space-y-2 text-xs text-ios-ink list-decimal list-inside">
           {SUS_QUESTIONS_ID.map((q) => (
             <li key={q.code}>
               <span className="font-medium">{q.code}:</span> {q.text}
@@ -53,7 +53,10 @@ export function SurveyStepSection({
       >
         <div className="space-y-3">
           {questionsDraft.map((q, idx) => (
-            <div key={idx} className="border border-zinc-200 rounded-md p-3 space-y-2 text-xs">
+            <div
+              key={idx}
+              className="border border-ios-sep bg-ios-fill-secondary rounded-xl p-3 space-y-2 text-xs"
+            >
               <div className="flex items-center gap-2">
                 <Select
                   controlSize="sm"
@@ -69,10 +72,10 @@ export function SurveyStepSection({
                   }}
                 >
                   <option value="open_text">Esai Singkat</option>
-                  <option value="scale_5">Skala 1–5</option>
+                  <option value="scale_5">Skala 1-5</option>
                   <option value="multiple_choice">Pilihan Ganda</option>
                 </Select>
-                <label className="inline-flex items-center gap-1.5 text-zinc-600 cursor-pointer">
+                <label className="inline-flex items-center gap-1.5 text-ios-ink cursor-pointer">
                   <input
                     type="checkbox"
                     checked={q.isRequired}
@@ -88,7 +91,7 @@ export function SurveyStepSection({
                   type="button"
                   aria-label={`Hapus pertanyaan ${idx + 1}`}
                   onClick={() => onChangeQuestions(questionsDraft.filter((_, i) => i !== idx))}
-                  className="ml-auto p-1 text-zinc-500 hover:text-rose-700 cursor-pointer"
+                  className="ml-auto p-1 text-ios-secondary hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
@@ -123,7 +126,6 @@ export function SurveyStepSection({
                     onChangeQuestions(next);
                   }}
                   placeholder="Pilihan (pisahkan dengan koma, mis. Mudah, Cukup, Sulit)"
-                  className="bg-zinc-50"
                 />
               )}
             </div>

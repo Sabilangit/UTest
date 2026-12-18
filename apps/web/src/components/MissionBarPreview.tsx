@@ -70,7 +70,7 @@ function renderPreviewInline(tokens: RichInlineToken[], keyPrefix: string, onCop
         className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-zinc-100 border border-zinc-300 font-mono text-[11px] text-zinc-900 hover:bg-zinc-200 cursor-pointer"
       >
         {tok.value}
-        <Copy className="w-2.5 h-2.5 text-zinc-500" />
+        <Copy className="w-2.5 h-2.5 text-zinc-500" aria-hidden="true" />
       </button>
     );
   });
@@ -195,18 +195,18 @@ export function MissionBarPreview({
   };
 
   return (
-    <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
+    <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
       {/* Preview Toolbar */}
-      <div className="px-3.5 py-2.5 border-b border-zinc-200 bg-zinc-50/70 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
+      <div className="px-3.5 py-2.5 border-b border-ios-sep bg-ios-fill-secondary flex flex-wrap items-center justify-between gap-2 text-xs text-ios-secondary">
         <div className="flex items-center gap-2">
-          <span className="font-medium text-zinc-800">Live Preview</span>
+          <span className="font-semibold text-ios-ink">Live Preview</span>
           {cfg.showBriefingBeforeStart && (
-            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-700">
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-ios-fill text-ios-ink">
               Briefing
             </span>
           )}
           {cfg.checkpoints.length > 0 && !cfg.showCheckpointsInBar && (
-            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-zinc-200 text-zinc-700 tabular-nums">
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-ios-fill text-ios-ink tabular-nums">
               {cfg.checkpoints.length} langkah
             </span>
           )}
@@ -216,29 +216,33 @@ export function MissionBarPreview({
           <div
             role="group"
             aria-label="Mode tampilan preview"
-            className="inline-flex rounded border border-zinc-200 bg-white p-0.5"
+            className="inline-flex rounded-xl bg-ios-fill p-0.5"
           >
             <button
               type="button"
               aria-label="Tampilan Desktop"
               aria-pressed={device === 'desktop'}
               onClick={() => setDevice('desktop')}
-              className={`p-1 rounded cursor-pointer transition-colors ${
-                device === 'desktop' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:text-zinc-800'
+              className={`p-1.5 rounded-lg cursor-pointer transition-[background-color,color] duration-150 ${
+                device === 'desktop'
+                  ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                  : 'text-ios-secondary hover:text-ios-ink'
               }`}
             >
-              <Monitor className="w-3 h-3" />
+              <Monitor className="w-3 h-3" aria-hidden="true" />
             </button>
             <button
               type="button"
               aria-label="Tampilan Mobile"
               aria-pressed={device === 'mobile'}
               onClick={() => setDevice('mobile')}
-              className={`p-1 rounded cursor-pointer transition-colors ${
-                device === 'mobile' ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:text-zinc-800'
+              className={`p-1.5 rounded-lg cursor-pointer transition-[background-color,color] duration-150 ${
+                device === 'mobile'
+                  ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                  : 'text-ios-secondary hover:text-ios-ink'
               }`}
             >
-              <Smartphone className="w-3 h-3" />
+              <Smartphone className="w-3 h-3" aria-hidden="true" />
             </button>
           </div>
           {device === 'desktop' && (
@@ -249,28 +253,38 @@ export function MissionBarPreview({
           <button
             type="button"
             onClick={() => setMinimized((v) => !v)}
-            className="px-1.5 py-0.5 rounded border border-zinc-200 bg-white text-[11px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+            className="px-2 py-1 rounded-lg border border-ios-sep bg-ios-surface text-[11px] font-medium text-ios-ink hover:bg-ios-fill-secondary cursor-pointer"
           >
             {minimized ? 'Mode Penuh' : 'Mode Ringkas'}
           </button>
         </div>
       </div>
 
-      {/* Browser Frame Chrome */}
-      <div className="border-b border-zinc-200 bg-white px-3 py-1.5 flex items-center gap-2">
-        <div className="flex items-center gap-1" aria-hidden="true">
-          <span className="w-2 h-2 rounded-full bg-zinc-300" />
-          <span className="w-2 h-2 rounded-full bg-zinc-300" />
-          <span className="w-2 h-2 rounded-full bg-zinc-300" />
+      {/* Browser / Device Frame Chrome */}
+      {device === 'desktop' ? (
+        <div className="border-b border-ios-sep bg-ios-surface px-3 py-1.5 flex items-center gap-2">
+          <div className="flex items-center gap-1" aria-hidden="true">
+            <span className="w-2 h-2 rounded-full bg-zinc-300 dark:bg-zinc-600" />
+            <span className="w-2 h-2 rounded-full bg-zinc-300 dark:bg-zinc-600" />
+            <span className="w-2 h-2 rounded-full bg-zinc-300 dark:bg-zinc-600" />
+          </div>
+          <div className="flex-1 min-w-0 px-2.5 py-0.5 rounded-lg bg-ios-fill-secondary border border-ios-sep text-[11px] font-mono text-ios-secondary truncate">
+            {startUrl || '/'}
+          </div>
         </div>
-        <div className="flex-1 min-w-0 px-2 py-0.5 rounded bg-zinc-50 border border-zinc-200/80 text-[11px] font-mono text-zinc-500 truncate">
-          {startUrl || '/'}
+      ) : (
+        <div className="border-b border-ios-sep bg-ios-surface px-3 py-1.5 flex items-center justify-between text-[11px] text-ios-secondary tabular-nums">
+          <span className="font-semibold text-ios-ink">09:41</span>
+          <span className="px-2.5 py-0.5 rounded-full bg-ios-fill-secondary font-mono truncate max-w-[190px]">
+            {startUrl || '/'}
+          </span>
+          <span className="text-[11px]">iPhone</span>
         </div>
-      </div>
+      )}
 
       {/* Dot-Grid Stage */}
       <div
-        className={`utest-dot-grid flex min-h-[240px] ${
+        className={`utest-dot-grid flex min-h-[250px] ${
           device === 'mobile'
             ? mobileDock === 'top'
               ? 'items-start justify-center pt-0 px-3 pb-6'
@@ -347,12 +361,12 @@ export function MissionBarPreview({
           </div>
         ) : (
         <div
-          className={`w-full bg-white border border-zinc-200 text-zinc-900 shadow-sm overflow-hidden ${
+          className={`w-full bg-white border border-zinc-200 text-zinc-900 shadow-[0_8px_24px_rgba(0,0,0,0.08)] overflow-hidden ${
             device === 'mobile'
               ? mobileDock === 'top'
-                ? 'max-w-[320px] rounded-b-xl border-t-0'
-                : 'max-w-[320px] rounded-t-xl border-b-0'
-              : 'max-w-[360px] rounded-lg'
+                ? 'max-w-[320px] rounded-b-2xl border-t-0'
+                : 'max-w-[320px] rounded-t-2xl border-b-0'
+              : 'max-w-[360px] rounded-[20px]'
           }`}
         >
           {/* Header */}
@@ -542,8 +556,8 @@ export function MissionBarPreview({
                       </>
                     ) : (
                       <>
-                        {demoAccountEmail || '—'}
-                        <Copy className="w-3 h-3 text-zinc-500" />
+                        {demoAccountEmail || '-'}
+                        <Copy className="w-3 h-3 text-zinc-500" aria-hidden="true" />
                       </>
                     )}
                   </button>
@@ -564,8 +578,8 @@ export function MissionBarPreview({
                       </>
                     ) : (
                       <>
-                        {demoAccountPassword || '—'}
-                        <Copy className="w-3 h-3 text-zinc-500" />
+                        {demoAccountPassword || '-'}
+                        <Copy className="w-3 h-3 text-zinc-500" aria-hidden="true" />
                       </>
                     )}
                   </button>

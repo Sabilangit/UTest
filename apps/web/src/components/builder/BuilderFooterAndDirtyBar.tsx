@@ -22,7 +22,7 @@ export function BuilderFooterAndDirtyBar({
 }: BuilderFooterAndDirtyBarProps) {
   return (
     <>
-      <div className="mt-8 pt-4 border-t border-zinc-200 flex items-center justify-between">
+      <div className="mt-8 pt-4 border-t border-ios-sep flex items-center justify-between">
         <div>
           {step > 1 && (
             <Button
@@ -55,12 +55,12 @@ export function BuilderFooterAndDirtyBar({
         <div
           role="region"
           aria-label="Perubahan belum disimpan"
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] sm:w-auto justify-between bg-zinc-900/95 backdrop-blur-sm border border-zinc-800 text-white rounded-lg px-4 py-2.5 flex items-center gap-4 text-xs shadow-lg utest-scale-in"
+          className="ios-dirty-bar fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] sm:w-auto justify-between bg-zinc-900 dark:bg-zinc-100 border border-zinc-800 dark:border-zinc-200 text-white dark:text-zinc-900 rounded-2xl px-4 py-2.5 flex items-center gap-4 text-xs shadow-[var(--ios-shadow-sheet)]"
         >
           <div className="flex items-center gap-2">
-            <span>Ada perubahan belum disimpan</span>
+            <span className="font-medium">Ada perubahan belum disimpan</span>
             {showShortcutHint && (
-              <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[11px] font-mono bg-zinc-800 text-zinc-300 border border-zinc-700 rounded">
+              <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[11px] font-mono bg-zinc-800 dark:bg-zinc-200 text-zinc-200 dark:text-zinc-800 border border-zinc-700 dark:border-zinc-300 rounded-md">
                 Ctrl+S
               </kbd>
             )}
@@ -69,7 +69,7 @@ export function BuilderFooterAndDirtyBar({
             <button
               type="button"
               onClick={onDiscard}
-              className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
+              className="px-3 py-1.5 rounded-xl bg-zinc-800 dark:bg-zinc-200 hover:bg-zinc-700 dark:hover:bg-zinc-300 text-zinc-100 dark:text-zinc-900 utest-pressable cursor-pointer"
             >
               Batal
             </button>
@@ -77,7 +77,7 @@ export function BuilderFooterAndDirtyBar({
               type="button"
               onClick={onSave}
               disabled={saving}
-              className="px-3 py-1 rounded bg-white text-zinc-900 font-medium hover:bg-zinc-100 disabled:opacity-50 cursor-pointer"
+              className="px-3.5 py-1.5 rounded-xl bg-white dark:bg-zinc-900 text-zinc-900 dark:text-white font-semibold hover:opacity-90 disabled:opacity-50 utest-pressable cursor-pointer"
             >
               {saving ? 'Menyimpan...' : 'Simpan'}
             </button>

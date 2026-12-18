@@ -122,12 +122,12 @@ export function SessionsReplayTab({
   }
 
   return (
-    <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
-      <div className="px-4 py-3 border-b border-zinc-200 space-y-2.5">
+    <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
+      <div className="px-4 py-3.5 border-b border-ios-sep space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-zinc-900">
+          <h2 className="text-sm font-semibold text-ios-ink">
             Daftar Sesi Responden
-            <span className="ml-1.5 text-xs font-normal text-zinc-500 tabular-nums">
+            <span className="ml-1.5 text-xs font-normal text-ios-secondary tabular-nums">
               ({filteredSessions.length}
               {filteredSessions.length !== sessions.length ? ` / ${sessions.length}` : ''})
             </span>
@@ -153,7 +153,7 @@ export function SessionsReplayTab({
             <button
               type="button"
               onClick={() => onRequestDelete({ mode: 'all', count: sessions.length })}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-xl border border-rose-200 dark:border-rose-500/30 bg-ios-surface text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 cursor-pointer utest-pressable"
             >
               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               Reset Semua
@@ -164,7 +164,7 @@ export function SessionsReplayTab({
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[180px] max-w-xs">
             <Search
-              className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="w-3.5 h-3.5 text-ios-secondary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
             />
             <input
@@ -173,10 +173,10 @@ export function SessionsReplayTab({
               onChange={(e) => setSessionSearch(e.target.value)}
               placeholder="Cari R1 atau nama..."
               aria-label="Cari responden"
-              className="w-full pl-8 pr-2.5 py-1 text-xs bg-zinc-50 border border-zinc-200 rounded-md focus:bg-white focus:outline-none focus:border-zinc-900"
+              className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-ios-fill text-ios-ink placeholder:text-ios-secondary/75 border border-transparent rounded-xl focus:bg-ios-surface focus:outline-none focus:border-ios-sep-strong"
             />
           </div>
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-ios-fill p-1">
             {(
               [
                 { id: 'all', label: 'Semua' },
@@ -191,10 +191,10 @@ export function SessionsReplayTab({
                 type="button"
                 aria-pressed={sessionQuickFilter === f.id}
                 onClick={() => setSessionQuickFilter(f.id)}
-                className={`px-2.5 py-1 text-[11px] font-medium rounded border cursor-pointer ${
+                className={`px-2.5 py-1 text-[11px] font-medium rounded-[9px] cursor-pointer transition-[background-color,color] duration-150 ${
                   sessionQuickFilter === f.id
-                    ? 'bg-zinc-900 text-white border-zinc-900'
-                    : 'bg-white text-zinc-600 border-zinc-200 hover:bg-zinc-50'
+                    ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                    : 'text-ios-secondary hover:text-ios-ink'
                 }`}
               >
                 {f.label}
@@ -206,7 +206,7 @@ export function SessionsReplayTab({
 
       <div className="overflow-x-auto">
         <table className="w-full text-xs text-left border-collapse">
-          <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
+          <thead className="bg-ios-fill-secondary text-ios-secondary border-b border-ios-sep">
             <tr>
               <th className="w-9 px-3 py-2.5">
                 <input
@@ -227,10 +227,10 @@ export function SessionsReplayTab({
               <th className="px-4 py-2.5 font-medium text-right">Aksi</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-zinc-100 tabular-nums">
+          <tbody className="divide-y divide-ios-sep tabular-nums">
             {filteredSessions.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-6 text-center text-zinc-500">
+                <td colSpan={8} className="px-4 py-6 text-center text-ios-secondary">
                   Tidak ada sesi responden yang cocok dengan filter.
                 </td>
               </tr>
@@ -239,16 +239,18 @@ export function SessionsReplayTab({
                 const isSelected = validSelectedIds.includes(s.id);
                 const susPill =
                   s.susScore === null
-                    ? 'text-zinc-500'
+                    ? 'text-ios-secondary'
                     : s.susScore >= 68
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full font-medium'
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30 px-2 py-0.5 rounded-full font-medium'
                       : s.susScore >= 50
-                        ? 'bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full font-medium'
-                        : 'bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 rounded-full font-medium';
+                        ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 px-2 py-0.5 rounded-full font-medium'
+                        : 'bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30 px-2 py-0.5 rounded-full font-medium';
                 return (
                   <tr
                     key={s.id}
-                    className={isSelected ? 'bg-zinc-50' : 'hover:bg-zinc-50/70'}
+                    className={
+                      isSelected ? 'bg-ios-fill-secondary' : 'hover:bg-ios-fill-secondary'
+                    }
                   >
                     <td className="w-9 px-3 py-2.5">
                       <input
@@ -259,10 +261,10 @@ export function SessionsReplayTab({
                         className="cursor-pointer align-middle"
                       />
                     </td>
-                    <td className="px-4 py-2.5 font-semibold text-zinc-900">
+                    <td className="px-4 py-2.5 font-semibold text-ios-ink">
                       {s.participantCode}
                     </td>
-                    <td className="px-4 py-2.5 text-zinc-700">{s.participantName}</td>
+                    <td className="px-4 py-2.5 text-ios-ink">{s.participantName}</td>
                     <td className="px-4 py-2.5">
                       <ViewportBadge bucket={s.viewportBucket} />
                     </td>
@@ -271,16 +273,16 @@ export function SessionsReplayTab({
                     </td>
                     <td className="px-4 py-2.5">
                       {(s.issueCount ?? 0) > 0 ? (
-                        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30">
                           {s.issueCount} isu
                         </span>
                       ) : (
-                        <span className="text-zinc-500">—</span>
+                        <span className="text-ios-secondary">-</span>
                       )}
                     </td>
                     <td className="px-4 py-2.5">
                       <span className={susPill}>
-                        {s.susScore !== null ? s.susScore.toFixed(1) : '—'}
+                        {s.susScore !== null ? s.susScore.toFixed(1) : '-'}
                       </span>
                     </td>
                     <td className="px-4 py-2.5 text-right space-x-2 whitespace-nowrap">
@@ -301,7 +303,7 @@ export function SessionsReplayTab({
                             participantName: s.participantName,
                           })
                         }
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-zinc-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-ios-sep text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" aria-hidden="true" />
                         Hapus

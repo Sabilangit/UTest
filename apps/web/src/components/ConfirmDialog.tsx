@@ -26,8 +26,8 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   return (
     <Modal open={open} title={title} onClose={onCancel} maxWidthClass="max-w-sm">
-      <p className="text-sm text-zinc-600 leading-relaxed">{message}</p>
-      <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100">
+      <p className="text-sm text-ios-secondary leading-relaxed">{message}</p>
+      <div className="flex items-center justify-end gap-2 pt-3 border-t border-ios-sep">
         <Button variant="secondary" size="sm" onClick={onCancel} disabled={loading}>
           {cancelLabel}
         </Button>

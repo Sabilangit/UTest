@@ -1,7 +1,8 @@
 import { validateMissionConfig } from '@utest/shared';
-import { CheckCircle2, AlertTriangle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import type { StudyDetail } from '../api/client.js';
 import { Modal } from './Modal.js';
+import { Button } from './ui/index.js';
 
 interface PreFlightModalProps {
   open: boolean;
@@ -97,37 +98,40 @@ export function PreFlightModal({
         {checks.map((item) => (
           <li key={item.label} className="flex items-center gap-2.5">
             {item.ok ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+              <CheckCircle2
+                className="w-4 h-4 text-emerald-700 dark:text-emerald-300 shrink-0"
+                aria-hidden="true"
+              />
             ) : (
               <AlertTriangle
+                aria-hidden="true"
                 className={`w-4 h-4 shrink-0 ${
-                  item.required ? 'text-rose-700' : 'text-amber-600'
+                  item.required
+                    ? 'text-rose-700 dark:text-rose-300'
+                    : 'text-amber-600 dark:text-amber-300'
                 }`}
               />
             )}
-            <span className={item.ok ? 'text-zinc-800' : 'text-zinc-600'}>
+            <span className={item.ok ? 'text-ios-ink' : 'text-ios-secondary'}>
               {item.label}
             </span>
           </li>
         ))}
       </ul>
 
-      <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100">
-        <button
-          type="button"
-          onClick={onClose}
-          className="px-3.5 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-        >
+      <div className="flex items-center justify-end gap-2 pt-3 border-t border-ios-sep">
+        <Button variant="secondary" size="sm" onClick={onClose}>
           Batal
-        </button>
-        <button
-          type="button"
-          disabled={!canPublish || publishing}
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={!canPublish}
+          loading={publishing}
           onClick={onPublish}
-          className="px-4 py-2 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
         >
           {publishing ? 'Memproses...' : 'Publish'}
-        </button>
+        </Button>
       </div>
     </Modal>
   );

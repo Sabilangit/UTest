@@ -5,18 +5,22 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'destructive' | 
 export type ButtonSize = 'xs' | 'sm' | 'md' | 'icon';
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  primary: 'bg-zinc-900 text-white hover:bg-zinc-800 border border-zinc-900',
-  secondary: 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900',
-  ghost: 'bg-transparent text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 border border-transparent',
+  primary:
+    'bg-ios-primary text-ios-primary-fg hover:bg-ios-primary-hover border border-transparent',
+  secondary:
+    'border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill-secondary',
+  ghost:
+    'bg-transparent text-ios-secondary hover:bg-ios-fill-secondary hover:text-ios-ink border border-transparent',
   destructive: 'bg-rose-600 text-white hover:bg-rose-700 border border-rose-600',
-  preview: 'border border-zinc-200 bg-white text-violet-700 hover:bg-violet-50',
+  preview:
+    'border border-ios-sep bg-ios-surface text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-500/15',
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  xs: 'px-2.5 py-1 text-xs rounded-md',
-  sm: 'px-3 py-1.5 text-xs rounded-md',
-  md: 'px-3.5 py-2 text-xs sm:text-sm rounded-md',
-  icon: 'p-1.5 rounded-md',
+  xs: 'px-2.5 py-1 text-xs rounded-lg',
+  sm: 'px-3 py-1.5 text-xs rounded-xl',
+  md: 'px-3.5 py-2 text-xs sm:text-sm rounded-xl',
+  icon: 'p-1.5 rounded-xl ios-touch-target',
 };
 
 export function buttonClasses({
@@ -29,7 +33,7 @@ export function buttonClasses({
   className?: string;
 } = {}): string {
   return [
-    'inline-flex items-center justify-center gap-1.5 font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 disabled:pointer-events-none utest-pressable',
+    'inline-flex items-center justify-center gap-1.5 font-medium whitespace-nowrap transition-[background-color,border-color,color,opacity,transform] duration-150 disabled:opacity-45 disabled:cursor-not-allowed utest-pressable',
     VARIANT_CLASSES[variant],
     SIZE_CLASSES[size],
     className,

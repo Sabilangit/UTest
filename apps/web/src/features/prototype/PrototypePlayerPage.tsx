@@ -913,7 +913,7 @@ export function PrototypePlayerPage() {
     setOverlayScreenId(null);
     setCurrentScreenId(targetScreenId);
 
-    if (transitionType === 'dissolve') setTransitionClass('utest-fade-in');
+    if (transitionType === 'dissolve') setTransitionClass('utest-dissolve');
     else setTransitionClass('');
 
     // Check Off-Path Screen Guard
@@ -1100,8 +1100,8 @@ export function PrototypePlayerPage() {
 
   if (isLoading || !config) {
     return (
-      <div className="min-h-dvh bg-zinc-50 flex items-center justify-center p-4">
-        <div className="w-72 h-[520px] rounded-2xl bg-zinc-200/70 animate-pulse" />
+      <div className="min-h-dvh bg-ios-bg flex items-center justify-center p-4">
+        <div className="w-72 h-[520px] rounded-2xl bg-ios-fill animate-pulse" />
       </div>
     );
   }
@@ -1189,7 +1189,7 @@ export function PrototypePlayerPage() {
                     onClick={(e) => handleHotspotClick(e, hs)}
                     className={`w-full h-full cursor-pointer bg-transparent focus-visible:outline-2 focus-visible:outline-zinc-900 ${
                       isSpotlit
-                        ? 'ring-4 ring-amber-400/80 bg-amber-300/20 rounded animate-pulse'
+                        ? 'ring-4 ring-amber-400/80 bg-amber-300/20 rounded utest-ring-notice'
                         : ''
                     }`}
                   />
@@ -1206,12 +1206,12 @@ export function PrototypePlayerPage() {
                       </span>
                       {calloutBelow ? (
                         <ArrowUp
-                          className="w-4 h-4 text-amber-500 drop-shadow animate-bounce"
+                          className="w-4 h-4 text-amber-500 drop-shadow utest-nudge-down"
                           aria-hidden="true"
                         />
                       ) : (
                         <ArrowDown
-                          className="w-4 h-4 text-amber-500 drop-shadow animate-bounce"
+                          className="w-4 h-4 text-amber-500 drop-shadow utest-nudge-up"
                           aria-hidden="true"
                         />
                       )}
@@ -1225,7 +1225,7 @@ export function PrototypePlayerPage() {
               <span
                 key={missRipple.key}
                 aria-hidden="true"
-                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 border-zinc-900/40 animate-ping"
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 border-zinc-900/40 utest-ripple-once"
                 style={{ left: `${missRipple.x}%`, top: `${missRipple.y}%` }}
               />
             )}
@@ -1378,23 +1378,23 @@ export function PrototypePlayerPage() {
               <button
                 type="button"
                 onClick={() => setCoachmarkVisible(false)}
-                className="mb-2 mx-3 sm:mx-0 w-[calc(100%-24px)] sm:w-full bg-zinc-900 text-white text-[11px] font-medium px-3 py-1.5 rounded-lg shadow-md flex items-center justify-between gap-2 cursor-pointer utest-fade-in"
+                className="mb-2 mx-3 sm:mx-0 w-[calc(100%-24px)] sm:w-full bg-ios-primary text-ios-primary-fg text-[11px] font-medium px-3 py-1.5 rounded-xl shadow-[var(--ios-shadow-sheet)] flex items-center justify-between gap-2 cursor-pointer utest-pressable"
               >
                 <span>Geser atau ringkaskan panel jika menutupi layar</span>
-                <span aria-hidden="true" className="text-zinc-400">×</span>
+                <span aria-hidden="true" className="opacity-70">×</span>
               </button>
             )}
 
             {minimized ? (
               <div
                 onPointerDown={(e) => startFloatingDrag(e, { isCompact: true })}
-                className={`bg-white text-zinc-900 border rounded-full pl-2.5 pr-1.5 py-1.5 flex items-center gap-1.5 min-h-[40px] touch-none select-none ${
+                className={`bg-ios-surface/95 backdrop-blur-md text-ios-ink border rounded-full pl-2.5 pr-1.5 py-1.5 flex items-center gap-1.5 min-h-[40px] touch-none select-none ${
                   isDragging
-                    ? 'cursor-grabbing border-zinc-400 shadow-2xl'
-                    : 'cursor-grab border-zinc-300 shadow-lg'
+                    ? 'cursor-grabbing border-ios-sep-strong shadow-2xl'
+                    : 'cursor-grab border-ios-sep shadow-[var(--ios-shadow-sheet)]'
                 }`}
               >
-                <GripVertical className="w-3.5 h-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
+                <GripVertical className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
                 <button
                   type="button"
                   title={compactInstr}
@@ -1407,10 +1407,10 @@ export function PrototypePlayerPage() {
                   }}
                   className="flex items-center gap-1.5 min-w-0 flex-1 min-h-[28px] text-left cursor-inherit"
                 >
-                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-zinc-900 text-white tabular-nums shrink-0">
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-ios-primary text-ios-primary-fg tabular-nums shrink-0">
                     Task {missionIdx + 1}/{config.missions.length}
                   </span>
-                  <span className="text-xs font-medium text-zinc-900 truncate">
+                  <span className="text-xs font-medium text-ios-ink truncate">
                     {compactInstr}
                   </span>
                 </button>
@@ -1424,10 +1424,10 @@ export function PrototypePlayerPage() {
                         setMinimized(false);
                         if (!hintOpen) recordHintOpened('manual');
                       }}
-                      className={`w-9 h-9 sm:w-7 sm:h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors ${
+                      className={`w-9 h-9 sm:w-7 sm:h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors utest-pressable ${
                         hintOpen
-                          ? 'bg-amber-50 border-amber-300 text-amber-800'
-                          : 'bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900'
+                          ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200'
+                          : 'bg-ios-surface border-ios-sep text-ios-secondary hover:bg-ios-fill hover:text-ios-ink'
                       }`}
                     >
                       <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1443,7 +1443,7 @@ export function PrototypePlayerPage() {
                       setMobileCompactY(null);
                       sessionStorage.setItem(PROTO_MOBILE_DOCK_STORAGE_KEY, next);
                     }}
-                    className="sm:hidden w-9 h-9 rounded-full border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 flex items-center justify-center cursor-pointer"
+                    className="sm:hidden w-9 h-9 rounded-full border border-ios-sep bg-ios-surface text-ios-secondary hover:bg-ios-fill hover:text-ios-ink flex items-center justify-center cursor-pointer utest-pressable"
                   >
                     {mobileDock === 'bottom' ? (
                       <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1456,7 +1456,7 @@ export function PrototypePlayerPage() {
                     title="Buka detail tugas"
                     aria-label="Buka detail tugas"
                     onClick={() => setMinimized(false)}
-                    className="w-9 h-9 sm:w-7 sm:h-7 rounded-full border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 flex items-center justify-center cursor-pointer"
+                    className="w-9 h-9 sm:w-7 sm:h-7 rounded-full border border-ios-sep bg-ios-surface text-ios-secondary hover:bg-ios-fill hover:text-ios-ink flex items-center justify-center cursor-pointer utest-pressable"
                   >
                     {nearTop ? (
                       <ChevronDown className="w-3.5 h-3.5" />
@@ -1468,18 +1468,18 @@ export function PrototypePlayerPage() {
               </div>
             ) : (
               <div
-                className={`bg-white border overflow-hidden max-sm:max-h-[40dvh] max-sm:overflow-y-auto ${
+                className={`bg-ios-surface/95 backdrop-blur-md text-ios-ink border overflow-hidden max-sm:max-h-[40dvh] max-sm:overflow-y-auto ${
                   mobileDock === 'top'
-                    ? 'max-sm:rounded-b-xl max-sm:border-t-0'
-                    : 'max-sm:rounded-t-xl max-sm:border-b-0'
-                } sm:rounded-xl ${
+                    ? 'max-sm:rounded-b-[20px] max-sm:border-t-0'
+                    : 'max-sm:rounded-t-[20px] max-sm:border-b-0'
+                } sm:rounded-[20px] ${
                   isDragging
-                    ? 'border-zinc-400 shadow-2xl'
-                    : 'border-zinc-200 shadow-lg'
+                    ? 'border-ios-sep-strong shadow-2xl'
+                    : 'border-ios-sep shadow-[var(--ios-shadow-sheet)]'
                 }`}
               >
                 {config.isPreview && (
-                  <div className="bg-violet-50 border-b border-violet-200 px-3 py-1.5 flex items-center justify-between text-[11px] font-semibold text-violet-700">
+                  <div className="bg-violet-50 dark:bg-violet-950/50 border-b border-violet-200 dark:border-violet-800/60 px-3 py-1.5 flex items-center justify-between text-[11px] font-semibold text-violet-700 dark:text-violet-300">
                     <span>MODE PREVIEW</span>
                     <div className="flex items-center gap-2">
                       <button
@@ -1501,9 +1501,9 @@ export function PrototypePlayerPage() {
                   </div>
                 )}
 
-                <div className="h-[3px] bg-zinc-100">
+                <div className="h-[3px] bg-ios-fill">
                   <div
-                    className="h-full bg-zinc-900 transition-all"
+                    className="h-full bg-ios-primary transition-[width] duration-200"
                     style={{
                       width: `${((missionIdx + 1) / Math.max(1, config.missions.length)) * 100}%`,
                     }}
@@ -1522,16 +1522,16 @@ export function PrototypePlayerPage() {
                     sessionStorage.setItem(PROTO_DOCK_STORAGE_KEY, 'bottom-right');
                     sessionStorage.removeItem(PROTO_POS_STORAGE_KEY);
                   }}
-                  className={`px-3 py-2.5 border-b border-zinc-200 flex items-center justify-between gap-2 touch-none select-none ${
+                  className={`px-3 py-2.5 border-b border-ios-sep flex items-center justify-between gap-2 touch-none select-none ${
                     isDragging ? 'cursor-grabbing' : 'cursor-grab'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <GripVertical className="w-3.5 h-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
-                    <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-zinc-900 text-white tabular-nums shrink-0">
+                    <GripVertical className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
+                    <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-ios-primary text-ios-primary-fg tabular-nums shrink-0">
                       Task {missionIdx + 1}/{config.missions.length}
                     </span>
-                    <span className="text-xs font-semibold text-zinc-900 truncate">
+                    <span className="text-xs font-semibold text-ios-ink truncate">
                       {activeMission.title}
                     </span>
                   </div>
@@ -1547,7 +1547,7 @@ export function PrototypePlayerPage() {
                         }}
                         title="Kembali ke Screen Awal"
                         aria-label="Kembali ke Screen Awal"
-                        className="min-w-[36px] min-h-[36px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+                        className="min-w-[36px] min-h-[36px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center rounded-lg border border-ios-sep text-ios-secondary hover:bg-ios-fill hover:text-ios-ink cursor-pointer utest-pressable"
                       >
                         <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
@@ -1565,7 +1565,7 @@ export function PrototypePlayerPage() {
                       }}
                       title={nextCornerLabel}
                       aria-label={nextCornerLabel}
-                      className="hidden sm:inline-flex min-w-[28px] min-h-[28px] items-center justify-center rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+                      className="hidden sm:inline-flex min-w-[28px] min-h-[28px] items-center justify-center rounded-lg border border-ios-sep text-ios-secondary hover:bg-ios-fill hover:text-ios-ink cursor-pointer utest-pressable"
                     >
                       <NextCornerIcon className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
@@ -1580,7 +1580,7 @@ export function PrototypePlayerPage() {
                       }}
                       title={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
                       aria-label={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
-                      className="sm:hidden min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 cursor-pointer"
+                      className="sm:hidden min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg border border-ios-sep text-ios-secondary hover:bg-ios-fill hover:text-ios-ink cursor-pointer utest-pressable"
                     >
                       {mobileDock === 'bottom' ? (
                         <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1596,7 +1596,7 @@ export function PrototypePlayerPage() {
                       }}
                       title="Ringkaskan"
                       aria-label="Ringkaskan panel"
-                      className="min-w-[36px] min-h-[36px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center rounded border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+                      className="min-w-[36px] min-h-[36px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center rounded-lg border border-ios-sep text-ios-secondary hover:bg-ios-fill hover:text-ios-ink cursor-pointer utest-pressable"
                     >
                       <Minus className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
@@ -1605,15 +1605,15 @@ export function PrototypePlayerPage() {
 
                 {/* Konteks Awal (Default Terbuka) */}
                 {activeMission.contextText.trim() !== '' && (
-                  <div className="bg-[#F8FAFC] border-b border-zinc-200 border-l-[3px] border-l-zinc-400 px-3 py-2">
+                  <div className="bg-[#F8FAFC] dark:bg-zinc-900/70 border-b border-ios-sep border-l-[3px] border-l-zinc-400 dark:border-l-zinc-500 px-3 py-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-ios-secondary">
                         Konteks Awal
                       </span>
                       <button
                         type="button"
                         onClick={() => setCtxOpen((v) => !v)}
-                        className="inline-flex items-center gap-0.5 text-[11px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                        className="inline-flex items-center gap-0.5 text-[11px] text-ios-secondary hover:text-ios-ink cursor-pointer"
                       >
                         {ctxOpen ? (
                           <>
@@ -1627,7 +1627,7 @@ export function PrototypePlayerPage() {
                       </button>
                     </div>
                     {ctxOpen && (
-                      <div className="mt-1 text-xs text-zinc-600 leading-relaxed">
+                      <div className="mt-1 text-xs text-ios-secondary leading-relaxed">
                         <RichProtoText text={activeMission.contextText} keyPrefix="proto-ctx" />
                       </div>
                     )}
@@ -1636,18 +1636,18 @@ export function PrototypePlayerPage() {
 
                 <div className="p-3 space-y-2.5">
                   {successBanner ? (
-                    <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold">
+                    <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
                       <Check className="w-4 h-4 shrink-0" />
                       <span>Task selesai!</span>
                     </div>
                   ) : (
-                    <div className="text-[13px] font-medium text-zinc-900 leading-snug">
+                    <div className="text-[13px] font-medium text-ios-ink leading-snug">
                       <RichProtoText text={activeMission.instruction} keyPrefix="proto-instr" />
                     </div>
                   )}
 
                   {offPathVisible && lastValidScreenId && (
-                    <div className="bg-amber-50 border border-amber-200 rounded-md px-2.5 py-2 flex items-center justify-between gap-2 text-xs text-amber-900">
+                    <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
                       <span>Anda keluar dari jalur utama.</span>
                       <button
                         type="button"
@@ -1655,7 +1655,7 @@ export function PrototypePlayerPage() {
                           setCurrentScreenId(lastValidScreenId);
                           setOffPathVisible(false);
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-zinc-900 text-white text-[11px] font-medium cursor-pointer shrink-0"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-ios-primary text-ios-primary-fg text-[11px] font-medium cursor-pointer shrink-0 utest-pressable"
                       >
                         <CornerUpLeft className="w-3 h-3" />
                         Kembali
@@ -1668,7 +1668,7 @@ export function PrototypePlayerPage() {
                       <button
                         type="button"
                         onClick={() => triggerTaskFinish('success')}
-                        className="min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-md text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
+                        className="min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-xl text-xs font-medium bg-ios-primary text-ios-primary-fg hover:bg-ios-primary-hover cursor-pointer utest-pressable"
                       >
                         Selesai
                       </button>
@@ -1684,10 +1684,10 @@ export function PrototypePlayerPage() {
                             setSpotlightHotspotId(null);
                           }
                         }}
-                        className={`min-h-[38px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border cursor-pointer ${
+                        className={`min-h-[38px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium border cursor-pointer utest-pressable ${
                           hintOpen
-                            ? 'bg-amber-50 text-amber-800 border-amber-200'
-                            : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+                            ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-700'
+                            : 'bg-ios-surface text-ios-ink border-ios-sep hover:bg-ios-fill'
                         }`}
                       >
                         <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1699,7 +1699,7 @@ export function PrototypePlayerPage() {
                       <button
                         type="button"
                         onClick={() => setDemoOpen((v) => !v)}
-                        className="min-h-[38px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                        className="min-h-[38px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill cursor-pointer utest-pressable"
                       >
                         <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
                         {config.demoAccount.label || 'Akun Demo'}
@@ -1723,8 +1723,8 @@ export function PrototypePlayerPage() {
                       }}
                       className={`ml-auto min-h-[38px] sm:min-h-0 px-1.5 text-xs cursor-pointer ${
                         skipConfirm
-                          ? 'text-rose-700 font-semibold'
-                          : 'text-zinc-500 hover:text-zinc-900'
+                          ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                          : 'text-ios-secondary hover:text-ios-ink'
                       }`}
                     >
                       {skipConfirm ? 'Yakin lewati?' : 'Lewati'}
@@ -1732,18 +1732,18 @@ export function PrototypePlayerPage() {
                   </div>
 
                   {hintOpen && (
-                    <div className="bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-xs text-amber-900">
+                    <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
                       {activeMission.hintText || 'Perhatikan tombol utama pada layar ini.'}
                     </div>
                   )}
 
                   {demoOpen && config.demoAccount.enabled && (
-                    <div className="bg-zinc-50 border border-zinc-200 rounded-md px-3 py-2 text-xs space-y-1.5">
+                    <div className="bg-ios-fill-secondary border border-ios-sep rounded-xl px-3 py-2 text-xs space-y-1.5">
                       {config.demoAccount.note && (
-                        <div className="text-[11px] text-zinc-500">{config.demoAccount.note}</div>
+                        <div className="text-[11px] text-ios-secondary">{config.demoAccount.note}</div>
                       )}
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-zinc-500">Email</span>
+                        <span className="text-ios-secondary">Email</span>
                         <button
                           type="button"
                           onClick={async () => {
@@ -1751,17 +1751,17 @@ export function PrototypePlayerPage() {
                             setCopiedDemoField('email');
                             window.setTimeout(() => setCopiedDemoField(null), 1500);
                           }}
-                          className={`px-2 py-0.5 rounded border font-mono text-[11px] cursor-pointer ${
+                          className={`px-2 py-0.5 rounded-lg border font-mono text-[11px] cursor-pointer ${
                             copiedDemoField === 'email'
-                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                              : 'bg-white border-zinc-200 text-zinc-800 hover:bg-zinc-100'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-ios-surface border-ios-sep text-ios-ink hover:bg-ios-fill'
                           }`}
                         >
                           {copiedDemoField === 'email' ? '✓ Tersalin' : config.demoAccount.email}
                         </button>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-zinc-500">Password</span>
+                        <span className="text-ios-secondary">Password</span>
                         <button
                           type="button"
                           onClick={async () => {
@@ -1769,10 +1769,10 @@ export function PrototypePlayerPage() {
                             setCopiedDemoField('pass');
                             window.setTimeout(() => setCopiedDemoField(null), 1500);
                           }}
-                          className={`px-2 py-0.5 rounded border font-mono text-[11px] cursor-pointer ${
+                          className={`px-2 py-0.5 rounded-lg border font-mono text-[11px] cursor-pointer ${
                             copiedDemoField === 'pass'
-                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                              : 'bg-white border-zinc-200 text-zinc-800 hover:bg-zinc-100'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-ios-surface border-ios-sep text-ios-ink hover:bg-ios-fill'
                           }`}
                         >
                           {copiedDemoField === 'pass' ? '✓ Tersalin' : config.demoAccount.password}
@@ -1789,10 +1789,10 @@ export function PrototypePlayerPage() {
               <button
                 type="button"
                 onClick={() => setCoachmarkVisible(false)}
-                className="mt-2 mx-3 sm:mx-0 w-[calc(100%-24px)] sm:w-full bg-zinc-900 text-white text-[11px] font-medium px-3 py-1.5 rounded-lg shadow-md flex items-center justify-between gap-2 cursor-pointer utest-fade-in"
+                className="mt-2 mx-3 sm:mx-0 w-[calc(100%-24px)] sm:w-full bg-ios-primary text-ios-primary-fg text-[11px] font-medium px-3 py-1.5 rounded-xl shadow-[var(--ios-shadow-sheet)] flex items-center justify-between gap-2 cursor-pointer utest-pressable"
               >
                 <span>Geser atau ringkaskan panel jika menutupi layar</span>
-                <span aria-hidden="true" className="text-zinc-400">×</span>
+                <span aria-hidden="true" className="opacity-70">×</span>
               </button>
             )}
           </aside>

@@ -5,6 +5,7 @@ import { apiFetch } from '../api/client.js';
 import { copyTableToClipboard } from '../utils/copyTable.js';
 import { HintSourceBadge, MissionStatusBadge, SeqScoreBadge } from './StatusBadge.js';
 import { useToast } from './ToastProvider.js';
+import { Button, buttonClasses } from './ui/index.js';
 
 export interface TaskTableData {
   missionId: string;
@@ -102,7 +103,7 @@ export function TaskReportTables({
 
   if (tasks.length === 0) {
     return (
-      <div className="bg-white border border-zinc-200 rounded-lg p-6 text-sm text-zinc-500 text-center">
+      <div className="bg-ios-surface border border-ios-sep rounded-2xl p-6 text-sm text-ios-secondary text-center shadow-[var(--ios-shadow-card)]">
         Belum ada task pada studi ini.
       </div>
     );
@@ -141,12 +142,12 @@ export function TaskReportTables({
 
   const renderSortIcon = (key: SortKey) => {
     if (sortKey !== key) {
-      return <ArrowUpDown className="w-3 h-3 text-zinc-400" aria-hidden="true" />;
+      return <ArrowUpDown className="w-3 h-3 text-ios-secondary" aria-hidden="true" />;
     }
     return sortDir === 'asc' ? (
-      <ArrowUp className="w-3 h-3 text-zinc-900" aria-hidden="true" />
+      <ArrowUp className="w-3 h-3 text-ios-ink" aria-hidden="true" />
     ) : (
-      <ArrowDown className="w-3 h-3 text-zinc-900" aria-hidden="true" />
+      <ArrowDown className="w-3 h-3 text-ios-ink" aria-hidden="true" />
     );
   };
 
@@ -188,19 +189,19 @@ export function TaskReportTables({
               type="button"
               aria-pressed={active}
               onClick={() => setSelectedIdx(idx)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border cursor-pointer transition-colors utest-pressable ${
                 active
-                  ? 'bg-zinc-900 text-white border-zinc-900'
-                  : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+                  ? 'bg-ios-primary text-ios-primary-fg border-transparent'
+                  : 'bg-ios-surface text-ios-ink border-ios-sep hover:bg-ios-fill-secondary'
               }`}
             >
               <span>Task {t.orderIndex}</span>
               {issues > 0 && (
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] tabular-nums ${
+                  className={`px-1.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${
                     active
                       ? 'bg-amber-400 text-zinc-950'
-                      : 'bg-amber-50 text-amber-700 border border-amber-200'
+                      : 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
                   }`}
                 >
                   {issues} isu
@@ -211,21 +212,45 @@ export function TaskReportTables({
         })}
       </div>
 
-      {/* 6-stat Issue Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+      {/* Hairline 6-stat Issue Summary Bar */}
+      <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-ios-sep">
         {[
-          { label: 'Sukses Murni', val: task.issueSummary.unassistedSuccessCount, cls: 'text-emerald-700' },
-          { label: 'Hint Manual', val: task.issueSummary.manualHintCount, cls: 'text-amber-700' },
-          { label: 'Auto-Hint', val: task.issueSummary.autoHintCount, cls: 'text-amber-700' },
-          { label: 'Salah Klik/Nyasar', val: task.issueSummary.wrongOrOffPathCount, cls: 'text-rose-700' },
-          { label: 'Rage/Dead Click', val: task.issueSummary.rageOrDeadCount, cls: 'text-rose-700' },
-          { label: 'Gagal', val: task.issueSummary.failedCount, cls: 'text-rose-700' },
+          {
+            label: 'Sukses Murni',
+            val: task.issueSummary.unassistedSuccessCount,
+            cls: 'text-emerald-700 dark:text-emerald-300',
+          },
+          {
+            label: 'Hint Manual',
+            val: task.issueSummary.manualHintCount,
+            cls: 'text-amber-800 dark:text-amber-300',
+          },
+          {
+            label: 'Auto-Hint',
+            val: task.issueSummary.autoHintCount,
+            cls: 'text-amber-800 dark:text-amber-300',
+          },
+          {
+            label: 'Salah Klik/Nyasar',
+            val: task.issueSummary.wrongOrOffPathCount,
+            cls: 'text-rose-700 dark:text-rose-300',
+          },
+          {
+            label: 'Rage/Dead Click',
+            val: task.issueSummary.rageOrDeadCount,
+            cls: 'text-rose-700 dark:text-rose-300',
+          },
+          {
+            label: 'Gagal',
+            val: task.issueSummary.failedCount,
+            cls: 'text-rose-700 dark:text-rose-300',
+          },
         ].map((s) => (
-          <div key={s.label} className="bg-white border border-zinc-200 rounded-lg px-3 py-2.5">
-            <div className="text-[11px] text-zinc-500">{s.label}</div>
+          <div key={s.label} className="px-3.5 py-3">
+            <div className="text-[11px] text-ios-secondary">{s.label}</div>
             <div
               className={`text-lg font-semibold tabular-nums mt-0.5 ${
-                s.val > 0 ? s.cls : 'text-zinc-400'
+                s.val > 0 ? s.cls : 'text-ios-secondary'
               }`}
             >
               {s.val}
@@ -235,17 +260,27 @@ export function TaskReportTables({
       </div>
 
       {/* Quantitative Table */}
-      <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
-        <div className="px-4 py-3 border-b border-zinc-200 flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-zinc-900">
-            Tabel Kuantitatif — Task {task.orderIndex}: {task.title}
+      <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
+        <div className="px-4 py-3 border-b border-ios-sep flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-ios-ink">
+            Tabel Kuantitatif: Task {task.orderIndex}: {task.title}
           </h3>
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="xs"
               onClick={async () => {
                 await copyTableToClipboard(
-                  ['Responden', 'Waktu (dtk)', 'Klik', 'Salah Klik', 'Rage/Dead', 'Petunjuk', 'Status', 'Success Rate'],
+                  [
+                    'Responden',
+                    'Waktu (dtk)',
+                    'Klik',
+                    'Salah Klik',
+                    'Rage/Dead',
+                    'Petunjuk',
+                    'Status',
+                    'Success Rate',
+                  ],
                   sortedQuant.map((q) => [
                     q.participantCode,
                     q.durationSec,
@@ -259,16 +294,15 @@ export function TaskReportTables({
                 );
                 toast('Tabel kuantitatif disalin');
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
             >
-              <Copy className="w-3 h-3" />
+              <Copy className="w-3 h-3" aria-hidden="true" />
               Salin Tabel
-            </button>
+            </Button>
             <a
               href={`/api/studies/${studyId}/export.csv?type=quantitative&missionId=${task.missionId}`}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+              className={buttonClasses({ variant: 'secondary', size: 'xs' })}
             >
-              <Download className="w-3 h-3" />
+              <Download className="w-3 h-3" aria-hidden="true" />
               CSV
             </a>
           </div>
@@ -276,16 +310,16 @@ export function TaskReportTables({
 
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
-            <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
+            <thead className="bg-ios-fill-secondary text-ios-secondary border-b border-ios-sep">
               <tr>
                 <th
                   aria-sort={getAriaSort('participantCode')}
-                  className="sticky left-0 z-10 bg-zinc-50 border-r border-zinc-200 px-3 py-2.5 font-medium"
+                  className="sticky left-0 z-10 bg-ios-surface border-r border-ios-sep px-3 py-2.5 font-medium"
                 >
                   <button
                     type="button"
                     onClick={() => toggleSort('participantCode')}
-                    className="inline-flex items-center gap-1 hover:text-zinc-900 cursor-pointer"
+                    className="inline-flex items-center gap-1 hover:text-ios-ink cursor-pointer"
                   >
                     Responden
                     {renderSortIcon('participantCode')}
@@ -298,7 +332,7 @@ export function TaskReportTables({
                   <button
                     type="button"
                     onClick={() => toggleSort('durationSec')}
-                    className="inline-flex items-center justify-end gap-1 ml-auto hover:text-zinc-900 cursor-pointer"
+                    className="inline-flex items-center justify-end gap-1 ml-auto hover:text-ios-ink cursor-pointer"
                   >
                     Waktu (dtk)
                     {renderSortIcon('durationSec')}
@@ -311,7 +345,7 @@ export function TaskReportTables({
                   <button
                     type="button"
                     onClick={() => toggleSort('clickCount')}
-                    className="inline-flex items-center justify-end gap-1 ml-auto hover:text-zinc-900 cursor-pointer"
+                    className="inline-flex items-center justify-end gap-1 ml-auto hover:text-ios-ink cursor-pointer"
                   >
                     Klik
                     {renderSortIcon('clickCount')}
@@ -324,7 +358,7 @@ export function TaskReportTables({
                   <button
                     type="button"
                     onClick={() => toggleSort('wrongClickCount')}
-                    className="inline-flex items-center justify-end gap-1 ml-auto hover:text-zinc-900 cursor-pointer"
+                    className="inline-flex items-center justify-end gap-1 ml-auto hover:text-ios-ink cursor-pointer"
                   >
                     Salah Klik
                     {renderSortIcon('wrongClickCount')}
@@ -339,12 +373,12 @@ export function TaskReportTables({
                 )}
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100 tabular-nums">
+            <tbody className="divide-y divide-ios-sep tabular-nums">
               {sortedQuant.length === 0 ? (
                 <tr>
                   <td
                     colSpan={onRequestDeleteSession ? 9 : 8}
-                    className="px-4 py-6 text-center text-zinc-500"
+                    className="px-4 py-6 text-center text-ios-secondary"
                   >
                     Belum ada data percobaan pada task ini.
                   </td>
@@ -353,47 +387,49 @@ export function TaskReportTables({
                 sortedQuant.map((q) => {
                   const barPct = Math.min(100, Math.round((q.durationSec / task.maxDurationSec) * 100));
                   return (
-                    <tr key={q.resultId} className="group hover:bg-zinc-50/80 transition-colors">
-                      <td className="sticky left-0 z-10 bg-white group-hover:bg-zinc-50 border-r border-zinc-200 px-3 py-2 font-semibold text-zinc-900 transition-colors">
+                    <tr key={q.resultId} className="group hover:bg-ios-fill-secondary transition-colors">
+                      <td className="sticky left-0 z-10 bg-ios-surface group-hover:bg-ios-fill-secondary border-r border-ios-sep px-3 py-2.5 font-semibold text-ios-ink transition-colors">
                         {q.participantCode}
                       </td>
-                      <td className="px-3 py-2 relative min-w-[110px] text-right">
+                      <td className="px-3 py-2.5 relative min-w-[110px] text-right">
                         <div
-                          className="absolute inset-y-1 left-1 bg-zinc-100 rounded-sm pointer-events-none"
+                          className="absolute inset-y-1.5 left-1 bg-ios-fill-secondary rounded-md pointer-events-none"
                           style={{ width: `calc(${barPct}% - 8px)` }}
                         />
-                        <span className="relative z-10">{q.durationSec.toFixed(2)}</span>
+                        <span className="relative z-10 text-ios-ink">{q.durationSec.toFixed(2)}</span>
                       </td>
-                      <td className="px-3 py-2 text-right">{q.clickCount}</td>
+                      <td className="px-3 py-2.5 text-right text-ios-ink">{q.clickCount}</td>
                       <td
-                        className={`px-3 py-2 text-right ${
-                          q.wrongClickCount > 0 ? 'text-rose-700 font-semibold' : 'text-zinc-600'
+                        className={`px-3 py-2.5 text-right ${
+                          q.wrongClickCount > 0
+                            ? 'text-rose-700 dark:text-rose-300 font-semibold'
+                            : 'text-ios-secondary'
                         }`}
                       >
                         {q.wrongClickCount}
                       </td>
-                      <td className="px-3 py-2 text-right">
+                      <td className="px-3 py-2.5 text-right text-ios-ink">
                         {q.rageClickCount} / {q.deadClickCount}
                       </td>
-                      <td className="px-3 py-2">
+                      <td className="px-3 py-2.5">
                         <HintSourceBadge source={q.hintSource} />
                       </td>
-                      <td className="px-3 py-2">
+                      <td className="px-3 py-2.5">
                         <MissionStatusBadge status={q.status} />
                       </td>
-                      <td className="px-3 py-2 text-right">
+                      <td className="px-3 py-2.5 text-right">
                         <span
                           className={`px-2 py-0.5 rounded-full border text-[11px] font-medium ${
                             q.successRatePct === 100
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              : 'bg-rose-50 text-rose-700 border-rose-200'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                              : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
                           }`}
                         >
                           {q.successRatePct}%
                         </span>
                       </td>
                       {onRequestDeleteSession && (
-                        <td className="px-3 py-2 text-right">
+                        <td className="px-3 py-2.5 text-right">
                           <button
                             type="button"
                             onClick={() =>
@@ -404,7 +440,7 @@ export function TaskReportTables({
                             }
                             aria-label={`Hapus sesi ${q.participantCode}`}
                             title={`Hapus sesi ${q.participantCode}`}
-                            className="inline-flex items-center justify-center p-1.5 rounded border border-transparent text-zinc-400 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-200 transition-colors cursor-pointer"
+                            className="ios-touch-target inline-flex items-center justify-center p-1.5 rounded-lg border border-transparent text-ios-secondary hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
@@ -415,21 +451,21 @@ export function TaskReportTables({
                 })
               )}
               {task.quantitative.length > 0 && (
-                <tr className="bg-zinc-50 font-semibold text-zinc-900 border-t border-zinc-200">
-                  <td className="sticky left-0 z-10 bg-zinc-50 border-r border-zinc-200 px-3 py-2">
+                <tr className="bg-ios-fill-secondary font-semibold text-ios-ink border-t-2 border-ios-sep">
+                  <td className="sticky left-0 z-10 bg-ios-surface border-r border-ios-sep px-3 py-2.5">
                     Rata-rata / Total
                   </td>
-                  <td className="px-3 py-2 text-right">{task.summary.avgDurationSec.toFixed(2)}</td>
-                  <td className="px-3 py-2 text-right">{task.summary.avgClicks}</td>
-                  <td className="px-3 py-2 text-right">{task.summary.wrongClickTotal}</td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="px-3 py-2.5 text-right">{task.summary.avgDurationSec.toFixed(2)}</td>
+                  <td className="px-3 py-2.5 text-right">{task.summary.avgClicks}</td>
+                  <td className="px-3 py-2.5 text-right">{task.summary.wrongClickTotal}</td>
+                  <td className="px-3 py-2.5 text-right">
                     {task.summary.rageClickTotal} / {task.summary.deadClickTotal}
                   </td>
-                  <td className="px-3 py-2 text-zinc-400">—</td>
-                  <td className="px-3 py-2 text-zinc-400">—</td>
-                  <td className="px-3 py-2 text-right">{task.summary.successRatePct}%</td>
+                  <td className="px-3 py-2.5 text-ios-secondary">-</td>
+                  <td className="px-3 py-2.5 text-ios-secondary">-</td>
+                  <td className="px-3 py-2.5 text-right">{task.summary.successRatePct}%</td>
                   {onRequestDeleteSession && (
-                    <td className="px-3 py-2 text-right text-zinc-400">—</td>
+                    <td className="px-3 py-2.5 text-right text-ios-secondary">-</td>
                   )}
                 </tr>
               )}
@@ -439,36 +475,38 @@ export function TaskReportTables({
       </div>
 
       {/* Qualitative & Task Issue Table */}
-      <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
-        <div className="px-4 py-3 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-2">
+      <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
+        <div className="px-4 py-3 border-b border-ios-sep flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <h3 className="text-sm font-semibold text-zinc-900">
-              Tabel Kualitatif & Task Issue — Task {task.orderIndex}
+            <h3 className="text-sm font-semibold text-ios-ink">
+              Tabel Kualitatif & Task Issue: Task {task.orderIndex}
             </h3>
             {saveStatus === 'saving' ? (
-              <span className="text-[11px] text-zinc-500">Menyimpan...</span>
+              <span className="text-[11px] text-ios-secondary">Menyimpan...</span>
             ) : saveStatus === 'saved' ? (
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400"
+                />
                 Tersimpan
               </span>
             ) : null}
           </div>
           <div className="flex items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 text-xs text-zinc-700 cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-xs text-ios-ink cursor-pointer">
               <input
                 type="checkbox"
                 checked={onlyIssues}
                 onChange={(e) => setOnlyIssues(e.target.checked)}
-                className="accent-zinc-900"
               />
               Hanya Bermasalah
             </label>
             <a
               href={`/api/studies/${studyId}/export.csv?type=qualitative&missionId=${task.missionId}`}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+              className={buttonClasses({ variant: 'secondary', size: 'xs' })}
             >
-              <Download className="w-3 h-3" />
+              <Download className="w-3 h-3" aria-hidden="true" />
               CSV
             </a>
           </div>
@@ -476,9 +514,9 @@ export function TaskReportTables({
 
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
-            <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
+            <thead className="bg-ios-fill-secondary text-ios-secondary border-b border-ios-sep">
               <tr>
-                <th className="sticky left-0 z-10 bg-zinc-50 border-r border-zinc-200 px-3 py-2.5 font-medium">
+                <th className="sticky left-0 z-10 bg-ios-surface border-r border-ios-sep px-3 py-2.5 font-medium">
                   Responden
                 </th>
                 <th className="px-3 py-2.5 font-medium">Status</th>
@@ -489,10 +527,10 @@ export function TaskReportTables({
                 <th className="px-3 py-2.5 font-medium text-right">Aksi</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-ios-sep">
               {qualRows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-6 text-center text-zinc-500">
+                  <td colSpan={7} className="px-4 py-6 text-center text-ios-secondary">
                     {onlyIssues
                       ? 'Tidak ada baris bermasalah pada task ini.'
                       : 'Belum ada data kualitatif pada task ini.'}
@@ -500,8 +538,8 @@ export function TaskReportTables({
                 </tr>
               ) : (
                 qualRows.map((q) => (
-                  <tr key={q.resultId} className="group align-top hover:bg-zinc-50/70">
-                    <td className="sticky left-0 z-10 bg-white group-hover:bg-zinc-50 border-r border-zinc-200 px-3 py-2.5 font-semibold text-zinc-900 tabular-nums transition-colors">
+                  <tr key={q.resultId} className="group align-top hover:bg-ios-fill-secondary">
+                    <td className="sticky left-0 z-10 bg-ios-surface group-hover:bg-ios-fill-secondary border-r border-ios-sep px-3 py-2.5 font-semibold text-ios-ink tabular-nums transition-colors">
                       {q.participantCode}
                     </td>
                     <td className="px-3 py-2.5">
@@ -510,14 +548,14 @@ export function TaskReportTables({
                     <td className="px-3 py-2.5 text-center">
                       <SeqScoreBadge score={q.seqScore} />
                     </td>
-                    <td className="px-3 py-2.5 text-zinc-700 max-w-xs">{q.feedbackText || '—'}</td>
+                    <td className="px-3 py-2.5 text-ios-ink max-w-xs">{q.feedbackText || '-'}</td>
                     <td className="px-3 py-2.5 space-y-1.5">
                       {q.autoFlags.length > 0 && (
                         <div className="flex flex-wrap gap-1">
                           {q.autoFlags.map((flag) => (
                             <span
                               key={flag}
-                              className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-amber-50 text-amber-800 border border-amber-200"
+                              className="px-1.5 py-0.5 text-[11px] font-medium rounded-md bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30"
                             >
                               {flag}
                             </span>
@@ -539,7 +577,7 @@ export function TaskReportTables({
                           }
                         }}
                         placeholder="Label isu..."
-                        className="w-full px-2 py-1 text-xs border border-zinc-200 rounded bg-white focus:outline-none focus:border-zinc-900"
+                        className="w-full px-2.5 py-1.5 text-xs border border-ios-sep rounded-lg bg-ios-surface text-ios-ink placeholder:text-ios-secondary/75 focus:outline-none focus:border-ios-ink"
                       />
                     </td>
                     <td className="px-3 py-2.5">
@@ -557,16 +595,16 @@ export function TaskReportTables({
                           }
                         }}
                         placeholder="Catatan..."
-                        className="w-full px-2 py-1 text-xs border border-zinc-200 rounded bg-white resize-none focus:outline-none focus:border-zinc-900 transition-all"
+                        className="w-full px-2.5 py-1.5 text-xs border border-ios-sep rounded-lg bg-ios-surface text-ios-ink placeholder:text-ios-secondary/75 resize-none focus:outline-none focus:border-ios-ink transition-[border-color,background-color] duration-150"
                       />
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                         <Link
                           to={`/studies/${studyId}/sessions/${q.sessionId}?missionId=${task.missionId}`}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                          className={buttonClasses({ variant: 'secondary', size: 'xs' })}
                         >
-                          <Play className="w-3 h-3" />
+                          <Play className="w-3 h-3" aria-hidden="true" />
                           Replay
                         </Link>
                         {onRequestDeleteSession && (
@@ -580,7 +618,7 @@ export function TaskReportTables({
                             }
                             aria-label={`Hapus sesi ${q.participantCode}`}
                             title={`Hapus sesi ${q.participantCode}`}
-                            className="inline-flex items-center justify-center p-1.5 rounded border border-zinc-200 bg-white text-zinc-400 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-200 transition-colors cursor-pointer"
+                            className="ios-touch-target inline-flex items-center justify-center p-1.5 rounded-lg border border-ios-sep bg-ios-surface text-ios-secondary hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>

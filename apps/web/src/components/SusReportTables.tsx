@@ -10,6 +10,7 @@ import { copyTableToClipboard } from '../utils/copyTable.js';
 import { SessionStatusBadge, ViewportBadge } from './StatusBadge.js';
 import type { DeleteSessionRequest } from './TaskReportTables.js';
 import { useToast } from './ToastProvider.js';
+import { Button, buttonClasses } from './ui/index.js';
 
 export interface CustomSurveySummary {
   questionId: string;
@@ -58,9 +59,13 @@ export interface SusAndProfileProps {
 }
 
 function susScoreTint(score: number): string {
-  if (score >= 68) return 'bg-emerald-50 text-emerald-700';
-  if (score >= 50) return 'bg-amber-50 text-amber-700';
-  return 'bg-rose-50 text-rose-700';
+  if (score >= 68) {
+    return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300';
+  }
+  if (score >= 50) {
+    return 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300';
+  }
+  return 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300';
 }
 
 export function SusReportTables({
@@ -90,29 +95,29 @@ export function SusReportTables({
   return (
     <div className="space-y-4">
       {/* SUS Score Card + Benchmark Scale */}
-      <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
+      <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="text-xs text-zinc-500">Skor Akhir SUS</div>
-            <div className="text-3xl font-semibold text-zinc-900 tabular-nums mt-0.5">
-              {sus.avgSusScore !== null ? sus.avgSusScore.toFixed(1) : '—'}
+            <div className="text-xs text-ios-secondary">Skor Akhir SUS</div>
+            <div className="text-3xl font-bold text-ios-ink tabular-nums tracking-[-0.03em] mt-0.5">
+              {sus.avgSusScore !== null ? sus.avgSusScore.toFixed(1) : '-'}
             </div>
           </div>
           {sus.interpretation && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="px-2.5 py-1 rounded-full border border-zinc-200 bg-zinc-50 font-medium text-zinc-800">
+              <span className="px-2.5 py-1 rounded-full border border-ios-sep bg-ios-fill-secondary font-medium text-ios-ink">
                 Grade {sus.interpretation.grade}
               </span>
-              <span className="px-2.5 py-1 rounded-full border border-zinc-200 bg-zinc-50 font-medium text-zinc-800">
+              <span className="px-2.5 py-1 rounded-full border border-ios-sep bg-ios-fill-secondary font-medium text-ios-ink">
                 {sus.interpretation.adjective}
               </span>
               <span
                 className={`px-2.5 py-1 rounded-full border font-medium ${
                   sus.interpretation.acceptability === 'Acceptable'
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
                     : sus.interpretation.acceptability === 'Marginal'
-                      ? 'bg-amber-50 text-amber-700 border-amber-200'
-                      : 'bg-rose-50 text-rose-700 border-rose-200'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
+                      : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
                 }`}
               >
                 {sus.interpretation.acceptability}
@@ -121,37 +126,58 @@ export function SusReportTables({
           )}
         </div>
 
-        {/* Benchmark Scale 0-100 */}
-        <div className="space-y-1.5 pt-1">
-          <div
-            className="relative h-2.5 w-full rounded-full overflow-hidden flex border border-zinc-200/70"
-            aria-label={
-              clampedSus !== null
-                ? `Posisi skor SUS ${clampedSus.toFixed(1)} dari skala 0 hingga 100`
-                : 'Skala benchmark SUS 0 hingga 100'
-            }
-          >
-            <div className="bg-rose-100" style={{ width: '50%' }} title="Not Acceptable (0–49)" />
-            <div className="bg-amber-100" style={{ width: '18%' }} title="Marginal (50–67)" />
-            <div className="bg-emerald-100" style={{ width: '32%' }} title="Acceptable (68–100)" />
-
-            {/* Benchmark 68 tick */}
-            <div
-              className="absolute top-0 bottom-0 w-px bg-zinc-400"
-              style={{ left: '68%' }}
-              aria-hidden="true"
-            />
-
-            {/* Active score marker */}
+        {/* Benchmark Scale 0-100 with Floating Score Pin */}
+        <div className="space-y-2 pt-4">
+          <div className="relative">
             {clampedSus !== null && (
               <div
-                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-zinc-900 border-2 border-white shadow-sm"
-                style={{ left: `${clampedSus}%` }}
+                className="absolute -top-6 -translate-x-1/2 px-1.5 py-0.5 rounded-md bg-ios-primary text-ios-primary-fg text-[11px] font-semibold tabular-nums whitespace-nowrap shadow-xs"
+                style={{ left: `${Math.max(4, Math.min(96, clampedSus))}%` }}
+                aria-hidden="true"
+              >
+                {sus.avgSusScore!.toFixed(1)}
+              </div>
+            )}
+            <div
+              className="relative h-3 w-full rounded-full overflow-hidden flex border border-ios-sep"
+              aria-label={
+                clampedSus !== null
+                  ? `Posisi skor SUS ${clampedSus.toFixed(1)} dari skala 0 hingga 100`
+                  : 'Skala benchmark SUS 0 hingga 100'
+              }
+            >
+              <div
+                className="bg-rose-100 dark:bg-rose-500/25"
+                style={{ width: '50%' }}
+                title="Not Acceptable (0-49)"
+              />
+              <div
+                className="bg-amber-100 dark:bg-amber-500/25"
+                style={{ width: '18%' }}
+                title="Marginal (50-67)"
+              />
+              <div
+                className="bg-emerald-100 dark:bg-emerald-500/25"
+                style={{ width: '32%' }}
+                title="Acceptable (68-100)"
+              />
+
+              <div
+                className="absolute top-0 bottom-0 w-0.5 bg-ios-ink/40"
+                style={{ left: '68%' }}
                 aria-hidden="true"
               />
-            )}
+
+              {clampedSus !== null && (
+                <div
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-ios-primary border-2 border-ios-surface shadow-sm"
+                  style={{ left: `${clampedSus}%` }}
+                  aria-hidden="true"
+                />
+              )}
+            </div>
           </div>
-          <div className="relative flex justify-between text-[11px] text-zinc-500 tabular-nums">
+          <div className="relative flex justify-between text-[11px] text-ios-secondary tabular-nums">
             <span>0 · Not Acceptable</span>
             <span className="hidden sm:inline">50 · Marginal</span>
             <span>68 · Acceptable</span>
@@ -162,13 +188,13 @@ export function SusReportTables({
 
       {/* Per-Item SUS Diagnostics (Q1-Q10) */}
       {sus.calculationTable.length > 0 && (
-        <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-3">
+        <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-zinc-900">
-              Diagnostik per Butir SUS (Q1–Q10)
+            <h3 className="text-sm font-semibold text-ios-ink">
+              Diagnostik per Butir SUS (Q1-Q10)
             </h3>
-            <span className="text-[11px] text-zinc-500">
-              Skala kontribusi terkonversi 0.0 – 4.0
+            <span className="text-[11px] text-ios-secondary">
+              Skala kontribusi terkonversi 0.0 - 4.0
             </span>
           </div>
 
@@ -176,7 +202,7 @@ export function SusReportTables({
             {susDiagnostics.map((item) => {
               const barCls =
                 item.avgConverted >= 3.0
-                  ? 'bg-emerald-600'
+                  ? 'bg-emerald-600 dark:bg-emerald-400'
                   : item.avgConverted >= 2.0
                     ? 'bg-amber-400'
                     : 'bg-rose-500';
@@ -184,7 +210,7 @@ export function SusReportTables({
                 <div key={item.code} className="space-y-1 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-mono font-semibold text-zinc-700 shrink-0">
+                      <span className="font-mono font-semibold text-ios-ink shrink-0">
                         {item.code}
                       </span>
                       <span
@@ -193,22 +219,22 @@ export function SusReportTables({
                             ? 'Pernyataan positif'
                             : 'Pernyataan negatif'
                         }
-                        className="px-1 py-0.2 rounded text-[10px] font-mono border border-zinc-200 bg-zinc-50 text-zinc-500 shrink-0"
+                        className="px-1.5 py-0.5 rounded-md text-[11px] font-mono border border-ios-sep bg-ios-fill-secondary text-ios-secondary shrink-0"
                       >
-                        {item.polarity === 'positive' ? '+' : '−'}
+                        {item.polarity === 'positive' ? '+' : '-'}
                       </span>
-                      <span className="text-zinc-700 truncate">{item.text}</span>
+                      <span className="text-ios-ink truncate">{item.text}</span>
                       {item.isWeakest && (
-                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-rose-50 text-rose-700 border border-rose-200 shrink-0">
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30 shrink-0">
                           Prioritas Perbaikan
                         </span>
                       )}
                     </div>
-                    <span className="font-semibold text-zinc-900 tabular-nums shrink-0">
+                    <span className="font-semibold text-ios-ink tabular-nums shrink-0">
                       {item.avgConverted.toFixed(1)} / 4.0
                     </span>
                   </div>
-                  <div className="h-1.5 w-full bg-zinc-100 rounded-full overflow-hidden">
+                  <div className="h-1.5 w-full bg-ios-fill rounded-full overflow-hidden">
                     <div
                       className={`h-1.5 rounded-full ${barCls}`}
                       style={{ width: `${item.scorePct}%` }}
@@ -222,19 +248,16 @@ export function SusReportTables({
       )}
 
       {/* Raw SUS Table */}
-      <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
-        <div className="px-4 py-3 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-zinc-900">Tabel Skor Mentah SUS (Q1–Q10)</h3>
+      <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
+        <div className="px-4 py-3 border-b border-ios-sep flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-ios-ink">Tabel Skor Mentah SUS (Q1-Q10)</h3>
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setShowRaw((v) => !v)}
-              className="px-2.5 py-1 text-xs font-medium rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-            >
-              {showRaw ? 'Sembunyikan Q1–Q10' : 'Lihat Q1–Q10'}
-            </button>
-            <button
-              type="button"
+            <Button variant="secondary" size="xs" onClick={() => setShowRaw((v) => !v)}>
+              {showRaw ? 'Sembunyikan Q1-Q10' : 'Lihat Q1-Q10'}
+            </Button>
+            <Button
+              variant="secondary"
+              size="xs"
               onClick={async () => {
                 await copyTableToClipboard(
                   ['Responden', 'Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8', 'Q9', 'Q10'],
@@ -242,16 +265,15 @@ export function SusReportTables({
                 );
                 toast('Tabel skor mentah SUS disalin');
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
             >
-              <Copy className="w-3 h-3" />
+              <Copy className="w-3 h-3" aria-hidden="true" />
               Salin Tabel
-            </button>
+            </Button>
             <a
               href={`/api/studies/${studyId}/export.csv?type=sus_raw`}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+              className={buttonClasses({ variant: 'secondary', size: 'xs' })}
             >
-              <Download className="w-3 h-3" />
+              <Download className="w-3 h-3" aria-hidden="true" />
               CSV
             </a>
           </div>
@@ -260,9 +282,9 @@ export function SusReportTables({
         {showRaw && (
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left border-collapse tabular-nums">
-              <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
+              <thead className="bg-ios-fill-secondary text-ios-secondary border-b border-ios-sep">
                 <tr>
-                  <th className="sticky left-0 z-10 bg-zinc-50 border-r border-zinc-200 px-3 py-2 font-medium">
+                  <th className="sticky left-0 z-10 bg-ios-surface border-r border-ios-sep px-3 py-2 font-medium">
                     Responden
                   </th>
                   {Array.from({ length: 10 }, (_, i) => (
@@ -275,24 +297,24 @@ export function SusReportTables({
                   )}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-100">
+              <tbody className="divide-y divide-ios-sep">
                 {sus.rawTable.length === 0 ? (
                   <tr>
                     <td
                       colSpan={onRequestDeleteSession ? 12 : 11}
-                      className="px-4 py-6 text-center text-zinc-500"
+                      className="px-4 py-6 text-center text-ios-secondary"
                     >
                       Belum ada jawaban SUS dari responden.
                     </td>
                   </tr>
                 ) : (
                   sus.rawTable.map((r) => (
-                    <tr key={r.sessionId} className="group hover:bg-zinc-50/70">
-                      <td className="sticky left-0 z-10 bg-white group-hover:bg-zinc-50 border-r border-zinc-200 px-3 py-2 font-semibold transition-colors">
+                    <tr key={r.sessionId} className="group hover:bg-ios-fill-secondary">
+                      <td className="sticky left-0 z-10 bg-ios-surface group-hover:bg-ios-fill-secondary border-r border-ios-sep px-3 py-2 font-semibold text-ios-ink transition-colors">
                         {r.participantCode}
                       </td>
                       {r.answers.map((ans, idx) => (
-                        <td key={idx} className="px-3 py-2 text-center">
+                        <td key={idx} className="px-3 py-2 text-center text-ios-ink">
                           {ans}
                         </td>
                       ))}
@@ -309,7 +331,7 @@ export function SusReportTables({
                             }
                             aria-label={`Hapus sesi ${r.participantCode}`}
                             title={`Hapus sesi ${r.participantCode}`}
-                            className="inline-flex items-center justify-center p-1.5 rounded border border-transparent text-zinc-400 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-200 transition-colors cursor-pointer"
+                            className="ios-touch-target inline-flex items-center justify-center p-1.5 rounded-lg border border-transparent text-ios-secondary hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
@@ -319,8 +341,8 @@ export function SusReportTables({
                   ))
                 )}
                 {sus.rawTable.length > 0 && (
-                  <tr className="bg-zinc-50 font-semibold border-t border-zinc-200">
-                    <td className="sticky left-0 z-10 bg-zinc-50 border-r border-zinc-200 px-3 py-2">
+                  <tr className="bg-ios-fill-secondary font-semibold border-t-2 border-ios-sep text-ios-ink">
+                    <td className="sticky left-0 z-10 bg-ios-surface border-r border-ios-sep px-3 py-2">
                       Rata-rata
                     </td>
                     {avgRawPerQ.map((avg, idx) => (
@@ -329,7 +351,7 @@ export function SusReportTables({
                       </td>
                     ))}
                     {onRequestDeleteSession && (
-                      <td className="px-3 py-2 text-right text-zinc-400">—</td>
+                      <td className="px-3 py-2 text-right text-ios-secondary">-</td>
                     )}
                   </tr>
                 )}
@@ -340,15 +362,31 @@ export function SusReportTables({
       </div>
 
       {/* SUS Calculation Table */}
-      <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
-        <div className="px-4 py-3 border-b border-zinc-200 flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-zinc-900">Tabel Perhitungan SUS</h3>
+      <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
+        <div className="px-4 py-3 border-b border-ios-sep flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-ios-ink">Tabel Perhitungan SUS</h3>
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
+            <Button
+              variant="secondary"
+              size="xs"
               onClick={async () => {
                 await copyTableToClipboard(
-                  ['Responden', 'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8', 'C9', 'C10', 'Jumlah', 'Skor SUS', 'Kategori'],
+                  [
+                    'Responden',
+                    'C1',
+                    'C2',
+                    'C3',
+                    'C4',
+                    'C5',
+                    'C6',
+                    'C7',
+                    'C8',
+                    'C9',
+                    'C10',
+                    'Jumlah',
+                    'Skor SUS',
+                    'Kategori',
+                  ],
                   sus.calculationTable.map((c) => [
                     c.participantCode,
                     ...c.convertedScores,
@@ -359,16 +397,15 @@ export function SusReportTables({
                 );
                 toast('Tabel perhitungan SUS disalin');
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
             >
-              <Copy className="w-3 h-3" />
+              <Copy className="w-3 h-3" aria-hidden="true" />
               Salin Tabel
-            </button>
+            </Button>
             <a
               href={`/api/studies/${studyId}/export.csv?type=sus_calc`}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+              className={buttonClasses({ variant: 'secondary', size: 'xs' })}
             >
-              <Download className="w-3 h-3" />
+              <Download className="w-3 h-3" aria-hidden="true" />
               CSV
             </a>
           </div>
@@ -376,9 +413,9 @@ export function SusReportTables({
 
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse tabular-nums">
-            <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
+            <thead className="bg-ios-fill-secondary text-ios-secondary border-b border-ios-sep">
               <tr>
-                <th className="sticky left-0 z-10 bg-zinc-50 border-r border-zinc-200 px-3 py-2 font-medium">
+                <th className="sticky left-0 z-10 bg-ios-surface border-r border-ios-sep px-3 py-2 font-medium">
                   Responden
                 </th>
                 {Array.from({ length: 10 }, (_, i) => (
@@ -387,39 +424,39 @@ export function SusReportTables({
                   </th>
                 ))}
                 <th className="px-3 py-2 text-center font-medium">Jumlah</th>
-                <th className="px-3 py-2 text-center font-medium">Skor ×2.5</th>
+                <th className="px-3 py-2 text-center font-medium">Skor x2.5</th>
                 <th className="px-3 py-2 font-medium">Kategori</th>
                 {onRequestDeleteSession && (
                   <th className="px-3 py-2 font-medium text-right">Aksi</th>
                 )}
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-ios-sep">
               {sus.calculationTable.length === 0 ? (
                 <tr>
                   <td
                     colSpan={onRequestDeleteSession ? 15 : 14}
-                    className="px-4 py-6 text-center text-zinc-500"
+                    className="px-4 py-6 text-center text-ios-secondary"
                   >
                     Belum ada perhitungan SUS.
                   </td>
                 </tr>
               ) : (
                 sus.calculationTable.map((c) => (
-                  <tr key={c.sessionId} className="group hover:bg-zinc-50/70">
-                    <td className="sticky left-0 z-10 bg-white group-hover:bg-zinc-50 border-r border-zinc-200 px-3 py-2 font-semibold transition-colors">
+                  <tr key={c.sessionId} className="group hover:bg-ios-fill-secondary">
+                    <td className="sticky left-0 z-10 bg-ios-surface group-hover:bg-ios-fill-secondary border-r border-ios-sep px-3 py-2 font-semibold text-ios-ink transition-colors">
                       {c.participantCode}
                     </td>
                     {c.convertedScores.map((val, idx) => (
-                      <td key={idx} className="px-2.5 py-2 text-center text-zinc-600">
+                      <td key={idx} className="px-2.5 py-2 text-center text-ios-secondary">
                         {val}
                       </td>
                     ))}
-                    <td className="px-3 py-2 text-center font-medium">{c.rawSum}</td>
+                    <td className="px-3 py-2 text-center font-medium text-ios-ink">{c.rawSum}</td>
                     <td className={`px-3 py-2 text-center font-semibold ${susScoreTint(c.totalScore)}`}>
                       {c.totalScore.toFixed(1)}
                     </td>
-                    <td className="px-3 py-2">{c.acceptability}</td>
+                    <td className="px-3 py-2 text-ios-ink">{c.acceptability}</td>
                     {onRequestDeleteSession && (
                       <td className="px-3 py-2 text-right">
                         <button
@@ -433,7 +470,7 @@ export function SusReportTables({
                           }
                           aria-label={`Hapus sesi ${c.participantCode}`}
                           title={`Hapus sesi ${c.participantCode}`}
-                          className="inline-flex items-center justify-center p-1.5 rounded border border-transparent text-zinc-400 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-200 transition-colors cursor-pointer"
+                          className="ios-touch-target inline-flex items-center justify-center p-1.5 rounded-lg border border-transparent text-ios-secondary hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -443,12 +480,12 @@ export function SusReportTables({
                 ))
               )}
               {sus.calculationTable.length > 0 && sus.avgSusScore !== null && (
-                <tr className="bg-zinc-50 font-semibold border-t border-zinc-200">
-                  <td className="sticky left-0 z-10 bg-zinc-50 border-r border-zinc-200 px-3 py-2">
+                <tr className="bg-ios-fill-secondary font-semibold border-t-2 border-ios-sep text-ios-ink">
+                  <td className="sticky left-0 z-10 bg-ios-surface border-r border-ios-sep px-3 py-2">
                     Rata-rata
                   </td>
-                  <td colSpan={10} className="px-3 py-2 text-zinc-500">
-                    —
+                  <td colSpan={10} className="px-3 py-2 text-ios-secondary">
+                    -
                   </td>
                   <td className="px-3 py-2 text-center">
                     {(sus.avgSusScore / 2.5).toFixed(1)}
@@ -456,9 +493,9 @@ export function SusReportTables({
                   <td className={`px-3 py-2 text-center ${susScoreTint(sus.avgSusScore)}`}>
                     {sus.avgSusScore.toFixed(1)}
                   </td>
-                  <td className="px-3 py-2">{sus.interpretation?.acceptability ?? '—'}</td>
+                  <td className="px-3 py-2">{sus.interpretation?.acceptability ?? '-'}</td>
                   {onRequestDeleteSession && (
-                    <td className="px-3 py-2 text-right text-zinc-400">—</td>
+                    <td className="px-3 py-2 text-right text-ios-secondary">-</td>
                   )}
                 </tr>
               )}
@@ -468,20 +505,20 @@ export function SusReportTables({
       </div>
 
       {/* Profile Table */}
-      <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
-        <div className="px-4 py-3 border-b border-zinc-200 flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-zinc-900">Tabel Profil Responden</h3>
+      <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
+        <div className="px-4 py-3 border-b border-ios-sep flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-ios-ink">Tabel Profil Responden</h3>
           <a
             href={`/api/studies/${studyId}/export.csv?type=profiles`}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+            className={buttonClasses({ variant: 'secondary', size: 'xs' })}
           >
-            <Download className="w-3 h-3" />
+            <Download className="w-3 h-3" aria-hidden="true" />
             CSV
           </a>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
-            <thead className="bg-zinc-50 text-zinc-600 border-b border-zinc-200">
+            <thead className="bg-ios-fill-secondary text-ios-secondary border-b border-ios-sep">
               <tr>
                 <th className="px-3 py-2 font-medium">Responden</th>
                 <th className="px-3 py-2 font-medium">Nama</th>
@@ -497,34 +534,36 @@ export function SusReportTables({
                 )}
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-ios-sep">
               {profiles.length === 0 ? (
                 <tr>
                   <td
                     colSpan={4 + profileFields.length + (onRequestDeleteSession ? 1 : 0)}
-                    className="px-4 py-6 text-center text-zinc-500"
+                    className="px-4 py-6 text-center text-ios-secondary"
                   >
                     Belum ada profil responden tercatat.
                   </td>
                 </tr>
               ) : (
                 profiles.map((p) => (
-                  <tr key={p.sessionId} className="hover:bg-zinc-50/70">
-                    <td className="px-3 py-2 font-semibold tabular-nums">{p.participantCode}</td>
-                    <td className="px-3 py-2">{p.participantName}</td>
-                    <td className="px-3 py-2">
+                  <tr key={p.sessionId} className="hover:bg-ios-fill-secondary">
+                    <td className="px-3 py-2.5 font-semibold text-ios-ink tabular-nums">
+                      {p.participantCode}
+                    </td>
+                    <td className="px-3 py-2.5 text-ios-ink">{p.participantName}</td>
+                    <td className="px-3 py-2.5">
                       <ViewportBadge bucket={p.viewportBucket} />
                     </td>
                     {profileFields.map((f) => (
-                      <td key={f.id} className="px-3 py-2">
-                        {p.profile[f.id] ?? '—'}
+                      <td key={f.id} className="px-3 py-2.5 text-ios-ink">
+                        {p.profile[f.id] ?? '-'}
                       </td>
                     ))}
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-2.5">
                       <SessionStatusBadge status={p.status} />
                     </td>
                     {onRequestDeleteSession && (
-                      <td className="px-3 py-2 text-right whitespace-nowrap">
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() =>
@@ -534,7 +573,7 @@ export function SusReportTables({
                               participantName: p.participantName,
                             })
                           }
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-zinc-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-ios-sep text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" aria-hidden="true" />
                           Hapus
@@ -551,34 +590,35 @@ export function SusReportTables({
 
       {/* Custom Post-Survey Results */}
       {customSurvey.length > 0 && (
-        <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-5">
+        <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-5 space-y-5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-zinc-900">
+            <h3 className="text-sm font-semibold text-ios-ink">
               Hasil Pertanyaan Tambahan ({customSurvey.length})
             </h3>
           </div>
 
-          <div className="space-y-4 divide-y divide-zinc-100">
+          <div className="space-y-4 divide-y divide-ios-sep">
             {customSurvey.map((q, idx) => (
               <div key={q.questionId} className={idx > 0 ? 'pt-4 space-y-2.5' : 'space-y-2.5'}>
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="space-y-0.5">
-                    <div className="text-xs font-semibold text-zinc-900">
+                    <div className="text-xs font-semibold text-ios-ink">
                       {idx + 1}. {q.prompt}
                     </div>
-                    <div className="text-[11px] text-zinc-500 tabular-nums">
+                    <div className="text-[11px] text-ios-secondary tabular-nums">
                       {q.responseCount} jawaban
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
                     {q.questionType === 'scale_5' && q.avgScale !== null && (
-                      <span className="px-2 py-0.5 rounded-full border border-zinc-200 bg-zinc-50 text-xs font-semibold text-zinc-900 tabular-nums">
+                      <span className="px-2.5 py-0.5 rounded-full border border-ios-sep bg-ios-fill-secondary text-xs font-semibold text-ios-ink tabular-nums">
                         Rata-rata {q.avgScale.toFixed(1)} / 5
                       </span>
                     )}
                     {q.questionType === 'open_text' && q.responses.length > 0 && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="secondary"
+                        size="xs"
                         onClick={async () => {
                           await navigator.clipboard.writeText(
                             q.responses
@@ -587,29 +627,28 @@ export function SusReportTables({
                           );
                           toast('Jawaban esai disalin');
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
                       >
-                        <Copy className="w-3 h-3" />
+                        <Copy className="w-3 h-3" aria-hidden="true" />
                         Salin Semua
-                      </button>
+                      </Button>
                     )}
                   </div>
                 </div>
 
                 {q.questionType === 'open_text' ? (
                   q.responses.length === 0 ? (
-                    <div className="text-xs text-zinc-500">Belum ada jawaban teks.</div>
+                    <div className="text-xs text-ios-secondary">Belum ada jawaban teks.</div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {q.responses.map((r) => (
                         <div
                           key={r.sessionId}
-                          className="border border-zinc-200 rounded-md px-3 py-2 bg-zinc-50/60 text-xs space-y-1"
+                          className="border border-ios-sep rounded-xl px-3 py-2 bg-ios-fill-secondary text-xs space-y-1"
                         >
-                          <div className="text-[11px] font-semibold text-zinc-700 tabular-nums">
+                          <div className="text-[11px] font-semibold text-ios-secondary tabular-nums">
                             {r.participantCode}
                           </div>
-                          <p className="text-zinc-800 leading-relaxed">{r.answerValue}</p>
+                          <p className="text-ios-ink leading-relaxed">{r.answerValue}</p>
                         </div>
                       ))}
                     </div>
@@ -618,16 +657,16 @@ export function SusReportTables({
                   <div className="space-y-1.5">
                     {q.distribution.map((d) => (
                       <div key={d.label} className="flex items-center gap-3 text-xs tabular-nums">
-                        <span className="w-32 truncate text-zinc-700 font-medium">
+                        <span className="w-32 truncate text-ios-ink font-medium">
                           {q.questionType === 'scale_5' ? `Skor ${d.label}` : d.label}
                         </span>
-                        <div className="flex-1 h-2 bg-zinc-100 rounded-full overflow-hidden">
+                        <div className="flex-1 h-2 bg-ios-fill rounded-full overflow-hidden">
                           <div
-                            className="h-2 bg-zinc-900 rounded-full"
+                            className="h-2 bg-ios-primary rounded-full"
                             style={{ width: `${d.pct}%` }}
                           />
                         </div>
-                        <span className="w-16 text-right text-zinc-600">
+                        <span className="w-16 text-right text-ios-secondary">
                           {d.count} ({d.pct}%)
                         </span>
                       </div>

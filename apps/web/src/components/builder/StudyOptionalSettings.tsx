@@ -34,7 +34,7 @@ export function StudyOptionalSettings({
           {studyDraft.profileFields.map((field, idx) => (
             <div
               key={field.id}
-              className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center border border-zinc-200 rounded-md p-2.5"
+              className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center border border-ios-sep rounded-xl p-2.5 bg-ios-fill-secondary"
             >
               <Input
                 type="text"
@@ -96,7 +96,7 @@ export function StudyOptionalSettings({
                     studyDraft.profileFields.filter((_, i) => i !== idx),
                   );
                 }}
-                className="sm:col-span-1 p-1.5 text-zinc-500 hover:text-rose-700 cursor-pointer justify-self-end sm:justify-self-center"
+                className="sm:col-span-1 p-1.5 text-ios-secondary hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer justify-self-end sm:justify-self-center"
               >
                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -120,7 +120,7 @@ export function StudyOptionalSettings({
           <div className="flex items-center justify-between gap-3">
             <label
               htmlFor={`${uid}-demo-enabled`}
-              className="text-xs font-medium text-zinc-800 cursor-pointer"
+              className="text-xs font-medium text-ios-ink cursor-pointer"
             >
               Tampilkan Akun Demo di Mission Bar
             </label>
@@ -136,7 +136,7 @@ export function StudyOptionalSettings({
                 <div>
                   <label
                     htmlFor={`${uid}-demo-email`}
-                    className="block text-xs text-zinc-600 mb-1"
+                    className="block text-xs text-ios-secondary mb-1"
                   >
                     Email Demo
                   </label>
@@ -153,7 +153,7 @@ export function StudyOptionalSettings({
                 <div>
                   <label
                     htmlFor={`${uid}-demo-pass`}
-                    className="block text-xs text-zinc-600 mb-1"
+                    className="block text-xs text-ios-secondary mb-1"
                   >
                     Password Demo
                   </label>
@@ -169,7 +169,7 @@ export function StudyOptionalSettings({
                 </div>
               </div>
               <div>
-                <label htmlFor={`${uid}-demo-note`} className="block text-xs text-zinc-600 mb-1">
+                <label htmlFor={`${uid}-demo-note`} className="block text-xs text-ios-secondary mb-1">
                   Catatan Akun Demo (Opsional)
                 </label>
                 <Input
@@ -189,7 +189,7 @@ export function StudyOptionalSettings({
       <CollapsibleSection title="Teks Welcome & Penutup" badge="Opsional">
         <div className="space-y-3 text-xs">
           <div>
-            <label htmlFor={`${uid}-welcome-title`} className="block text-zinc-600 mb-1">
+            <label htmlFor={`${uid}-welcome-title`} className="block text-ios-secondary mb-1">
               Judul Welcome
             </label>
             <Input
@@ -201,7 +201,7 @@ export function StudyOptionalSettings({
             />
           </div>
           <div>
-            <label htmlFor={`${uid}-welcome-msg`} className="block text-zinc-600 mb-1">
+            <label htmlFor={`${uid}-welcome-msg`} className="block text-ios-secondary mb-1">
               Pesan Welcome
             </label>
             <Textarea
@@ -212,7 +212,7 @@ export function StudyOptionalSettings({
             />
           </div>
           <div>
-            <label htmlFor={`${uid}-ty-title`} className="block text-zinc-600 mb-1">
+            <label htmlFor={`${uid}-ty-title`} className="block text-ios-secondary mb-1">
               Judul Penutup
             </label>
             <Input
@@ -224,7 +224,7 @@ export function StudyOptionalSettings({
             />
           </div>
           <div>
-            <label htmlFor={`${uid}-ty-msg`} className="block text-zinc-600 mb-1">
+            <label htmlFor={`${uid}-ty-msg`} className="block text-ios-secondary mb-1">
               Pesan Penutup
             </label>
             <Textarea
@@ -243,9 +243,9 @@ export function StudyOptionalSettings({
               }
             />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-zinc-100">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-ios-sep">
             <div>
-              <label htmlFor={`${uid}-ty-cta-label`} className="block text-zinc-600 mb-1">
+              <label htmlFor={`${uid}-ty-cta-label`} className="block text-ios-secondary mb-1">
                 Tombol Penutup (Opsional)
               </label>
               <Input
@@ -263,7 +263,7 @@ export function StudyOptionalSettings({
               />
             </div>
             <div>
-              <label htmlFor={`${uid}-ty-cta-url`} className="block text-zinc-600 mb-1">
+              <label htmlFor={`${uid}-ty-cta-url`} className="block text-ios-secondary mb-1">
                 URL Tujuan (https://...)
               </label>
               <Input
@@ -286,7 +286,7 @@ export function StudyOptionalSettings({
       </CollapsibleSection>
 
       <CollapsibleSection title="Opsi Rekaman" badge="Aktif" badgeVariant="active">
-        <div className="flex flex-wrap gap-5 text-xs text-zinc-700">
+        <div className="flex flex-wrap gap-5 text-xs text-ios-ink">
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"

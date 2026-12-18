@@ -8,13 +8,16 @@ import {
   Flame,
   FolderKanban,
   Layers,
+  Moon,
   Pencil,
   Plus,
   Printer,
   Search,
+  Sun,
   Table2,
 } from 'lucide-react';
 import { apiFetch, type StudyListItem } from '../api/client.js';
+import { useTheme } from './ThemeProvider.js';
 import { useToast } from './ToastProvider.js';
 
 interface CommandAction {
@@ -36,7 +39,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
+  const { theme, toggleTheme } = useTheme();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
 
@@ -54,9 +59,13 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   useEffect(() => {
     if (!open) return;
+    prevFocusRef.current = document.activeElement as HTMLElement | null;
     setQuery('');
     setActiveIdx(0);
-    window.setTimeout(() => inputRef.current?.focus(), 10);
+    inputRef.current?.focus();
+    return () => {
+      prevFocusRef.current?.focus?.();
+    };
   }, [open]);
 
   const actions = useMemo<CommandAction[]>(() => {
@@ -165,18 +174,28 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         keywords: 'buat tambah studi baru create',
         onSelect: () => navigate('/studies?create=1'),
       },
+      {
+        id: 'toggle-theme',
+        group: 'Aksi Cepat',
+        label: theme === 'dark' ? 'Ganti Tema: Mode Terang' : 'Ganti Tema: Mode Gelap',
+        hint: theme === 'dark' ? 'Light' : 'Dark',
+        icon: theme === 'dark' ? Sun : Moon,
+        keywords: 'tema theme dark light gelap terang',
+        onSelect: () => toggleTheme(),
+      },
     );
 
     for (const s of studies) {
       const target = s.status === 'draft' ? `/studies/${s.id}/edit` : `/studies/${s.id}/analytics`;
-      const meta = s.targetType === 'prototype'
-        ? s.prototypeConfig?.figmaFileName || 'Prototype Figma'
-        : s.baseUrl;
+      const meta =
+        s.targetType === 'prototype'
+          ? s.prototypeConfig?.figmaFileName || 'Prototype Figma'
+          : s.baseUrl;
       items.push({
         id: `study-${s.id}`,
         group: 'Daftar Studi',
         label: s.title,
-        hint: `${s.completedCount} resp • ${s.avgSusScore !== null ? `SUS ${s.avgSusScore.toFixed(1)}` : meta}`,
+        hint: `${s.completedCount} resp · ${s.avgSusScore !== null ? `SUS ${s.avgSusScore.toFixed(1)}` : meta}`,
         icon: s.targetType === 'prototype' ? Layers : BarChart3,
         keywords: `${s.title} ${meta} ${s.shortCode}`,
         onSelect: () => navigate(target),
@@ -184,7 +203,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     }
 
     return items;
-  }, [activeStudy, activeStudyId, navigate, studies, toast]);
+  }, [activeStudy, activeStudyId, navigate, studies, theme, toast, toggleTheme]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -218,7 +237,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-[2px] flex items-start justify-center pt-[12vh] px-4 utest-fade-in"
+      className="fixed inset-0 z-50 bg-black/40 dark:bg-black/60 flex items-start justify-center pt-[12vh] px-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -227,10 +246,10 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         role="dialog"
         aria-modal="true"
         aria-label="Navigasi cepat"
-        className="w-full max-w-lg bg-white border border-zinc-200 rounded-xl overflow-hidden shadow-xl utest-scale-in"
+        className="w-full max-w-lg bg-ios-elevated border border-ios-sep rounded-2xl overflow-hidden shadow-[var(--ios-shadow-sheet)]"
       >
-        <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-zinc-200">
-          <Search className="w-4 h-4 text-zinc-400 shrink-0" aria-hidden="true" />
+        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-ios-sep">
+          <Search className="w-4 h-4 text-ios-secondary shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
@@ -258,22 +277,22 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               }
             }}
             placeholder="Cari studi atau lompat ke halaman..."
-            className="w-full text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none bg-transparent"
+            className="w-full text-sm text-ios-ink placeholder:text-ios-secondary/75 focus:outline-none bg-transparent"
           />
-          <kbd className="px-1.5 py-0.5 text-[11px] font-mono bg-zinc-100 border border-zinc-200 rounded text-zinc-500 shrink-0">
+          <kbd className="px-1.5 py-0.5 text-[11px] font-mono bg-ios-fill border border-ios-sep rounded-md text-ios-secondary shrink-0">
             Esc
           </kbd>
         </div>
 
-        <div id="command-palette-list" role="listbox" className="max-h-[56vh] overflow-y-auto py-2">
+        <div id="command-palette-list" role="listbox" className="max-h-[56vh] overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-zinc-500">
+            <div className="px-4 py-8 text-center text-xs text-ios-secondary">
               Tidak ada hasil yang cocok.
             </div>
           ) : (
             groups.map((grp) => (
               <div key={grp.name} className="mb-1.5 last:mb-0">
-                <div className="px-3.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                <div className="px-3 py-1 text-[11px] font-semibold text-ios-secondary">
                   {grp.name}
                 </div>
                 {grp.items.map((item) => {
@@ -290,14 +309,16 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                       aria-selected={selected}
                       onMouseEnter={() => setActiveIdx(idx)}
                       onClick={() => runAction(item)}
-                      className={`w-full px-3.5 py-2 flex items-center justify-between gap-3 text-left text-xs transition-colors cursor-pointer ${
-                        selected ? 'bg-zinc-900 text-white' : 'text-zinc-800 hover:bg-zinc-50'
+                      className={`w-full px-3 py-2 rounded-xl flex items-center justify-between gap-3 text-left text-xs cursor-pointer ${
+                        selected
+                          ? 'bg-ios-primary text-ios-primary-fg'
+                          : 'text-ios-ink hover:bg-ios-fill-secondary'
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
                         <Icon
                           className={`w-3.5 h-3.5 shrink-0 ${
-                            selected ? 'text-zinc-300' : 'text-zinc-400'
+                            selected ? 'text-ios-primary-fg opacity-80' : 'text-ios-secondary'
                           }`}
                           aria-hidden="true"
                         />
@@ -306,7 +327,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                       {item.hint && (
                         <span
                           className={`text-[11px] truncate max-w-[180px] tabular-nums shrink-0 ${
-                            selected ? 'text-zinc-300' : 'text-zinc-500'
+                            selected ? 'text-ios-primary-fg opacity-75' : 'text-ios-secondary'
                           }`}
                         >
                           {item.hint}

@@ -560,7 +560,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
   };
 
   return (
-    <div className="min-h-dvh bg-zinc-50 pb-20">
+    <div className="min-h-dvh bg-ios-bg text-ios-ink pb-20">
       <AppHeader
         user={user}
         breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: studyDraft.title }]}
@@ -609,12 +609,12 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
         {/* STEP 1: SETUP & SCREEN */}
         {step === 1 && (
           <div className="max-w-4xl space-y-4">
-            <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
+            <div className="bg-ios-surface border border-ios-sep rounded-2xl p-5 space-y-4 shadow-[var(--ios-shadow-card)]">
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div className="sm:col-span-2">
                   <label
                     htmlFor="proto-study-title"
-                    className="block text-xs font-medium text-zinc-700 mb-1"
+                    className="block text-xs font-medium text-ios-secondary mb-1"
                   >
                     Judul Studi
                   </label>
@@ -628,7 +628,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                 <div>
                   <label
                     htmlFor="proto-viewport-preset"
-                    className="block text-xs font-medium text-zinc-700 mb-1"
+                    className="block text-xs font-medium text-ios-secondary mb-1"
                   >
                     Preset Layar
                   </label>
@@ -690,12 +690,12 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
 
             {/* Screen Gallery */}
             {screens.length > 0 && (
-              <div className="bg-white border border-zinc-200 rounded-lg p-4 space-y-3">
+              <div className="bg-ios-surface border border-ios-sep rounded-2xl p-4 sm:p-5 space-y-3 shadow-[var(--ios-shadow-card)]">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-medium text-zinc-900">
+                  <h3 className="text-sm font-medium text-ios-ink">
                     Daftar Screen ({screens.length})
                   </h3>
-                  <span className="text-xs text-zinc-500 tabular-nums">
+                  <span className="text-xs text-ios-secondary tabular-nums">
                     {hotspots.length} hotspot terdeteksi
                   </span>
                 </div>
@@ -703,20 +703,20 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                   {screens.map((scr, idx) => (
                     <div
                       key={scr.id}
-                      className="border border-zinc-200 rounded-lg p-2.5 flex items-start gap-3 bg-zinc-50/40"
+                      className="border border-ios-sep rounded-xl p-2.5 flex items-start gap-3 bg-ios-fill-secondary"
                     >
                       <QueuedScreenImage
                         src={scr.imageUrl}
                         alt={scr.name}
-                        className="w-14 h-20 rounded border border-zinc-200 bg-white shrink-0"
+                        className="w-14 h-20 rounded-lg border border-ios-sep bg-ios-surface shrink-0"
                       />
                       <div className="flex-1 min-w-0 space-y-1.5">
                         <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-semibold text-zinc-900 truncate tabular-nums">
+                          <span className="text-xs font-semibold text-ios-ink truncate tabular-nums">
                             {scr.orderIndex}. {scr.name}
                           </span>
                         </div>
-                        <div className="text-[11px] text-zinc-500 tabular-nums">
+                        <div className="text-[11px] text-ios-secondary tabular-nums">
                           {scr.width}×{scr.height} •{' '}
                           {hotspots.filter((h) => h.screenId === scr.id).length} hotspot
                         </div>
@@ -725,7 +725,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                             type="button"
                             disabled={idx === 0}
                             onClick={() => void moveScreen(idx, -1)}
-                            className="p-1 rounded border border-zinc-200 bg-white text-zinc-600 disabled:opacity-30 cursor-pointer"
+                            className="p-1 rounded-lg border border-ios-sep bg-ios-surface text-ios-secondary hover:text-ios-ink disabled:opacity-30 cursor-pointer"
                             title="Geser naik"
                             aria-label={`Geser ${scr.name} naik`}
                           >
@@ -735,7 +735,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                             type="button"
                             disabled={idx === screens.length - 1}
                             onClick={() => void moveScreen(idx, 1)}
-                            className="p-1 rounded border border-zinc-200 bg-white text-zinc-600 disabled:opacity-30 cursor-pointer"
+                            className="p-1 rounded-lg border border-ios-sep bg-ios-surface text-ios-secondary hover:text-ios-ink disabled:opacity-30 cursor-pointer"
                             title="Geser turun"
                             aria-label={`Geser ${scr.name} turun`}
                           >
@@ -776,10 +776,10 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                                 );
                               }
                             }}
-                            className={`px-2 py-0.5 text-[11px] rounded border cursor-pointer ${
+                            className={`px-2 py-0.5 text-[11px] rounded-lg border cursor-pointer ${
                               scr.scrollDirection === 'vertical'
-                                ? 'bg-zinc-900 text-white border-zinc-900'
-                                : 'bg-white text-zinc-600 border-zinc-200'
+                                ? 'bg-ios-primary text-ios-primary-fg border-ios-primary'
+                                : 'bg-ios-surface text-ios-secondary border-ios-sep'
                             }`}
                           >
                             Scroll
@@ -787,7 +787,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                           <button
                             type="button"
                             onClick={() => setDeleteScreenTarget(scr)}
-                            className="ml-auto p-1 rounded border border-zinc-200 bg-white text-zinc-500 hover:text-rose-700 cursor-pointer"
+                            className="ml-auto p-1 rounded-lg border border-ios-sep bg-ios-surface text-ios-secondary hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
                             aria-label={`Hapus screen ${scr.name}`}
                           >
                             <Trash2 className="w-3 h-3" aria-hidden="true" />
@@ -813,16 +813,16 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Left 60% */}
             <div className="lg:col-span-7 space-y-4">
-              <div className="bg-white border border-zinc-200 rounded-lg p-3 flex flex-wrap items-center gap-2">
+              <div className="bg-ios-surface border border-ios-sep rounded-2xl p-3 flex flex-wrap items-center gap-2 shadow-[var(--ios-shadow-card)]">
                 {studyDraft.missions.map((m, idx) => {
                   const active = m.id === missionDraft?.id;
                   return (
                     <div
                       key={m.id}
-                      className={`inline-flex items-center rounded-md border text-xs ${
+                      className={`inline-flex items-center rounded-xl border text-xs ${
                         active
-                          ? 'border-zinc-900 bg-zinc-900 text-white'
-                          : 'border-zinc-200 bg-zinc-50 text-zinc-700'
+                          ? 'border-ios-primary bg-ios-primary text-ios-primary-fg'
+                          : 'border-ios-sep bg-ios-fill-secondary text-ios-secondary hover:text-ios-ink'
                       }`}
                     >
                       <button
@@ -874,7 +874,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                   type="button"
                   disabled={addMissionMutation.isPending}
                   onClick={() => addMissionMutation.mutate()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-dashed border-zinc-300 text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-xl border border-dashed border-ios-sep-strong text-ios-secondary hover:bg-ios-fill-secondary hover:text-ios-ink disabled:opacity-50 cursor-pointer utest-pressable"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   {addMissionMutation.isPending ? 'Menambahkan...' : 'Tambah Task'}
@@ -883,9 +883,9 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
 
               {missionDraft ? (
                 <>
-                  <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
+                  <div className="bg-ios-surface border border-ios-sep rounded-2xl p-5 space-y-4 shadow-[var(--ios-shadow-card)]">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="text-sm font-semibold text-zinc-900">
+                      <h2 className="text-sm font-semibold text-ios-ink">
                         Skenario Task {missionDraft.orderIndex}
                       </h2>
                       <div className="flex items-center gap-2">
@@ -906,7 +906,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                               );
                             }
                           }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white text-violet-700 hover:bg-violet-50 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-violet-200 dark:border-violet-800/60 bg-violet-50/70 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 hover:bg-violet-100/70 dark:hover:bg-violet-950/60 cursor-pointer utest-pressable"
                         >
                           <Play className="w-3 h-3" />
                           Uji Task Ini
@@ -914,7 +914,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                         <button
                           type="button"
                           onClick={() => duplicateMissionMutation.mutate(missionDraft.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill cursor-pointer utest-pressable"
                         >
                           <CopyPlus className="w-3 h-3" />
                           Duplikat
@@ -922,7 +922,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteMissionOpen(true)}
-                          className="inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-rose-700 cursor-pointer"
+                          className="inline-flex items-center gap-1 text-xs text-ios-secondary hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           Hapus
@@ -931,18 +931,18 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                     </div>
 
                     <div>
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      <label className="block text-xs font-medium text-ios-secondary mb-1">
                         Judul Task
                       </label>
                       <input
                         type="text"
                         value={missionDraft.title}
                         onChange={(e) => updateMissionField('title', e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md"
+                        className="w-full px-3 py-2 text-sm bg-ios-surface border border-ios-sep text-ios-ink rounded-xl"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      <label className="block text-xs font-medium text-ios-secondary mb-1">
                         Konteks Awal
                         <TooltipIcon text="Cerita situasi awal bagi responden. Terbuka default di Mission Bar." />
                       </label>
@@ -950,7 +950,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                         rows={2}
                         value={missionDraft.contextText}
                         onChange={(e) => updateMissionField('contextText', e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md"
+                        className="w-full px-3 py-2 text-sm bg-ios-surface border border-ios-sep text-ios-ink rounded-xl"
                       />
                     </div>
                     <div>
@@ -958,7 +958,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                         const words = countWords(missionDraft.instruction);
                         return (
                           <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                            <label className="block text-xs font-medium text-zinc-700">
+                            <label className="block text-xs font-medium text-ios-secondary">
                               Instruksi Tugas
                             </label>
                             <div className="flex items-center gap-2.5">
@@ -970,7 +970,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                               {words > 0 && (
                                 <span
                                   className={`text-[11px] tabular-nums ${
-                                    words > 20 ? 'text-amber-700 font-medium' : 'text-zinc-500'
+                                    words > 20 ? 'text-amber-600 dark:text-amber-400 font-medium' : 'text-ios-secondary'
                                   }`}
                                 >
                                   {words} kata
@@ -985,28 +985,28 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                         rows={2}
                         value={missionDraft.instruction}
                         onChange={(e) => updateMissionField('instruction', e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md"
+                        className="w-full px-3 py-2 text-sm bg-ios-surface border border-ios-sep text-ios-ink rounded-xl"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-zinc-700 mb-1">
+                      <label className="block text-xs font-medium text-ios-secondary mb-1">
                         Petunjuk (Opsional)
                       </label>
                       <input
                         type="text"
                         value={missionDraft.hintText}
                         onChange={(e) => updateMissionField('hintText', e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-zinc-200 rounded-md"
+                        className="w-full px-3 py-2 text-sm bg-ios-surface border border-ios-sep text-ios-ink rounded-xl"
                       />
                     </div>
                   </div>
 
                   {/* Screen & Success Target Card */}
-                  <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
-                    <h3 className="text-sm font-semibold text-zinc-900">Screen & Target Sukses</h3>
+                  <div className="bg-ios-surface border border-ios-sep rounded-2xl p-5 space-y-4 shadow-[var(--ios-shadow-card)]">
+                    <h3 className="text-sm font-semibold text-ios-ink">Screen & Target Sukses</h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        <label className="block text-xs font-medium text-ios-secondary mb-1">
                           Screen Mulai
                         </label>
                         <select
@@ -1015,7 +1015,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                             updateMissionField('startUrl', e.target.value);
                             setActiveScreenId(e.target.value);
                           }}
-                          className="w-full px-3 py-2 text-xs border border-zinc-200 rounded-md bg-white"
+                          className="w-full px-3 py-2 text-xs border border-ios-sep rounded-xl bg-ios-surface text-ios-ink"
                         >
                           {screens.length === 0 && <option value="">Belum ada screen</option>}
                           {screens.map((s) => (
@@ -1027,7 +1027,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                       </div>
 
                       <div>
-                        <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        <label className="block text-xs font-medium text-ios-secondary mb-1">
                           Kondisi Sukses
                         </label>
                         <select
@@ -1041,7 +1041,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                               updateMissionField('successValue', screens[1]?.id ?? screens[0]?.id ?? '');
                             }
                           }}
-                          className="w-full px-3 py-2 text-xs border border-zinc-200 rounded-md bg-white"
+                          className="w-full px-3 py-2 text-xs border border-ios-sep rounded-xl bg-ios-surface text-ios-ink"
                         >
                           <option value="screen_reached">Sampai di Screen</option>
                           <option value="hotspot_click">Klik Hotspot Tertentu</option>
@@ -1052,13 +1052,13 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
 
                     {missionDraft.successType === 'screen_reached' && (
                       <div>
-                        <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        <label className="block text-xs font-medium text-ios-secondary mb-1">
                           Screen Tujuan
                         </label>
                         <select
                           value={missionDraft.successValue}
                           onChange={(e) => updateMissionField('successValue', e.target.value)}
-                          className="w-full px-3 py-2 text-xs border border-zinc-200 rounded-md bg-white"
+                          className="w-full px-3 py-2 text-xs border border-ios-sep rounded-xl bg-ios-surface text-ios-ink"
                         >
                           <option value="">Pilih screen tujuan...</option>
                           {screens.map((s) => (
@@ -1072,14 +1072,14 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
 
                     {missionDraft.successType === 'hotspot_click' && (
                       <div>
-                        <label className="block text-xs font-medium text-zinc-700 mb-1">
+                        <label className="block text-xs font-medium text-ios-secondary mb-1">
                           Hotspot Target
                         </label>
                         <div className="flex items-center gap-2">
-                          <div className="flex-1 px-3 py-2 text-xs border border-zinc-200 rounded-md bg-zinc-50 truncate">
+                          <div className="flex-1 px-3 py-2 text-xs border border-ios-sep rounded-xl bg-ios-fill-secondary text-ios-ink truncate">
                             {hotspotById.get(missionDraft.successValue)
                               ? `${hotspotById.get(missionDraft.successValue)!.label || 'Hotspot'} (${screenNameById.get(hotspotById.get(missionDraft.successValue)!.screenId) ?? ''})`
-                              : 'Belum dipilih — klik Pilih di Kanvas'}
+                              : 'Belum dipilih, klik Pilih di Kanvas'}
                           </div>
                           <button
                             type="button"
@@ -1087,7 +1087,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                               setRightPanelTab('canvas');
                               setPickMode({ type: 'target_hotspot' });
                             }}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer shrink-0"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill cursor-pointer shrink-0 utest-pressable"
                           >
                             <Crosshair className="w-3.5 h-3.5" />
                             Pilih di Kanvas
@@ -1104,7 +1104,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                       );
                       if (!conflict) return null;
                       return (
-                        <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                        <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-200">
                           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                           <span>{conflict}</span>
                         </div>
@@ -1127,8 +1127,8 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                     }
                   >
                     <div className="space-y-3 text-xs">
-                      <div className="border border-zinc-200 rounded-md p-3 space-y-2">
-                        <label className="flex items-center justify-between cursor-pointer font-medium text-zinc-900">
+                      <div className="border border-ios-sep rounded-xl p-3 space-y-2">
+                        <label className="flex items-center justify-between cursor-pointer font-medium text-ios-ink">
                           <span>Strict Guard (Cegat Hotspot Jebakan)</span>
                           <input
                             type="checkbox"
@@ -1139,13 +1139,13 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                                 strictGuardEnabled: e.target.checked,
                               })
                             }
-                            className="accent-zinc-900"
+                            className="accent-zinc-900 dark:accent-zinc-100"
                           />
                         </label>
                         {cfg.strictGuardEnabled && (
                           <div className="space-y-2 pt-1">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-zinc-600">
+                              <span className="text-ios-secondary">
                                 {cfg.blockedSelectors.length} hotspot diblokir
                               </span>
                               <button
@@ -1154,7 +1154,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                                   setRightPanelTab('canvas');
                                   setPickMode({ type: 'guardrail_hotspot' });
                                 }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill cursor-pointer"
                               >
                                 <Crosshair className="w-3 h-3" />
                                 Tambah dari Kanvas
@@ -1174,7 +1174,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                                           blockedSelectors: cfg.blockedSelectors.filter((x) => x !== id),
                                         })
                                       }
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 cursor-pointer"
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60 cursor-pointer"
                                     >
                                       {hs?.label || 'Hotspot'} ×
                                     </button>
@@ -1186,8 +1186,8 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                         )}
                       </div>
 
-                      <div className="border border-zinc-200 rounded-md p-3 space-y-2">
-                        <label className="flex items-center justify-between cursor-pointer font-medium text-zinc-900">
+                      <div className="border border-ios-sep rounded-xl p-3 space-y-2">
+                        <label className="flex items-center justify-between cursor-pointer font-medium text-ios-ink">
                           <span>Smart Friction Auto-Hint</span>
                           <input
                             type="checkbox"
@@ -1198,13 +1198,13 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                                 smartFrictionEnabled: e.target.checked,
                               })
                             }
-                            className="accent-zinc-900"
+                            className="accent-zinc-900 dark:accent-zinc-100"
                           />
                         </label>
                         {cfg.smartFrictionEnabled && (
                           <div className="grid grid-cols-2 gap-2 pt-1">
                             <div>
-                              <label className="block text-zinc-600 mb-1">Batas Missclick</label>
+                              <label className="block text-ios-secondary mb-1">Batas Missclick</label>
                               <input
                                 type="number"
                                 min={1}
@@ -1216,11 +1216,11 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                                     deadClickThreshold: Math.max(1, Number(e.target.value) || 2),
                                   })
                                 }
-                                className="w-full px-2 py-1 border border-zinc-200 rounded tabular-nums"
+                                className="w-full px-2 py-1 border border-ios-sep bg-ios-surface text-ios-ink rounded-lg tabular-nums"
                               />
                             </div>
                             <div>
-                              <label className="block text-zinc-600 mb-1">Idle Hint (dtk)</label>
+                              <label className="block text-ios-secondary mb-1">Idle Hint (dtk)</label>
                               <input
                                 type="number"
                                 min={0}
@@ -1232,15 +1232,15 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                                     idleHintSeconds: Math.max(0, Number(e.target.value) || 0),
                                   })
                                 }
-                                className="w-full px-2 py-1 border border-zinc-200 rounded tabular-nums"
+                                className="w-full px-2 py-1 border border-ios-sep bg-ios-surface text-ios-ink rounded-lg tabular-nums"
                               />
                             </div>
                           </div>
                         )}
                       </div>
 
-                      <div className="border border-zinc-200 rounded-md p-3 space-y-2">
-                        <label className="flex items-center justify-between cursor-pointer font-medium text-zinc-900">
+                      <div className="border border-ios-sep rounded-xl p-3 space-y-2">
+                        <label className="flex items-center justify-between cursor-pointer font-medium text-ios-ink">
                           <span>Off-Path Guard (Screen Diizinkan)</span>
                           <input
                             type="checkbox"
@@ -1251,7 +1251,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                                 offPathGuardEnabled: e.target.checked,
                               })
                             }
-                            className="accent-zinc-900"
+                            className="accent-zinc-900 dark:accent-zinc-100"
                           />
                         </label>
                         {cfg.offPathGuardEnabled && (
@@ -1270,10 +1270,10 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                                         : [...cfg.allowedUrlPatterns, s.id],
                                     })
                                   }
-                                  className={`px-2 py-1 rounded border cursor-pointer ${
+                                  className={`px-2 py-1 rounded-lg border cursor-pointer ${
                                     allowed
-                                      ? 'bg-zinc-900 text-white border-zinc-900'
-                                      : 'bg-white text-zinc-600 border-zinc-200'
+                                      ? 'bg-ios-primary text-ios-primary-fg border-ios-primary'
+                                      : 'bg-ios-surface text-ios-secondary border-ios-sep'
                                   }`}
                                 >
                                   {s.orderIndex}. {s.name}
@@ -1284,8 +1284,8 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between border border-zinc-200 rounded-md p-3">
-                        <label className="flex items-center gap-2 cursor-pointer font-medium text-zinc-900">
+                      <div className="flex items-center justify-between border border-ios-sep rounded-xl p-3">
+                        <label className="flex items-center gap-2 cursor-pointer font-medium text-ios-ink">
                           <input
                             type="checkbox"
                             checked={cfg.visualHintEnabled}
@@ -1295,7 +1295,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                                 visualHintEnabled: e.target.checked,
                               })
                             }
-                            className="accent-zinc-900"
+                            className="accent-zinc-900 dark:accent-zinc-100"
                           />
                           Visual Spotlight Hint
                         </label>
@@ -1306,7 +1306,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                               setRightPanelTab('canvas');
                               setPickMode({ type: 'visual_hint' });
                             }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill cursor-pointer"
                           >
                             <Crosshair className="w-3 h-3" />
                             Sorot Hotspot
@@ -1322,21 +1322,21 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                     badgeVariant={missionDraft.postSeqEnabled || missionDraft.postTextEnabled ? 'active' : 'optional'}
                   >
                     <div className="space-y-3 text-xs">
-                      <label className="flex items-center gap-2 cursor-pointer">
+                      <label className="flex items-center gap-2 cursor-pointer text-ios-ink">
                         <input
                           type="checkbox"
                           checked={missionDraft.postSeqEnabled}
                           onChange={(e) => updateMissionField('postSeqEnabled', e.target.checked)}
-                          className="accent-zinc-900"
+                          className="accent-zinc-900 dark:accent-zinc-100"
                         />
                         Tanyakan skor kemudahan (SEQ 1–7)
                       </label>
-                      <label className="flex items-center gap-2 cursor-pointer">
+                      <label className="flex items-center gap-2 cursor-pointer text-ios-ink">
                         <input
                           type="checkbox"
                           checked={missionDraft.postTextEnabled}
                           onChange={(e) => updateMissionField('postTextEnabled', e.target.checked)}
-                          className="accent-zinc-900"
+                          className="accent-zinc-900 dark:accent-zinc-100"
                         />
                         Tanyakan kendala / feedback teks
                       </label>
@@ -1344,13 +1344,13 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                   </CollapsibleSection>
                 </>
               ) : (
-                <div className="bg-white border border-zinc-200 rounded-lg p-8 text-center text-sm text-zinc-500">
+                <div className="bg-ios-surface border border-ios-sep rounded-2xl p-8 text-center text-sm text-ios-secondary shadow-[var(--ios-shadow-card)]">
                   Klik "Tambah Task" di atas untuk membuat task pertama.
                 </div>
               )}
             </div>
 
-            {/* Right 40% — Sticky Visual Canvas & Mission Bar Preview */}
+            {/* Right 40% - Sticky Visual Canvas & Mission Bar Preview */}
             <div className="lg:col-span-5 sticky top-28 space-y-3">
               <TabList
                 variant="segmented"

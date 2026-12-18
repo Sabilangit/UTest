@@ -236,7 +236,7 @@ export function PrototypeCanvasEditor({
 
   if (!activeScreen) {
     return (
-      <div className="bg-white border border-zinc-200 rounded-lg p-8 text-center text-xs text-zinc-500">
+      <div className="bg-ios-surface border border-ios-sep rounded-2xl p-8 text-center text-xs text-ios-secondary shadow-[var(--ios-shadow-card)]">
         Impor atau unggah screen terlebih dahulu di Step 1.
       </div>
     );
@@ -264,9 +264,9 @@ export function PrototypeCanvasEditor({
   };
 
   return (
-    <div className="bg-white border border-zinc-200 rounded-lg overflow-hidden">
+    <div className="bg-ios-surface border border-ios-sep rounded-2xl overflow-hidden shadow-[var(--ios-shadow-card)]">
       {/* Canvas Toolbar */}
-      <div className="px-3.5 py-2.5 border-b border-zinc-200 bg-zinc-50/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="px-3.5 py-2.5 border-b border-ios-sep bg-ios-fill-secondary flex flex-wrap items-center justify-between gap-2 text-xs">
         <select
           value={activeScreen.id}
           onChange={(e) => {
@@ -274,7 +274,7 @@ export function PrototypeCanvasEditor({
             onSelectScreen(e.target.value);
           }}
           aria-label="Pilih screen di kanvas"
-          className="px-2.5 py-1 border border-zinc-200 rounded bg-white text-xs font-medium max-w-[180px]"
+          className="px-2.5 py-1 border border-ios-sep rounded-lg bg-ios-surface text-ios-ink text-xs font-medium max-w-[180px]"
         >
           {screens.map((s) => (
             <option key={s.id} value={s.id}>
@@ -285,13 +285,13 @@ export function PrototypeCanvasEditor({
 
         <div className="flex items-center gap-1.5 flex-wrap">
           {/* Zoom Controls */}
-          <div className="inline-flex items-center rounded border border-zinc-200 bg-white overflow-hidden">
+          <div className="inline-flex items-center rounded-lg border border-ios-sep bg-ios-surface overflow-hidden">
             <button
               type="button"
               onClick={() => stepZoom(-1)}
               aria-label="Perkecil kanvas"
               title="Perkecil"
-              className="p-1 text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+              className="p-1 text-ios-secondary hover:bg-ios-fill cursor-pointer"
             >
               <Minus className="w-3 h-3" />
             </button>
@@ -299,7 +299,7 @@ export function PrototypeCanvasEditor({
               type="button"
               onClick={() => setZoomMode('fit')}
               title="Reset zoom ke Fit"
-              className="px-1.5 py-0.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 border-x border-zinc-200 tabular-nums cursor-pointer"
+              className="px-1.5 py-0.5 text-[11px] font-medium text-ios-ink hover:bg-ios-fill border-x border-ios-sep tabular-nums cursor-pointer"
             >
               {zoomMode === 'fit' ? 'Fit' : `${zoomMode}%`}
             </button>
@@ -308,14 +308,14 @@ export function PrototypeCanvasEditor({
               onClick={() => stepZoom(1)}
               aria-label="Perbesar kanvas"
               title="Perbesar"
-              className="p-1 text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+              className="p-1 text-ios-secondary hover:bg-ios-fill cursor-pointer"
             >
               <Plus className="w-3 h-3" />
             </button>
           </div>
 
           {pickMode ? (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-zinc-900 text-white text-[11px] font-medium">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-ios-primary text-ios-primary-fg text-[11px] font-medium">
               <Crosshair className="w-3 h-3" />
               Klik kotak hotspot
               {onCancelPick && (
@@ -323,7 +323,7 @@ export function PrototypeCanvasEditor({
                   type="button"
                   onClick={onCancelPick}
                   aria-label="Batal pilih"
-                  className="ml-1 hover:text-zinc-300 cursor-pointer"
+                  className="ml-1 opacity-75 hover:opacity-100 cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -335,10 +335,10 @@ export function PrototypeCanvasEditor({
                 type="button"
                 aria-pressed={!drawMode}
                 onClick={() => setDrawMode(false)}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-medium cursor-pointer ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer utest-pressable ${
                   !drawMode
-                    ? 'bg-zinc-900 text-white border-zinc-900'
-                    : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+                    ? 'bg-ios-primary text-ios-primary-fg border-ios-primary'
+                    : 'bg-ios-surface text-ios-secondary border-ios-sep hover:bg-ios-fill hover:text-ios-ink'
                 }`}
               >
                 <MousePointer className="w-3 h-3" />
@@ -351,10 +351,10 @@ export function PrototypeCanvasEditor({
                   setSelectedHotspotId(null);
                   setDrawMode(true);
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-medium cursor-pointer ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer utest-pressable ${
                   drawMode
-                    ? 'bg-zinc-900 text-white border-zinc-900'
-                    : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+                    ? 'bg-ios-primary text-ios-primary-fg border-ios-primary'
+                    : 'bg-ios-surface text-ios-secondary border-ios-sep hover:bg-ios-fill hover:text-ios-ink'
                 }`}
               >
                 <PlusSquare className="w-3 h-3" />
@@ -367,8 +367,8 @@ export function PrototypeCanvasEditor({
 
       {/* Flow Health Strip */}
       {(deadEnds.length > 0 || orphans.length > 0) && (
-        <div className="px-3.5 py-2 border-b border-amber-200 bg-amber-50/70 flex flex-wrap items-center gap-1.5 text-[11px] text-amber-900">
-          <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+        <div className="px-3.5 py-2 border-b border-amber-200 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/40 flex flex-wrap items-center gap-1.5 text-[11px] text-amber-900 dark:text-amber-200">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
           {deadEnds.length > 0 && (
             <span className="inline-flex flex-wrap items-center gap-1">
               <span className="font-medium">Buntu:</span>
@@ -377,7 +377,7 @@ export function PrototypeCanvasEditor({
                   key={`dead-${s.id}`}
                   type="button"
                   onClick={() => onSelectScreen(s.id)}
-                  className="px-1.5 py-0.5 rounded bg-white border border-amber-200 hover:bg-amber-100 cursor-pointer"
+                  className="px-1.5 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50 cursor-pointer"
                 >
                   {s.orderIndex}. {s.name}
                 </button>
@@ -392,7 +392,7 @@ export function PrototypeCanvasEditor({
                   key={`orphan-${s.id}`}
                   type="button"
                   onClick={() => onSelectScreen(s.id)}
-                  className="px-1.5 py-0.5 rounded bg-white border border-amber-200 hover:bg-amber-100 cursor-pointer"
+                  className="px-1.5 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50 cursor-pointer"
                 >
                   {s.orderIndex}. {s.name}
                 </button>
@@ -510,7 +510,7 @@ export function PrototypeCanvasEditor({
               >
                 {!drawMode && (
                   <span
-                    className={`pointer-events-none absolute -top-5 left-0 px-1.5 py-0.5 rounded bg-zinc-900 text-white text-[9.5px] font-medium whitespace-nowrap shadow-xs transition-opacity ${
+                    className={`pointer-events-none absolute -top-5 left-0 px-1.5 py-0.5 rounded bg-zinc-900 text-white text-[11px] font-medium whitespace-nowrap shadow-xs transition-opacity ${
                       isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                     }`}
                   >
@@ -578,11 +578,11 @@ export function PrototypeCanvasEditor({
 
       {/* Selected Hotspot Inspector */}
       {selectedHotspot && !pickMode && (
-        <div className="p-3 border-t border-zinc-200 bg-zinc-50 space-y-2.5 text-xs">
+        <div className="p-3 border-t border-ios-sep bg-ios-fill-secondary space-y-2.5 text-xs">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-zinc-900">
+            <span className="font-semibold text-ios-ink">
               Edit Hotspot
-              <span className="ml-1.5 font-normal text-[11px] text-zinc-500">
+              <span className="ml-1.5 font-normal text-[11px] text-ios-secondary">
                 (Geser / tarik sudut · Klik 2x untuk buka tujuan)
               </span>
             </span>
@@ -593,7 +593,7 @@ export function PrototypeCanvasEditor({
                   await onDeleteHotspot(selectedHotspot.id);
                   setSelectedHotspotId(null);
                 }}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/60 cursor-pointer"
               >
                 <Trash2 className="w-3 h-3" />
                 Hapus
@@ -602,7 +602,7 @@ export function PrototypeCanvasEditor({
                 type="button"
                 onClick={() => setSelectedHotspotId(null)}
                 aria-label="Tutup inspector"
-                className="p-1 text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                className="p-1 text-ios-secondary hover:text-ios-ink cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -617,7 +617,7 @@ export function PrototypeCanvasEditor({
                 void onUpdateHotspot(selectedHotspot.id, { label: e.target.value })
               }
               placeholder="Label hotspot"
-              className="px-2.5 py-1.5 border border-zinc-200 rounded bg-white"
+              className="px-2.5 py-1.5 border border-ios-sep rounded-lg bg-ios-surface text-ios-ink"
             />
             <select
               value={selectedHotspot.actionType}
@@ -626,7 +626,7 @@ export function PrototypeCanvasEditor({
                   actionType: e.target.value as PrototypeActionType,
                 })
               }
-              className="px-2.5 py-1.5 border border-zinc-200 rounded bg-white"
+              className="px-2.5 py-1.5 border border-ios-sep rounded-lg bg-ios-surface text-ios-ink"
             >
               <option value="navigate">Pindah Screen</option>
               <option value="overlay">Buka Overlay</option>
@@ -643,7 +643,7 @@ export function PrototypeCanvasEditor({
                     targetScreenId: e.target.value || null,
                   })
                 }
-                className="px-2.5 py-1.5 border border-zinc-200 rounded bg-white"
+                className="px-2.5 py-1.5 border border-ios-sep rounded-lg bg-ios-surface text-ios-ink"
               >
                 <option value="">Pilih screen tujuan...</option>
                 {screens.map((s) => (
@@ -662,7 +662,7 @@ export function PrototypeCanvasEditor({
                     transitionType: e.target.value as PrototypeTransitionType,
                   })
                 }
-                className="px-2.5 py-1.5 border border-zinc-200 rounded bg-white"
+                className="px-2.5 py-1.5 border border-ios-sep rounded-lg bg-ios-surface text-ios-ink"
               >
                 <option value="instant">Instan</option>
                 <option value="dissolve">Dissolve</option>
@@ -679,7 +679,7 @@ export function PrototypeCanvasEditor({
                     overlayPosition: e.target.value as PrototypeOverlayPosition,
                   })
                 }
-                className="px-2.5 py-1.5 border border-zinc-200 rounded bg-white"
+                className="px-2.5 py-1.5 border border-ios-sep rounded-lg bg-ios-surface text-ios-ink"
               >
                 <option value="center">Tengah (Modal)</option>
                 <option value="bottom">Bawah (Sheet)</option>

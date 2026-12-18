@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { Copy, Download, Maximize2, MessageSquare } from 'lucide-react';
 import { Modal } from './Modal.js';
 import { useToast } from './ToastProvider.js';
+import { Button, Input } from './ui/index.js';
 
 interface ShareKitModalProps {
   open: boolean;
@@ -57,63 +58,54 @@ export function ShareKitModal({
   return (
     <Modal open={open} title="Bagikan Studi" onClose={onClose}>
       <div className="space-y-1.5">
-        <label className="block text-xs font-medium text-zinc-700">Tautan Responden</label>
+        <label htmlFor="share-kit-url" className="block text-xs font-medium text-ios-ink">
+          Tautan Responden
+        </label>
         <div className="flex items-center gap-2">
-          <input
+          <Input
+            id="share-kit-url"
             type="text"
             readOnly
+            mono
+            controlSize="sm"
             value={shareUrl}
-            className="flex-1 px-3 py-2 text-xs font-mono bg-zinc-50 border border-zinc-200 rounded-md text-zinc-800"
+            className="flex-1 bg-ios-fill-secondary"
           />
-          <button
-            type="button"
-            onClick={copyLink}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
-          >
-            <Copy className="w-3.5 h-3.5" />
+          <Button variant="primary" size="sm" onClick={copyLink}>
+            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
             Salin
-          </button>
+          </Button>
         </div>
       </div>
 
       {qrDataUrl && (
-        <div className="border border-zinc-200 rounded-lg p-4 flex flex-col items-center gap-3 bg-zinc-50">
+        <div className="border border-ios-sep rounded-2xl p-4 flex flex-col items-center gap-3 bg-ios-fill-secondary">
           <img
             src={qrDataUrl}
             alt="QR Code Studi"
-            className={`bg-white p-2 rounded border border-zinc-200 transition-all ${
+            width={enlarged ? 256 : 144}
+            height={enlarged ? 256 : 144}
+            className={`bg-white p-2 rounded-xl border border-zinc-200 transition-[width,height] duration-200 ease-[var(--ease-out)] ${
               enlarged ? 'w-64 h-64' : 'w-36 h-36'
             }`}
           />
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setEnlarged((v) => !v)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
+            <Button variant="secondary" size="sm" onClick={() => setEnlarged((v) => !v)}>
+              <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
               {enlarged ? 'Perkecil' : 'Perbesar'}
-            </button>
-            <button
-              type="button"
-              onClick={downloadQr}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
+            </Button>
+            <Button variant="secondary" size="sm" onClick={downloadQr}>
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
               Unduh PNG
-            </button>
+            </Button>
           </div>
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={copyWhatsAppInvite}
-        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50 cursor-pointer"
-      >
-        <MessageSquare className="w-3.5 h-3.5" />
+      <Button variant="secondary" size="md" onClick={copyWhatsAppInvite} className="w-full">
+        <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
         Salin Undangan WA
-      </button>
+      </Button>
     </Modal>
   );
 }

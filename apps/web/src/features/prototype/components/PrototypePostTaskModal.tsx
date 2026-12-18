@@ -42,24 +42,24 @@ export function PrototypePostTaskModal({
   return (
     <>
       {postModal && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 utest-fade-in">
+        <div className="fixed inset-0 z-50 bg-black/45 dark:bg-black/65 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 ios-backdrop">
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby={postTitleId}
-            className="bg-white border border-zinc-200 rounded-t-2xl sm:rounded-xl w-full max-w-md p-5 space-y-4 shadow-lg utest-sheet-in sm:utest-scale-in"
+            className="bg-ios-elevated border border-ios-sep rounded-t-[24px] sm:rounded-[22px] w-full max-w-md p-5 space-y-4 shadow-[var(--ios-shadow-sheet)] ios-dialog-panel"
           >
             <div
               aria-hidden="true"
-              className="sm:hidden w-9 h-1 rounded-full bg-zinc-200 mx-auto -mt-1 mb-1"
+              className="sm:hidden w-9 h-1 rounded-full bg-ios-sep-strong mx-auto -mt-1 mb-1"
             />
-            <h2 id={postTitleId} className="text-sm font-semibold text-zinc-900">
+            <h2 id={postTitleId} className="text-sm font-semibold text-ios-ink">
               {postModal.status === 'success' ? 'Task Selesai' : 'Task Dilewati'}
             </h2>
 
             {postSeqEnabled && (
               <div className="space-y-2">
-                <p className="text-xs font-medium text-zinc-700">{postSeqPrompt}</p>
+                <p className="text-xs font-medium text-ios-secondary">{postSeqPrompt}</p>
                 <div role="radiogroup" aria-label={postSeqPrompt} className="grid grid-cols-7 gap-1.5">
                   {[1, 2, 3, 4, 5, 6, 7].map((n) => (
                     <button
@@ -68,17 +68,17 @@ export function PrototypePostTaskModal({
                       role="radio"
                       aria-checked={seqScore === n}
                       onClick={() => onSelectSeqScore(n)}
-                      className={`min-h-[44px] rounded-md border text-xs font-semibold tabular-nums cursor-pointer transition-colors ${
+                      className={`min-h-[44px] rounded-xl border text-xs font-semibold tabular-nums cursor-pointer transition-colors utest-pressable ${
                         seqScore === n
-                          ? 'bg-zinc-900 text-white border-zinc-900'
-                          : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
+                          ? 'bg-ios-primary text-ios-primary-fg border-ios-primary'
+                          : 'bg-ios-surface text-ios-ink border-ios-sep hover:bg-ios-fill'
                       }`}
                     >
                       {n}
                     </button>
                   ))}
                 </div>
-                <div className="flex justify-between text-[11px] text-zinc-500">
+                <div className="flex justify-between text-[11px] text-ios-secondary">
                   <span>Sangat Sulit</span>
                   <span>Sangat Mudah</span>
                 </div>
@@ -89,7 +89,7 @@ export function PrototypePostTaskModal({
               <div>
                 <label
                   htmlFor={feedbackId}
-                  className="block text-xs font-medium text-zinc-700 mb-1"
+                  className="block text-xs font-medium text-ios-secondary mb-1"
                 >
                   {postTextPrompt}
                 </label>
@@ -119,17 +119,21 @@ export function PrototypePostTaskModal({
       )}
 
       {singlePreviewDone && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 utest-fade-in">
+        <div className="fixed inset-0 z-50 bg-black/45 dark:bg-black/65 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 ios-backdrop">
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby={previewTitleId}
-            className="bg-white border border-zinc-200 rounded-t-2xl sm:rounded-xl w-full max-w-sm p-5 text-center space-y-3 shadow-lg utest-sheet-in sm:utest-scale-in"
+            className="bg-ios-elevated border border-ios-sep rounded-t-[24px] sm:rounded-[22px] w-full max-w-sm p-5 text-center space-y-3 shadow-[var(--ios-shadow-sheet)] ios-dialog-panel"
           >
-            <h2 id={previewTitleId} className="text-sm font-semibold text-zinc-900">
+            <div
+              aria-hidden="true"
+              className="sm:hidden w-9 h-1 rounded-full bg-ios-sep-strong mx-auto -mt-1 mb-1"
+            />
+            <h2 id={previewTitleId} className="text-sm font-semibold text-ios-ink">
               Uji Task Selesai
             </h2>
-            <p className="text-xs text-zinc-600">Mode preview tidak mencatat data ke laporan.</p>
+            <p className="text-xs text-ios-secondary">Mode preview tidak mencatat data ke laporan.</p>
             <div className="flex items-center justify-center gap-2 pt-1">
               <Button variant="secondary" size="sm" onClick={onRestartSinglePreview}>
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />

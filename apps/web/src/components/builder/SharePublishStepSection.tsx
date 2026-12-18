@@ -49,8 +49,8 @@ export function SharePublishStepSection({
       <Card className="p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-900">{heading}</h2>
-            <p className="text-xs text-zinc-500 mt-0.5 tabular-nums">{subtitle}</p>
+            <h2 className="text-sm font-semibold text-ios-ink">{heading}</h2>
+            <p className="text-xs text-ios-secondary mt-0.5 tabular-nums">{subtitle}</p>
           </div>
           {status === 'active' ? (
             <Button variant="secondary" size="sm" loading={statusPending} onClick={onPause}>
@@ -63,17 +63,22 @@ export function SharePublishStepSection({
           )}
         </div>
 
-        <ul className="divide-y divide-zinc-100 border-t border-zinc-100 text-xs">
+        <ul className="divide-y divide-ios-sep border-t border-ios-sep text-xs">
           {checks.map((chk) => (
             <li key={chk.label} className="py-2.5 flex items-center justify-between gap-3">
-              <span className="inline-flex items-center gap-2 text-zinc-700">
+              <span className="inline-flex items-center gap-2 text-ios-ink">
                 {chk.ok ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+                  <CheckCircle2
+                    className="w-4 h-4 text-emerald-700 dark:text-emerald-300 shrink-0"
+                    aria-hidden="true"
+                  />
                 ) : (
                   <AlertTriangle
                     aria-hidden="true"
                     className={`w-4 h-4 shrink-0 ${
-                      chk.required ? 'text-rose-700' : 'text-amber-600'
+                      chk.required
+                        ? 'text-rose-700 dark:text-rose-300'
+                        : 'text-amber-600 dark:text-amber-300'
                     }`}
                   />
                 )}
@@ -83,7 +88,7 @@ export function SharePublishStepSection({
                 <button
                   type="button"
                   onClick={chk.onAction}
-                  className="text-xs font-medium text-zinc-700 hover:text-zinc-900 underline cursor-pointer shrink-0"
+                  className="text-xs font-medium text-ios-ink underline cursor-pointer shrink-0"
                 >
                   {chk.actionLabel ?? 'Perbaiki'}
                 </button>
@@ -94,7 +99,7 @@ export function SharePublishStepSection({
       </Card>
 
       <Card className="p-5 space-y-3">
-        <h3 className="text-sm font-semibold text-zinc-900">Tautan & Sebar Responden</h3>
+        <h3 className="text-sm font-semibold text-ios-ink">Tautan & Sebar Responden</h3>
         <div className="flex flex-wrap items-center gap-2">
           <Input
             type="text"
@@ -103,7 +108,7 @@ export function SharePublishStepSection({
             controlSize="sm"
             aria-label="Tautan responden"
             value={shareUrl}
-            className="flex-1 min-w-[200px] bg-zinc-50 py-2"
+            className="flex-1 min-w-[200px] bg-ios-fill-secondary py-2"
           />
           <Button
             variant="secondary"
@@ -115,7 +120,9 @@ export function SharePublishStepSection({
               onToast('Link studi disalin');
             }}
             className={`py-2 ${
-              copied ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-50' : ''
+              copied
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:bg-emerald-500/15 dark:border-emerald-500/30 dark:text-emerald-300'
+                : ''
             }`}
           >
             {copied ? (

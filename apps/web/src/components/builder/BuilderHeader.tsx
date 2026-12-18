@@ -43,32 +43,32 @@ export function BuilderHeader({
   onOpenPreFlight,
 }: BuilderHeaderProps) {
   return (
-    <div className="sticky top-0 z-30 bg-white border-b border-zinc-200">
-      <div className="max-w-6xl mx-auto px-4 min-h-14 py-2 flex flex-wrap items-center justify-between gap-2.5">
+    <div className="bg-ios-surface border-b border-ios-sep">
+      <div className="max-w-6xl mx-auto px-4 min-h-14 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <Link
             to="/studies"
             aria-label="Kembali ke daftar studi"
-            className="p-1.5 rounded-md border border-zinc-200 text-zinc-600 hover:bg-zinc-50 shrink-0"
+            className="ios-touch-target p-1.5 rounded-xl border border-ios-sep text-ios-secondary hover:text-ios-ink hover:bg-ios-fill-secondary shrink-0"
             title="Kembali"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           </Link>
-          <h1 className="text-sm font-semibold text-zinc-900 truncate max-w-[160px] sm:max-w-xs">
+          <h1 className="text-base font-semibold text-ios-ink tracking-tight truncate max-w-[160px] sm:max-w-xs">
             {title}
           </h1>
           {badgeLabel && (
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 border border-zinc-200 shrink-0">
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-ios-fill-secondary text-ios-ink border border-ios-sep shrink-0">
               {badgeLabel}
             </span>
           )}
           <StudyStatusBadge status={status} />
           {anyDirty ? (
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 hidden md:inline shrink-0">
+            <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 hidden md:inline shrink-0">
               Belum disimpan
             </span>
           ) : (
-            <span className="text-xs text-zinc-500 hidden md:inline shrink-0">Tersimpan</span>
+            <span className="text-xs text-ios-secondary hidden md:inline shrink-0">Tersimpan</span>
           )}
         </div>
 
@@ -100,41 +100,46 @@ export function BuilderHeader({
 
       <nav
         aria-label={stepperAriaLabel}
-        className="max-w-6xl mx-auto px-4 border-t border-zinc-100 flex items-center gap-1.5 overflow-x-auto py-2"
+        className="max-w-6xl mx-auto px-4 pb-3 pt-0.5 overflow-x-auto"
       >
-        {steps.map((item, idx, arr) => {
-          const active = step === item.num;
-          return (
-            <Fragment key={item.num}>
-              <button
-                type="button"
-                aria-current={active ? 'step' : undefined}
-                onClick={() => onSelectStep(item.num)}
-                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-zinc-900 text-white'
-                    : 'bg-zinc-50 text-zinc-600 hover:bg-zinc-100 border border-zinc-200'
-                }`}
-              >
-                <span
-                  className={`w-4 h-4 rounded-full text-[11px] font-semibold tabular-nums inline-flex items-center justify-center ${
-                    item.done
-                      ? 'bg-emerald-500 text-white'
-                      : active
-                        ? 'bg-white text-zinc-900'
-                        : 'bg-zinc-200 text-zinc-700'
+        <div className="inline-flex items-center gap-1 rounded-xl bg-ios-fill p-1">
+          {steps.map((item, idx, arr) => {
+            const active = step === item.num;
+            return (
+              <Fragment key={item.num}>
+                <button
+                  type="button"
+                  aria-current={active ? 'step' : undefined}
+                  onClick={() => onSelectStep(item.num)}
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-[9px] text-xs font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 cursor-pointer utest-pressable ${
+                    active
+                      ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                      : 'text-ios-secondary hover:text-ios-ink'
                   }`}
                 >
-                  {item.done ? <Check className="w-2.5 h-2.5" aria-hidden="true" /> : item.num}
-                </span>
-                {item.label}
-              </button>
-              {idx < arr.length - 1 && (
-                <ChevronRight className="w-3.5 h-3.5 text-zinc-300 shrink-0" aria-hidden="true" />
-              )}
-            </Fragment>
-          );
-        })}
+                  <span
+                    className={`w-4 h-4 rounded-full text-[11px] font-semibold tabular-nums inline-flex items-center justify-center ${
+                      item.done
+                        ? 'bg-emerald-600 dark:bg-emerald-500 text-white'
+                        : active
+                          ? 'bg-ios-primary text-ios-primary-fg'
+                          : 'bg-ios-fill text-ios-secondary'
+                    }`}
+                  >
+                    {item.done ? <Check className="w-2.5 h-2.5" aria-hidden="true" /> : item.num}
+                  </span>
+                  {item.label}
+                </button>
+                {idx < arr.length - 1 && (
+                  <ChevronRight
+                    className="w-3.5 h-3.5 text-ios-secondary/60 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+              </Fragment>
+            );
+          })}
+        </div>
       </nav>
     </div>
   );

@@ -18,7 +18,6 @@ import { AppHeader } from '../../components/AppHeader.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { EmptyState } from '../../components/EmptyState.js';
 import { HeatmapCanvas } from '../../components/HeatmapCanvas.js';
-import { NarrativeCard } from '../../components/NarrativeCard.js';
 import { ShareKitModal } from '../../components/ShareKitModal.js';
 import { AnalyticsSkeleton } from '../../components/Skeletons.js';
 import {
@@ -211,7 +210,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
 
   if (overviewQuery.isError || tablesQuery.isError) {
     return (
-      <div className="min-h-dvh bg-zinc-50">
+      <div className="min-h-dvh bg-ios-bg">
         <AppHeader user={user} breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: 'Analitik' }]} />
         <main id="main-content" className="max-w-xl mx-auto px-4 py-12">
           <ErrorState
@@ -229,7 +228,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
 
   if (overviewQuery.isLoading || tablesQuery.isLoading || !overviewQuery.data || !tablesQuery.data) {
     return (
-      <div className="min-h-dvh bg-zinc-50">
+      <div className="min-h-dvh bg-ios-bg">
         <AppHeader user={user} breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: 'Analitik' }]} />
         <AnalyticsSkeleton />
       </div>
@@ -240,23 +239,25 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
   const tables = tablesQuery.data;
 
   return (
-    <div className="min-h-dvh bg-zinc-50 pb-16">
+    <div className="min-h-dvh bg-ios-bg pb-16">
       <AppHeader
         user={user}
         breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: study.title }]}
       />
 
-      <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-zinc-200">
-        <div className="max-w-6xl mx-auto px-4 min-h-14 py-2 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="bg-ios-surface border-b border-ios-sep">
+        <div className="max-w-6xl mx-auto px-4 min-h-14 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <Link
               to="/studies"
               aria-label="Kembali ke daftar studi"
-              className="p-1.5 rounded-md border border-zinc-200 text-zinc-600 hover:bg-zinc-50 shrink-0"
+              className="ios-touch-target p-1.5 rounded-xl border border-ios-sep text-ios-secondary hover:text-ios-ink hover:bg-ios-fill-secondary shrink-0"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             </Link>
-            <h1 className="text-sm font-semibold text-zinc-900 truncate">{study.title}</h1>
+            <h1 className="text-base font-semibold text-ios-ink tracking-tight truncate">
+              {study.title}
+            </h1>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -310,9 +311,9 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
           </div>
         </div>
 
-        <div className="max-w-6xl mx-auto px-4 border-t border-zinc-100">
+        <div className="max-w-6xl mx-auto px-4 pb-3 pt-0.5 overflow-x-auto">
           <TabList
-            variant="underline"
+            variant="segmented"
             idPrefix="analytics"
             ariaLabel="Navigasi analitik studi"
             value={tab}
@@ -342,9 +343,9 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               viewportFilter !== 'all' || Boolean(profileFieldFilter && profileValueFilter);
 
             return (
-              <div className="bg-white border border-zinc-200 rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+              <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-medium text-zinc-500 mr-1">Segmen:</span>
+                  <span className="text-[11px] font-medium text-ios-secondary mr-1">Segmen:</span>
                   {(
                     [
                       { id: 'all', label: 'Semua', count: opts.totalUnfilteredSessions },
@@ -362,16 +363,16 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                           type="button"
                           aria-pressed={active}
                           onClick={() => setViewportFilter(item.id)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-medium cursor-pointer ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border font-medium cursor-pointer utest-pressable ${
                             active
-                              ? 'bg-zinc-900 text-white border-zinc-900'
-                              : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                              ? 'bg-ios-primary text-ios-primary-fg border-transparent'
+                              : 'bg-ios-fill-secondary text-ios-ink border-ios-sep hover:bg-ios-fill'
                           }`}
                         >
                           <span>{item.label}</span>
                           <span
                             className={`text-[11px] tabular-nums ${
-                              active ? 'text-zinc-300' : 'text-zinc-500'
+                              active ? 'text-ios-primary-fg opacity-75' : 'text-ios-secondary'
                             }`}
                           >
                             {item.count}
@@ -432,7 +433,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                         setProfileFieldFilter('');
                         setProfileValueFilter('');
                       }}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 hover:bg-zinc-50 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-ios-sep bg-ios-surface text-ios-secondary hover:text-ios-ink hover:bg-ios-fill-secondary cursor-pointer"
                     >
                       <X className="w-3 h-3" aria-hidden="true" />
                       Reset
@@ -459,9 +460,8 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               />
             )}
 
-            <NarrativeCard summary={analytics.narrativeSummary} />
-
             <AnalyticsKpiGrid
+              narrativeSummary={analytics.narrativeSummary}
               totalSessions={analytics.totalSessions}
               completedCount={analytics.completedCount}
               maxRespondents={analytics.maxRespondents}

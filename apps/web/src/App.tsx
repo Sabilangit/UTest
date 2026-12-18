@@ -79,13 +79,13 @@ function RouteFallback() {
       role="status"
       aria-busy="true"
       aria-label="Memuat halaman"
-      className="min-h-dvh bg-zinc-50 flex items-center justify-center p-6"
+      className="min-h-dvh bg-ios-bg flex items-center justify-center p-6"
     >
       <div className="w-full max-w-sm space-y-3" aria-hidden="true">
-        <div className="h-1 w-full bg-zinc-200 rounded-full overflow-hidden">
-          <div className="h-full w-1/2 bg-zinc-900 rounded-full animate-pulse" />
+        <div className="h-1 w-full bg-ios-fill rounded-full overflow-hidden">
+          <div className="h-full w-1/2 bg-ios-primary rounded-full animate-pulse" />
         </div>
-        <p className="text-xs text-zinc-500 text-center">Memuat halaman...</p>
+        <p className="text-xs text-ios-secondary text-center">Memuat halaman...</p>
       </div>
       <span className="sr-only">Memuat halaman...</span>
     </div>
@@ -97,7 +97,7 @@ function ProtectedRoute({ children }: { children: (user: AuthUser) => React.Reac
 
   if (isLoading) {
     return (
-      <div className="min-h-dvh bg-zinc-50 max-w-6xl mx-auto px-4 py-10">
+      <div className="min-h-dvh bg-ios-bg max-w-6xl mx-auto px-4 py-10">
         <StudyListSkeleton />
       </div>
     );
@@ -105,7 +105,7 @@ function ProtectedRoute({ children }: { children: (user: AuthUser) => React.Reac
 
   if (isError) {
     return (
-      <div className="min-h-dvh bg-zinc-50 max-w-lg mx-auto px-4 py-16">
+      <div className="min-h-dvh bg-ios-bg max-w-lg mx-auto px-4 py-16">
         <ErrorState
           title="Tidak dapat terhubung ke server"
           message="Periksa koneksi atau status server lalu coba lagi."
@@ -132,7 +132,7 @@ function StudyBuilderSwitch({ user }: { user: AuthUser }) {
 
   if (isError) {
     return (
-      <div className="min-h-dvh bg-zinc-50 max-w-lg mx-auto px-4 py-16">
+      <div className="min-h-dvh bg-ios-bg max-w-lg mx-auto px-4 py-16">
         <ErrorState
           title="Gagal memuat editor studi"
           message="Data studi tidak dapat diambil. Silakan coba lagi."
@@ -144,7 +144,7 @@ function StudyBuilderSwitch({ user }: { user: AuthUser }) {
 
   if (isLoading) {
     return (
-      <div className="min-h-dvh bg-zinc-50">
+      <div className="min-h-dvh bg-ios-bg">
         <BuilderSkeleton />
       </div>
     );

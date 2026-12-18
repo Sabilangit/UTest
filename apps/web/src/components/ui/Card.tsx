@@ -8,7 +8,7 @@ export function Card({ interactive = false, className = '', children, ...rest }:
   return (
     <div
       className={[
-        'bg-white border border-zinc-200 rounded-lg',
+        'bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)]',
         interactive ? 'utest-card-hover' : '',
         className,
       ]

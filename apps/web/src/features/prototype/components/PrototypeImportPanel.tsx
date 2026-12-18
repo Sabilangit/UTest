@@ -598,9 +598,9 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
   );
 
   return (
-    <div className="bg-white border border-zinc-200 rounded-lg p-4 space-y-4">
+    <div className="bg-ios-surface border border-ios-sep rounded-2xl p-4 sm:p-5 space-y-4 shadow-[var(--ios-shadow-card)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-medium text-zinc-900">Impor Screen Prototype</h3>
+        <h3 className="text-sm font-medium text-ios-ink">Impor Screen Prototype</h3>
         <TabList
           variant="segmented"
           idPrefix="proto-import"
@@ -646,15 +646,15 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
           aria-labelledby="proto-import-tab-plugin"
           className="space-y-3 text-xs"
         >
-          <div className="bg-zinc-50 border border-zinc-200 rounded-md p-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-zinc-700">
+          <div className="bg-ios-fill-secondary border border-ios-sep rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-ios-secondary">
               Gratis & tanpa batas di akun Figma Starter (hotspot + scroll otomatis terbaca).
             </span>
             <button
               type="button"
               onClick={handleMintToken}
               disabled={minting}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-900 text-white font-medium hover:bg-zinc-800 disabled:opacity-50 cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-ios-primary text-ios-primary-fg font-medium hover:bg-ios-primary-hover disabled:opacity-50 cursor-pointer shrink-0 utest-pressable"
             >
               {minting ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -668,7 +668,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
           {syncToken && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                <label className="block text-[11px] font-medium text-ios-secondary mb-1">
                   URL Server UTest
                 </label>
                 <div className="flex items-center gap-1.5">
@@ -676,24 +676,24 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                     type="text"
                     readOnly
                     value={serverUrl}
-                    className="flex-1 min-w-0 px-2.5 py-1.5 font-mono text-xs bg-zinc-50 border border-zinc-200 rounded-md"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 font-mono text-xs bg-ios-fill-secondary border border-ios-sep text-ios-ink rounded-xl"
                   />
                   <button
                     type="button"
                     onClick={() => copyText('url', serverUrl, 'URL Server disalin')}
-                    className="px-2.5 py-1.5 border border-zinc-200 rounded-md bg-white hover:bg-zinc-50 cursor-pointer"
+                    className="px-2.5 py-1.5 border border-ios-sep rounded-xl bg-ios-surface hover:bg-ios-fill cursor-pointer utest-pressable"
                     aria-label="Salin URL Server"
                   >
                     {copiedField === 'url' ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-700" />
+                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                     ) : (
-                      <Copy className="w-3.5 h-3.5 text-zinc-600" />
+                      <Copy className="w-3.5 h-3.5 text-ios-secondary" />
                     )}
                   </button>
                 </div>
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-zinc-600 mb-1">
+                <label className="block text-[11px] font-medium text-ios-secondary mb-1">
                   Token Sync (15 menit)
                 </label>
                 <div className="flex items-center gap-1.5">
@@ -701,18 +701,18 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                     type="text"
                     readOnly
                     value={syncToken}
-                    className="flex-1 min-w-0 px-2.5 py-1.5 font-mono text-xs bg-zinc-50 border border-zinc-200 rounded-md"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 font-mono text-xs bg-ios-fill-secondary border border-ios-sep text-ios-ink rounded-xl"
                   />
                   <button
                     type="button"
                     onClick={() => copyText('token', syncToken, 'Token Sync disalin')}
-                    className="px-2.5 py-1.5 border border-zinc-200 rounded-md bg-white hover:bg-zinc-50 cursor-pointer"
+                    className="px-2.5 py-1.5 border border-ios-sep rounded-xl bg-ios-surface hover:bg-ios-fill cursor-pointer utest-pressable"
                     aria-label="Salin Token Sync"
                   >
                     {copiedField === 'token' ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-700" />
+                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                     ) : (
-                      <Copy className="w-3.5 h-3.5 text-zinc-600" />
+                      <Copy className="w-3.5 h-3.5 text-ios-secondary" />
                     )}
                   </button>
                 </div>
@@ -720,8 +720,8 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100">
-            <span className="text-[11px] text-zinc-500 font-mono">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-ios-sep">
+            <span className="text-[11px] text-ios-secondary font-mono">
               Figma: Plugins → Development → Import plugin from manifest (packages/figma-plugin/manifest.json)
             </span>
 
@@ -739,7 +739,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
               type="button"
               disabled={importingBundle}
               onClick={() => jsonInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 font-medium cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill font-medium cursor-pointer disabled:opacity-50 utest-pressable"
             >
               {importingBundle ? (
                 <>
@@ -767,17 +767,17 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
           {restError && (
             <div
               role="alert"
-              className="px-3 py-2.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 space-y-2"
+              className="px-3 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200 space-y-2"
             >
               <div className="flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                 <span>{restError.message}</span>
               </div>
               {restError.code === 'FIGMA_RATE_LIMIT' && (
                 <button
                   type="button"
                   onClick={() => setTab('plugin')}
-                  className="px-2.5 py-1 rounded bg-zinc-900 text-white font-medium cursor-pointer"
+                  className="px-2.5 py-1 rounded-lg bg-ios-primary text-ios-primary-fg font-medium cursor-pointer utest-pressable"
                 >
                   Pindah ke Plugin Figma
                 </button>
@@ -791,7 +791,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                 <div>
                   <label
                     htmlFor="figma-rest-url"
-                    className="block font-medium text-zinc-700 mb-1"
+                    className="block font-medium text-ios-secondary mb-1"
                   >
                     Link File / Prototype Figma
                   </label>
@@ -802,13 +802,13 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                     value={figmaUrl}
                     onChange={(e) => setFigmaUrl(e.target.value)}
                     placeholder="https://www.figma.com/design/..."
-                    className="w-full px-3 py-2 text-xs font-mono border border-zinc-200 rounded-md"
+                    className="w-full px-3 py-2 text-xs font-mono bg-ios-surface border border-ios-sep text-ios-ink rounded-xl"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="figma-rest-token"
-                    className="block font-medium text-zinc-700 mb-1"
+                    className="block font-medium text-ios-secondary mb-1"
                   >
                     Personal Access Token
                   </label>
@@ -819,19 +819,19 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                     value={accessToken}
                     onChange={(e) => setAccessToken(e.target.value)}
                     placeholder="figd_... (tidak disimpan di server)"
-                    className="w-full px-3 py-2 text-xs font-mono border border-zinc-200 rounded-md"
+                    className="w-full px-3 py-2 text-xs font-mono bg-ios-surface border border-ios-sep text-ios-ink rounded-xl"
                   />
                 </div>
               </div>
 
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-zinc-500">
+                <span className="text-[11px] text-ios-secondary">
                   Cocok untuk akun Figma Pro / Education / Organization.
                 </span>
                 <button
                   type="submit"
                   disabled={loadingPlan}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-zinc-900 text-white font-medium hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-ios-primary text-ios-primary-fg font-medium hover:bg-ios-primary-hover disabled:opacity-50 cursor-pointer utest-pressable"
                 >
                   {loadingPlan && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   {loadingPlan ? 'Memuat...' : 'Muat Daftar Frame'}
@@ -840,9 +840,9 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
             </form>
           ) : (
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-50 border border-zinc-200 rounded-md px-3 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-ios-fill-secondary border border-ios-sep rounded-xl px-3 py-2">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <span className="font-semibold text-zinc-900 truncate">
+                  <span className="font-semibold text-ios-ink truncate">
                     {figmaPlan.fileName || 'File Figma'}
                   </span>
                   {figmaPlan.pages.length > 1 && (
@@ -851,7 +851,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                       disabled={importingPlan || loadingPageFrames}
                       value={selectedPageId}
                       onChange={(e) => void handleSelectPage(e.target.value)}
-                      className="px-2 py-1 text-xs border border-zinc-200 rounded bg-white disabled:opacity-50"
+                      className="px-2 py-1 text-xs border border-ios-sep rounded-lg bg-ios-surface text-ios-ink disabled:opacity-50"
                     >
                       {figmaPlan.pages.map((p) => (
                         <option key={p.id} value={p.id}>
@@ -861,7 +861,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                     </select>
                   )}
                   {loadingPageFrames && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-500" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-ios-secondary" />
                   )}
                 </div>
 
@@ -872,7 +872,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                     onClick={() =>
                       setSelectedNodeIds(new Set(activeFrames.map((f) => f.figmaNodeId)))
                     }
-                    className="text-zinc-600 hover:text-zinc-900 underline cursor-pointer disabled:opacity-50"
+                    className="text-ios-secondary hover:text-ios-ink underline cursor-pointer disabled:opacity-50"
                   >
                     Pilih semua
                   </button>
@@ -880,7 +880,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                     type="button"
                     disabled={importingPlan || loadingPageFrames || activeFrames.length === 0}
                     onClick={() => setSelectedNodeIds(new Set())}
-                    className="text-zinc-600 hover:text-zinc-900 underline cursor-pointer disabled:opacity-50"
+                    className="text-ios-secondary hover:text-ios-ink underline cursor-pointer disabled:opacity-50"
                   >
                     Kosongkan
                   </button>
@@ -889,26 +889,26 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
 
               {activeFrames.length > 10 && (
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <Search className="w-3.5 h-3.5 text-ios-secondary absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     disabled={importingPlan || loadingPageFrames}
                     value={frameSearch}
                     onChange={(e) => setFrameSearch(e.target.value)}
                     placeholder="Cari frame..."
-                    className="w-full pl-8 pr-3 py-1.5 text-xs border border-zinc-200 rounded-md"
+                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-ios-surface border border-ios-sep text-ios-ink rounded-xl"
                   />
                 </div>
               )}
 
-              <div className="max-h-56 overflow-y-auto divide-y divide-zinc-100 border border-zinc-200 rounded-md">
+              <div className="max-h-56 overflow-y-auto divide-y divide-ios-sep border border-ios-sep rounded-xl bg-ios-surface">
                 {loadingPageFrames ? (
-                  <div className="p-4 flex items-center justify-center gap-2 text-zinc-500">
+                  <div className="p-4 flex items-center justify-center gap-2 text-ios-secondary">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     <span>Memuat frame halaman...</span>
                   </div>
                 ) : filteredFrames.length === 0 ? (
-                  <div className="p-4 text-center text-zinc-500">
+                  <div className="p-4 text-center text-ios-secondary">
                     {activeFrames.length === 0
                       ? 'Halaman ini tidak memiliki frame screen.'
                       : 'Frame tidak ditemukan.'}
@@ -919,7 +919,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                     return (
                       <label
                         key={f.figmaNodeId}
-                        className="flex items-center gap-2.5 px-3 py-2 hover:bg-zinc-50 cursor-pointer"
+                        className="flex items-center gap-2.5 px-3 py-2 hover:bg-ios-fill-secondary cursor-pointer"
                       >
                         <input
                           type="checkbox"
@@ -933,17 +933,17 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                               return next;
                             });
                           }}
-                          className="accent-zinc-900"
+                          className="accent-zinc-900 dark:accent-zinc-100"
                         />
-                        <span className="flex-1 min-w-0 truncate font-medium text-zinc-900">
+                        <span className="flex-1 min-w-0 truncate font-medium text-ios-ink">
                           {f.name}
                         </span>
                         {f.scrollDirection === 'vertical' && (
-                          <span className="px-1.5 py-0.5 text-[10px] rounded bg-zinc-100 text-zinc-700 border border-zinc-200 shrink-0">
+                          <span className="px-1.5 py-0.5 text-[11px] rounded-md bg-ios-fill text-ios-secondary border border-ios-sep shrink-0">
                             Scroll
                           </span>
                         )}
-                        <span className="text-[11px] text-zinc-500 tabular-nums shrink-0">
+                        <span className="text-[11px] text-ios-secondary tabular-nums shrink-0">
                           {f.width}×{f.height}
                         </span>
                       </label>
@@ -953,15 +953,15 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
               </div>
 
               {selectedFrames.length > 100 && !importingPlan && (
-                <div className="text-[11px] text-zinc-500 tabular-nums">
-                  {selectedFrames.length} screen dipilih — impor bertahap membutuhkan ~1–2 menit.
+                <div className="text-[11px] text-ios-secondary tabular-nums">
+                  {selectedFrames.length} screen dipilih, impor bertahap membutuhkan ~1–2 menit.
                 </div>
               )}
 
               {importingPlan && importProgress && (
-                <div className="space-y-1.5 bg-zinc-50 border border-zinc-200 rounded-md p-2.5">
+                <div className="space-y-1.5 bg-ios-fill-secondary border border-ios-sep rounded-xl p-2.5">
                   <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="font-medium text-zinc-800 tabular-nums">
+                    <span className="font-medium text-ios-ink tabular-nums">
                       {importProgress.label}
                     </span>
                     <button
@@ -969,14 +969,14 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                       onClick={() => {
                         cancelImportRef.current = true;
                       }}
-                      className="text-zinc-600 hover:text-zinc-900 underline cursor-pointer"
+                      className="text-ios-secondary hover:text-ios-ink underline cursor-pointer"
                     >
                       Batalkan
                     </button>
                   </div>
-                  <div className="h-1.5 w-full bg-zinc-200 rounded-full overflow-hidden">
+                  <div className="h-1.5 w-full bg-ios-fill rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-zinc-900 transition-all duration-200"
+                      className="h-full bg-ios-primary transition-[width] duration-200"
                       style={{ width: `${importProgress.pct}%` }}
                     />
                   </div>
@@ -984,7 +984,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] text-zinc-500 tabular-nums">
+                <span className="text-[11px] text-ios-secondary tabular-nums">
                   {selectedFrames.length}/{activeFrames.length} screen dipilih
                 </span>
                 <div className="flex items-center gap-2">
@@ -996,7 +996,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                       setPageFramesMap({});
                       setRestError(null);
                     }}
-                    className="px-3 py-1.5 rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 font-medium cursor-pointer disabled:opacity-50"
+                    className="px-3 py-1.5 rounded-xl border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill font-medium cursor-pointer disabled:opacity-50 utest-pressable"
                   >
                     Ganti Link
                   </button>
@@ -1006,7 +1006,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                       importingPlan || loadingPageFrames || selectedFrames.length === 0
                     }
                     onClick={() => void handleImportSelected()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-zinc-900 text-white font-medium hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-ios-primary text-ios-primary-fg font-medium hover:bg-ios-primary-hover disabled:opacity-50 cursor-pointer utest-pressable"
                   >
                     {importingPlan && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                     {importingPlan
@@ -1043,17 +1043,17 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
             type="button"
             disabled={uploadingFiles}
             onClick={() => fileInputRef.current?.click()}
-            className="w-full border border-dashed border-zinc-300 rounded-lg py-6 px-4 text-center hover:bg-zinc-50 transition-colors cursor-pointer disabled:opacity-50 flex flex-col items-center gap-2"
+            className="w-full border border-dashed border-ios-sep-strong rounded-2xl py-6 px-4 text-center hover:bg-ios-fill-secondary transition-colors cursor-pointer disabled:opacity-50 flex flex-col items-center gap-2 utest-pressable"
           >
             {uploadingFiles ? (
-              <Loader2 className="w-5 h-5 animate-spin text-zinc-500" />
+              <Loader2 className="w-5 h-5 animate-spin text-ios-secondary" />
             ) : (
-              <Upload className="w-5 h-5 text-zinc-400" />
+              <Upload className="w-5 h-5 text-ios-secondary" />
             )}
-            <span className="font-medium text-zinc-800">
+            <span className="font-medium text-ios-ink">
               {uploadingFiles ? 'Mengunggah screen...' : 'Pilih PNG / JPG / WebP (bisa banyak)'}
             </span>
-            <span className="text-[11px] text-zinc-500">Maksimal 3 MB per gambar</span>
+            <span className="text-[11px] text-ios-secondary">Maksimal 3 MB per gambar</span>
           </button>
         </div>
       )}

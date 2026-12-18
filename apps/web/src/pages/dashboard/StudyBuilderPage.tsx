@@ -717,7 +717,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
   };
 
   return (
-    <div className="min-h-dvh bg-zinc-50 pb-20">
+    <div className="min-h-dvh bg-ios-bg pb-20">
       <AppHeader
         user={user}
         breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: studyDraft.title }]}
@@ -756,11 +756,11 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
         {/* STEP 1: SETUP & PASANG */}
         {step === 1 && (
           <div className="max-w-3xl space-y-4">
-            <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
+            <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-5 space-y-4">
               <div>
                 <label
                   htmlFor="builder-study-title"
-                  className="block text-xs font-medium text-zinc-700 mb-1"
+                  className="block text-xs font-medium text-ios-ink mb-1.5"
                 >
                   Judul Studi
                 </label>
@@ -776,7 +776,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                 <div className="sm:col-span-2">
                   <label
                     htmlFor="builder-study-url"
-                    className="block text-xs font-medium text-zinc-700 mb-1"
+                    className="block text-xs font-medium text-ios-ink mb-1.5"
                   >
                     URL Web Target
                   </label>
@@ -791,7 +791,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                 <div>
                   <label
                     htmlFor="builder-study-max"
-                    className="block text-xs font-medium text-zinc-700 mb-1"
+                    className="block text-xs font-medium text-ios-ink mb-1.5"
                   >
                     Batas Responden
                     <TooltipIcon text="Studi otomatis ditutup saat kuota responden selesai tercapai." />
@@ -837,13 +837,13 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
         {step === 2 && (
           <div className="space-y-4">
             <div className="flex items-center justify-between lg:hidden">
-              <span className="text-xs font-medium text-zinc-600">Editor Task</span>
+              <span className="text-xs font-medium text-ios-secondary">Editor Task</span>
               <button
                 type="button"
                 onClick={() => setMobilePreviewOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border border-ios-sep bg-ios-surface text-ios-ink cursor-pointer"
               >
-                <Eye className="w-3.5 h-3.5" />
+                <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                 {mobilePreviewOpen ? 'Tutup Preview' : 'Lihat Preview'}
               </button>
             </div>
@@ -873,10 +873,10 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
             {pickerState && (
               <div
                 role="status"
-                className="bg-zinc-900 text-white rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs utest-scale-in"
+                className="bg-ios-primary text-ios-primary-fg rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs shadow-[var(--ios-shadow-card)]"
               >
                 <div className="flex items-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-300 shrink-0" aria-hidden="true" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" aria-hidden="true" />
                   <span>
                     Menunggu pilihan dari tab web target ({pickerState.purpose === 'record_flow' ? 'Rekam Alur' : 'Visual Picker'})...
                   </span>
@@ -884,9 +884,9 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                 <button
                   type="button"
                   onClick={() => setPickerState(null)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 cursor-pointer"
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-3 h-3" aria-hidden="true" />
                   Batalkan
                 </button>
               </div>
@@ -896,7 +896,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
               {/* Left 60% (7 cols) */}
               <div className="lg:col-span-7 space-y-4">
                 {/* Task Selector Strip */}
-                <div className="bg-white border border-zinc-200 rounded-lg p-3 flex flex-wrap items-center gap-2">
+                <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-3 flex flex-wrap items-center gap-2">
                   {studyDraft.missions.map((m, idx) => {
                     const active = m.id === missionDraft?.id;
                     const candidate = active && missionDraft ? missionDraft : m;
@@ -906,10 +906,10 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                     return (
                       <div
                         key={m.id}
-                        className={`inline-flex items-center rounded-md border text-xs ${
+                        className={`inline-flex items-center rounded-xl border text-xs ${
                           active
-                            ? 'border-zinc-900 bg-zinc-900 text-white'
-                            : 'border-zinc-200 bg-zinc-50 text-zinc-700'
+                            ? 'border-transparent bg-ios-primary text-ios-primary-fg'
+                            : 'border-ios-sep bg-ios-fill-secondary text-ios-ink'
                         }`}
                       >
                         <button
@@ -951,7 +951,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                               title="Geser naik"
                               aria-label="Geser task naik"
                             >
-                              <ArrowUp className="w-3 h-3" />
+                              <ArrowUp className="w-3 h-3" aria-hidden="true" />
                             </button>
                             <button
                               type="button"
@@ -961,7 +961,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                               title="Geser turun"
                               aria-label="Geser task turun"
                             >
-                              <ArrowDown className="w-3 h-3" />
+                              <ArrowDown className="w-3 h-3" aria-hidden="true" />
                             </button>
                           </span>
                         )}
@@ -972,9 +972,9 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                   <button
                     type="button"
                     onClick={() => addMissionMutation.mutate(undefined)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-dashed border-zinc-300 text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-xl border border-dashed border-ios-sep-strong text-ios-ink hover:bg-ios-fill-secondary cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                     Tambah Task
                   </button>
 
@@ -1000,35 +1000,35 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                 {missionDraft ? (
                   <>
                     {/* Card 1: Skenario & Instruksi */}
-                    <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
+                    <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-5 space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h2 className="text-sm font-semibold text-zinc-900">
+                        <h2 className="text-sm font-semibold text-ios-ink">
                           Skenario Task {missionDraft.orderIndex}
                         </h2>
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
                             onClick={handleTestSingleMission}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white text-violet-700 hover:bg-violet-50 cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-xl border border-ios-sep bg-ios-surface text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-500/15 cursor-pointer"
                           >
-                            <Play className="w-3 h-3" />
+                            <Play className="w-3 h-3" aria-hidden="true" />
                             Uji Task Ini
                           </button>
                           <button
                             type="button"
                             onClick={() => duplicateMissionMutation.mutate(missionDraft.id)}
                             disabled={duplicateMissionMutation.isPending}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-xl border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill-secondary cursor-pointer"
                           >
-                            <CopyPlus className="w-3 h-3" />
+                            <CopyPlus className="w-3 h-3" aria-hidden="true" />
                             Duplikat
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteMissionOpen(true)}
-                            className="inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-rose-700 cursor-pointer"
+                            className="inline-flex items-center gap-1 text-xs text-ios-secondary hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                             Hapus
                           </button>
                         </div>
@@ -1037,7 +1037,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                       <div>
                         <label
                           htmlFor="mission-title"
-                          className="block text-xs font-medium text-zinc-700 mb-1"
+                          className="block text-xs font-medium text-ios-ink mb-1.5"
                         >
                           Judul Task
                         </label>
@@ -1047,14 +1047,14 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                           value={missionDraft.title}
                           onChange={(e) => updateMissionField('title', e.target.value)}
                           placeholder="Tambah Produk ke Keranjang"
-                          className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                          className="w-full px-3.5 py-2 text-base sm:text-sm bg-ios-surface text-ios-ink placeholder:text-ios-secondary/75 border border-ios-sep rounded-xl focus:outline-none focus:border-ios-ink"
                         />
                       </div>
 
                       <div>
                         <label
                           htmlFor="mission-context"
-                          className="block text-xs font-medium text-zinc-700 mb-1"
+                          className="block text-xs font-medium text-ios-ink mb-1.5"
                         >
                           Konteks Awal
                           <TooltipIcon text="Cerita situasi awal bagi responden. Tampil terbuka default di bagian atas Mission Bar." />
@@ -1065,7 +1065,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                           value={missionDraft.contextText}
                           onChange={(e) => updateMissionField('contextText', e.target.value)}
                           placeholder="Anda adalah pembeli yang sedang melihat halaman katalog..."
-                          className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                          className="w-full px-3.5 py-2 text-base sm:text-sm bg-ios-surface text-ios-ink placeholder:text-ios-secondary/75 border border-ios-sep rounded-xl focus:outline-none focus:border-ios-ink"
                         />
                       </div>
 
@@ -1073,10 +1073,10 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                         {(() => {
                           const words = countWords(missionDraft.instruction);
                           return (
-                            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                               <label
                                 htmlFor="mission-instruction"
-                                className="block text-xs font-medium text-zinc-700"
+                                className="block text-xs font-medium text-ios-ink"
                               >
                                 Instruksi Tugas
                                 <TooltipIcon text="Pakai bahasa singkat. Mendukung **tebal**, - poin, dan `salin` (1 klik salin)." />
@@ -1091,8 +1091,8 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                   <span
                                     className={`text-[11px] tabular-nums ${
                                       words > 20
-                                        ? 'text-amber-700 font-medium'
-                                        : 'text-zinc-500'
+                                        ? 'text-amber-700 dark:text-amber-300 font-medium'
+                                        : 'text-ios-secondary'
                                     }`}
                                   >
                                     {words > 20
@@ -1111,14 +1111,14 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                           value={missionDraft.instruction}
                           onChange={(e) => updateMissionField('instruction', e.target.value)}
                           placeholder="Klik **Tambah Tugas** lalu ketik `Belanja`."
-                          className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                          className="w-full px-3.5 py-2 text-base sm:text-sm bg-ios-surface text-ios-ink placeholder:text-ios-secondary/75 border border-ios-sep rounded-xl focus:outline-none focus:border-ios-ink"
                         />
                       </div>
 
                       <div>
                         <label
                           htmlFor="mission-hint"
-                          className="block text-xs font-medium text-zinc-700 mb-1"
+                          className="block text-xs font-medium text-ios-ink mb-1.5"
                         >
                           Petunjuk (Opsional)
                         </label>
@@ -1127,8 +1127,8 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                           type="text"
                           value={missionDraft.hintText}
                           onChange={(e) => updateMissionField('hintText', e.target.value)}
-                          placeholder="Klik tombol biru Tambah di kanan atas."
-                          className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                          placeholder="Klik tombol Tambah di kanan atas."
+                          className="w-full px-3.5 py-2 text-base sm:text-sm bg-ios-surface text-ios-ink placeholder:text-ios-secondary/75 border border-ios-sep rounded-xl focus:outline-none focus:border-ios-ink"
                         />
                       </div>
 
@@ -1137,7 +1137,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                         const updateVisualHint = (patch: Partial<typeof cfg>) =>
                           updateMissionField('guardrailConfig', { ...cfg, ...patch });
                         return (
-                          <div className="pt-1 border-t border-zinc-100 space-y-2 text-xs text-zinc-700">
+                          <div className="pt-2 border-t border-ios-sep space-y-2 text-xs text-ios-ink">
                             <label className="flex items-center gap-2 cursor-pointer">
                               <input
                                 type="checkbox"
@@ -1145,9 +1145,8 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                 onChange={(e) =>
                                   updateVisualHint({ visualHintEnabled: e.target.checked })
                                 }
-                                className="accent-zinc-900"
                               />
-                              <span className="font-medium text-zinc-800">
+                              <span className="font-medium text-ios-ink">
                                 Panah &amp; Sorotan Visual saat Petunjuk dibuka
                               </span>
                             </label>
@@ -1160,15 +1159,15 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                     updateVisualHint({ visualHintSelector: e.target.value })
                                   }
                                   placeholder="Selector panah (kosong = ikuti Target Sukses)"
-                                  className="flex-1 px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md"
+                                  className="flex-1 px-2.5 py-1.5 text-xs font-mono bg-ios-surface text-ios-ink border border-ios-sep rounded-xl"
                                 />
                                 <button
                                   type="button"
                                   onClick={() => startVisualPicker('visual_hint_selector')}
                                   disabled={pickerState?.purpose === 'visual_hint_selector'}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer shrink-0"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-xl border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill-secondary cursor-pointer shrink-0"
                                 >
-                                  <Crosshair className="w-3 h-3" />
+                                  <Crosshair className="w-3 h-3" aria-hidden="true" />
                                   Pilih
                                 </button>
                               </div>
@@ -1179,18 +1178,18 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                     </div>
 
                     {/* Card 2: Alur & Target Sukses */}
-                    <div className="bg-white border border-zinc-200 rounded-lg p-5 space-y-4">
+                    <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-5 space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="text-sm font-semibold text-zinc-900">
+                        <h3 className="text-sm font-semibold text-ios-ink">
                           Alur & Target Sukses
                         </h3>
                         <button
                           type="button"
                           onClick={() => startVisualPicker('record_flow')}
                           disabled={pickerState?.purpose === 'record_flow'}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl bg-ios-primary text-ios-primary-fg hover:bg-ios-primary-hover cursor-pointer disabled:opacity-50 utest-pressable"
                         >
-                          <span className="w-2 h-2 rounded-full bg-rose-500" />
+                          <span aria-hidden="true" className="w-2 h-2 rounded-full bg-rose-500" />
                           {pickerState?.purpose === 'record_flow'
                             ? 'Merekam Alur...'
                             : 'Rekam Alur di Web'}
@@ -1199,7 +1198,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-xs font-medium text-zinc-700 mb-1">
+                          <label className="block text-xs font-medium text-ios-ink mb-1.5">
                             URL Mulai
                           </label>
                           <div className="flex items-center gap-1.5">
@@ -1208,21 +1207,21 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                               value={missionDraft.startUrl}
                               onChange={(e) => updateMissionField('startUrl', e.target.value)}
                               placeholder="/products"
-                              className="flex-1 px-3 py-2 text-xs font-mono border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                              className="flex-1 px-3 py-2 text-xs font-mono bg-ios-surface text-ios-ink border border-ios-sep rounded-xl focus:outline-none focus:border-ios-ink"
                             />
                             <button
                               type="button"
                               onClick={() => startVisualPicker('start_url')}
                               disabled={pickerState?.purpose === 'start_url'}
-                              className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer shrink-0"
+                              className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-xl border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill-secondary cursor-pointer shrink-0"
                             >
-                              <Crosshair className="w-3.5 h-3.5" />
+                              <Crosshair className="w-3.5 h-3.5" aria-hidden="true" />
                               {pickerState?.purpose === 'start_url' ? '...' : 'Pilih'}
                             </button>
                           </div>
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-zinc-700 mb-1">
+                          <label className="block text-xs font-medium text-ios-ink mb-1.5">
                             Kondisi Sukses
                           </label>
                           <select
@@ -1233,7 +1232,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                 e.target.value as MissionSuccessType,
                               )
                             }
-                            className="w-full px-3 py-2 text-xs border border-zinc-200 rounded-md bg-white"
+                            className="utest-select w-full px-3 py-2 text-xs border border-ios-sep rounded-xl bg-ios-surface text-ios-ink"
                           >
                             {SUCCESS_TYPE_LABELS.map((opt) => (
                               <option key={opt.value} value={opt.value}>
@@ -1246,7 +1245,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
 
                       {missionDraft.successType !== 'manual' && (
                         <div className="space-y-1.5">
-                          <label className="block text-xs font-medium text-zinc-700">
+                          <label className="block text-xs font-medium text-ios-ink">
                             Target Sukses
                             <TooltipIcon text="Pisahkan beberapa alternatif target dengan | (mis. Simpan | Kirim), kecuali URL Regex." />
                           </label>
@@ -1266,15 +1265,15 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                       ? '.toast-cart-success'
                                       : '/order-confirmed'
                               }
-                              className="flex-1 px-3 py-2 text-xs font-mono border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
+                              className="flex-1 px-3 py-2 text-xs font-mono bg-ios-surface text-ios-ink border border-ios-sep rounded-xl focus:outline-none focus:border-ios-ink"
                             />
                             <button
                               type="button"
                               onClick={() => startVisualPicker('success_target')}
                               disabled={pickerState?.purpose === 'success_target'}
-                              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer shrink-0"
+                              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill-secondary cursor-pointer shrink-0"
                             >
-                              <Crosshair className="w-3.5 h-3.5" />
+                              <Crosshair className="w-3.5 h-3.5" aria-hidden="true" />
                               {pickerState?.purpose === 'success_target'
                                 ? 'Menunggu...'
                                 : 'Pilih di Web'}
@@ -1288,8 +1287,8 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                             );
                             if (!conflict) return null;
                             return (
-                              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-800">
-                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 dark:bg-amber-500/15 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-300">
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                 <span>{conflict}</span>
                               </div>
                             );
@@ -1322,7 +1321,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                           badge={flowActive ? 'Aktif' : 'Opsional'}
                           badgeVariant={flowActive ? 'active' : 'optional'}
                         >
-                          <div className="space-y-3 text-xs text-zinc-700">
+                          <div className="space-y-3 text-xs text-ios-ink">
                             <label className="flex items-center gap-2 cursor-pointer">
                               <input
                                 type="checkbox"
@@ -1330,7 +1329,6 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                 onChange={(e) =>
                                   updateCfg({ autoNavigateStartUrl: e.target.checked })
                                 }
-                                className="accent-zinc-900"
                               />
                               Otomatis buka URL Mulai saat pindah task
                             </label>
@@ -1342,14 +1340,13 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                 onChange={(e) =>
                                   updateCfg({ showBriefingBeforeStart: e.target.checked })
                                 }
-                                className="accent-zinc-900"
                               />
                               Kartu baca skenario sebelum timer berjalan
                             </label>
 
-                            <div className="pt-2 border-t border-zinc-100 space-y-2.5">
+                            <div className="pt-2 border-t border-ios-sep space-y-2.5">
                               <div className="flex items-center justify-between">
-                                <span className="font-medium text-zinc-800">
+                                <span className="font-medium text-ios-ink">
                                   Checkpoint / Sub-Langkah ({cfg.checkpoints.length}/10)
                                   <TooltipIcon text="Langkah tengah sebelum target akhir. Target bisa memakai | untuk beberapa alternatif." />
                                 </span>
@@ -1366,23 +1363,22 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                       };
                                       updateCfg({ checkpoints: [...cfg.checkpoints, nextCp] });
                                     }}
-                                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-xl border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill-secondary cursor-pointer"
                                   >
-                                    <Plus className="w-3 h-3" />
+                                    <Plus className="w-3 h-3" aria-hidden="true" />
                                     Tambah
                                   </button>
                                 )}
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-3 bg-zinc-50 border border-zinc-200 rounded-md px-2.5 py-2">
-                                <label className="flex items-center gap-1.5 text-xs text-zinc-700 cursor-pointer">
+                              <div className="flex flex-wrap items-center gap-3 bg-ios-fill-secondary border border-ios-sep rounded-xl px-3 py-2">
+                                <label className="flex items-center gap-1.5 text-xs text-ios-ink cursor-pointer">
                                   <input
                                     type="checkbox"
                                     checked={cfg.checkpointEnforce}
                                     onChange={(e) =>
                                       updateCfg({ checkpointEnforce: e.target.checked })
                                     }
-                                    className="accent-zinc-900"
                                   />
                                   Wajibkan langkah sebelum selesai
                                 </label>
@@ -1394,19 +1390,18 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                     })
                                   }
                                   aria-label="Urutan checkpoint"
-                                  className="px-2 py-1 text-xs border border-zinc-200 rounded bg-white"
+                                  className="utest-select px-2.5 py-1 text-xs border border-ios-sep rounded-lg bg-ios-surface text-ios-ink"
                                 >
                                   <option value="any">Urutan Bebas</option>
                                   <option value="strict">Urutan Ketat</option>
                                 </select>
-                                <label className="flex items-center gap-1.5 text-xs text-zinc-700 cursor-pointer">
+                                <label className="flex items-center gap-1.5 text-xs text-ios-ink cursor-pointer">
                                   <input
                                     type="checkbox"
                                     checked={cfg.showCheckpointsInBar}
                                     onChange={(e) =>
                                       updateCfg({ showCheckpointsInBar: e.target.checked })
                                     }
-                                    className="accent-zinc-900"
                                   />
                                   Tampilkan langkah di Mission Bar
                                 </label>
@@ -1415,7 +1410,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                               {cfg.checkpoints.map((cp, cpIdx) => (
                                 <div
                                   key={cp.id}
-                                  className="space-y-1.5 border border-zinc-200 rounded-md p-2"
+                                  className="space-y-1.5 border border-ios-sep bg-ios-fill-secondary rounded-xl p-2.5"
                                 >
                                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
                                     <input
@@ -1427,7 +1422,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                         updateCfg({ checkpoints: next });
                                       }}
                                       placeholder="Label langkah"
-                                      className="sm:col-span-3 px-2 py-1 text-xs border border-zinc-200 rounded"
+                                      className="sm:col-span-3 px-2.5 py-1 text-xs bg-ios-surface text-ios-ink border border-ios-sep rounded-lg"
                                     />
                                     <select
                                       value={cp.type}
@@ -1439,7 +1434,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                         };
                                         updateCfg({ checkpoints: next });
                                       }}
-                                      className="sm:col-span-3 px-2 py-1 text-xs border border-zinc-200 rounded bg-white"
+                                      className="utest-select sm:col-span-3 px-2 py-1 text-xs border border-ios-sep rounded-lg bg-ios-surface text-ios-ink"
                                     >
                                       {CHECKPOINT_TYPE_LABELS.map((opt) => (
                                         <option key={opt.value} value={opt.value}>
@@ -1463,21 +1458,21 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                               ? 'Selector input'
                                               : 'Target'
                                         }
-                                        className="flex-1 min-w-0 px-2 py-1 text-xs font-mono border border-zinc-200 rounded"
+                                        className="flex-1 min-w-0 px-2.5 py-1 text-xs font-mono bg-ios-surface text-ios-ink border border-ios-sep rounded-lg"
                                       />
                                       <button
                                         type="button"
                                         onClick={() => startVisualPicker('checkpoint_target', cp.id)}
-                                        className="p-1 rounded border border-zinc-200 hover:bg-zinc-50 cursor-pointer shrink-0"
+                                        className="p-1.5 rounded-lg border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill-secondary cursor-pointer shrink-0"
                                         title="Pilih di Web"
                                         aria-label={`Pilih target checkpoint ${cp.label}`}
                                       >
-                                        <Crosshair className="w-3 h-3" />
+                                        <Crosshair className="w-3 h-3" aria-hidden="true" />
                                       </button>
                                     </div>
                                     <div className="sm:col-span-2 flex items-center justify-end gap-1">
                                       <label
-                                        className="inline-flex items-center gap-1 text-[11px] text-zinc-600 cursor-pointer mr-1"
+                                        className="inline-flex items-center gap-1 text-[11px] text-ios-secondary cursor-pointer mr-1"
                                         title="Wajib diselesaikan"
                                       >
                                         <input
@@ -1488,7 +1483,6 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                             next[cpIdx] = { ...cp, required: e.target.checked };
                                             updateCfg({ checkpoints: next });
                                           }}
-                                          className="accent-zinc-900"
                                         />
                                         Wajib
                                       </label>
@@ -1503,11 +1497,11 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                           ];
                                           updateCfg({ checkpoints: next });
                                         }}
-                                        className="p-1 text-zinc-500 hover:text-zinc-900 disabled:opacity-30 cursor-pointer"
+                                        className="p-1 text-ios-secondary hover:text-ios-ink disabled:opacity-30 cursor-pointer"
                                         title="Geser naik"
                                         aria-label={`Geser checkpoint ${cp.label} naik`}
                                       >
-                                        <ArrowUp className="w-3 h-3" />
+                                        <ArrowUp className="w-3 h-3" aria-hidden="true" />
                                       </button>
                                       <button
                                         type="button"
@@ -1520,11 +1514,11 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                           ];
                                           updateCfg({ checkpoints: next });
                                         }}
-                                        className="p-1 text-zinc-500 hover:text-zinc-900 disabled:opacity-30 cursor-pointer"
+                                        className="p-1 text-ios-secondary hover:text-ios-ink disabled:opacity-30 cursor-pointer"
                                         title="Geser turun"
                                         aria-label={`Geser checkpoint ${cp.label} turun`}
                                       >
-                                        <ArrowDown className="w-3 h-3" />
+                                        <ArrowDown className="w-3 h-3" aria-hidden="true" />
                                       </button>
                                       <button
                                         type="button"
@@ -1536,9 +1530,9 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                             ),
                                           })
                                         }
-                                        className="p-1 text-zinc-500 hover:text-rose-700 cursor-pointer"
+                                        className="p-1 text-ios-secondary hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer"
                                       >
-                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                                       </button>
                                     </div>
                                   </div>
@@ -1552,7 +1546,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                         updateCfg({ checkpoints: next });
                                       }}
                                       placeholder="Harus berisi teks (opsional)"
-                                      className="w-full px-2 py-1 text-xs border border-zinc-200 rounded bg-zinc-50"
+                                      className="w-full px-2.5 py-1 text-xs border border-ios-sep rounded-lg bg-ios-surface text-ios-ink"
                                     />
                                   )}
                                 </div>
@@ -1567,13 +1561,13 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                     {issues.map((issue) => (
                                       <div
                                         key={issue.message}
-                                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs ${
+                                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs ${
                                           issue.severity === 'error'
-                                            ? 'bg-rose-50 border-rose-200 text-rose-700'
-                                            : 'bg-amber-50 border-amber-200 text-amber-800'
+                                            ? 'bg-rose-50 border-rose-200 text-rose-700 dark:bg-rose-500/15 dark:border-rose-500/30 dark:text-rose-300'
+                                            : 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-500/15 dark:border-amber-500/30 dark:text-amber-300'
                                         }`}
                                       >
-                                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                                         <span>{issue.message}</span>
                                       </div>
                                     ))}
@@ -1599,7 +1593,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                           : 'optional'
                       }
                     >
-                      <div className="space-y-3 text-xs">
+                      <div className="space-y-3 text-xs text-ios-ink">
                         <label className="flex items-center gap-2 cursor-pointer">
                           <input
                             type="checkbox"
@@ -1607,9 +1601,8 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                             onChange={(e) =>
                               updateMissionField('postSeqEnabled', e.target.checked)
                             }
-                            className="accent-zinc-900"
                           />
-                          Tanyakan skor kemudahan (SEQ 1–7)
+                          Tanyakan skor kemudahan (SEQ 1-7)
                         </label>
                         <label className="flex items-center gap-2 cursor-pointer">
                           <input
@@ -1618,7 +1611,6 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                             onChange={(e) =>
                               updateMissionField('postTextEnabled', e.target.checked)
                             }
-                            className="accent-zinc-900"
                           />
                           Tanyakan kendala / feedback teks
                         </label>
@@ -1626,14 +1618,14 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                     </CollapsibleSection>
                   </>
                 ) : (
-                  <div className="bg-white border border-zinc-200 rounded-lg p-8 text-center text-sm text-zinc-500">
+                  <div className="bg-ios-surface border border-ios-sep rounded-2xl p-8 text-center text-sm text-ios-secondary">
                     Klik "Tambah Task" di atas untuk membuat task pertama.
                   </div>
                 )}
               </div>
 
-              {/* Right 40% (5 cols) — Sticky Live Preview */}
-              <div className="hidden lg:block lg:col-span-5 sticky top-28">
+              {/* Right 40% (5 cols) - Sticky Live Preview */}
+              <div className="hidden lg:block lg:col-span-5 sticky top-18">
                 {missionDraft && (
                   <MissionBarPreview
                     orderIndex={missionDraft.orderIndex}

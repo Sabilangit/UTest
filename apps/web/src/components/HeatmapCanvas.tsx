@@ -356,13 +356,13 @@ export function HeatmapCanvas({
   const hasHotspotSidebar = Boolean(hotspotBreakdown && hotspotBreakdown.items.length > 0);
 
   return (
-    <div className="bg-white border border-zinc-200 rounded-lg p-4 space-y-4">
+    <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-4 space-y-4">
       <div className="flex flex-wrap items-center gap-2.5">
         <select
           value={data?.activeUrl || pageUrl}
           onChange={(e) => setPageUrl(e.target.value)}
           aria-label="Filter URL halaman"
-          className="px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md bg-white max-w-[210px]"
+          className="utest-select px-3 py-1.5 text-xs font-mono border border-ios-sep rounded-xl bg-ios-surface text-ios-ink max-w-[210px]"
         >
           {(data?.pageUrls.length ? data.pageUrls : ['/']).map((u) => (
             <option key={u} value={u}>
@@ -374,7 +374,7 @@ export function HeatmapCanvas({
         <div
           role="group"
           aria-label="Pilih ukuran layar"
-          className="inline-flex rounded-md border border-zinc-200 p-0.5 bg-zinc-50"
+          className="inline-flex rounded-xl bg-ios-fill p-1"
         >
           {VIEWPORT_OPTIONS.map((opt) => {
             const Icon = opt.icon;
@@ -385,10 +385,10 @@ export function HeatmapCanvas({
                 type="button"
                 aria-pressed={active}
                 onClick={() => setViewport(opt.value)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-[9px] transition-[background-color,color] duration-150 cursor-pointer ${
                   active
-                    ? 'bg-white text-zinc-900 border border-zinc-200 shadow-[0_1px_1px_rgba(0,0,0,0.03)]'
-                    : 'text-zinc-600 hover:text-zinc-900 border border-transparent'
+                    ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                    : 'text-ios-secondary hover:text-ios-ink'
                 }`}
               >
                 <Icon className="w-3 h-3" aria-hidden="true" />
@@ -402,7 +402,7 @@ export function HeatmapCanvas({
           value={missionId}
           onChange={(e) => setMissionId(e.target.value)}
           aria-label="Filter task"
-          className="px-2.5 py-1.5 text-xs border border-zinc-200 rounded-md bg-white max-w-[180px]"
+          className="utest-select px-3 py-1.5 text-xs border border-ios-sep rounded-xl bg-ios-surface text-ios-ink max-w-[180px]"
         >
           <option value="">Semua Task</option>
           {missions.map((m) => (
@@ -415,7 +415,7 @@ export function HeatmapCanvas({
         <div
           role="group"
           aria-label="Mode visualisasi klik"
-          className="inline-flex rounded-md border border-zinc-200 p-0.5 bg-zinc-50"
+          className="inline-flex rounded-xl bg-ios-fill p-1"
         >
           {(
             [
@@ -429,10 +429,10 @@ export function HeatmapCanvas({
               type="button"
               aria-pressed={visualMode === m.id}
               onClick={() => setVisualMode(m.id)}
-              className={`px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer ${
+              className={`px-2.5 py-1 text-xs font-medium rounded-[9px] transition-[background-color,color] duration-150 cursor-pointer ${
                 visualMode === m.id
-                  ? 'bg-white text-zinc-900 border border-zinc-200'
-                  : 'text-zinc-600 hover:text-zinc-900 border border-transparent'
+                  ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                  : 'text-ios-secondary hover:text-ios-ink'
               }`}
             >
               {m.label}
@@ -454,30 +454,29 @@ export function HeatmapCanvas({
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill-secondary cursor-pointer utest-pressable"
           >
-            <Upload className="w-3.5 h-3.5" />
+            <Upload className="w-3.5 h-3.5" aria-hidden="true" />
             Upload Latar
           </button>
           <button
             type="button"
             onClick={handleDownloadPng}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl bg-ios-primary text-ios-primary-fg hover:bg-ios-primary-hover cursor-pointer utest-pressable"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
             Unduh PNG
           </button>
         </div>
       </div>
 
       {/* Controls Strip */}
-      <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-600 bg-zinc-50/70 border border-zinc-200 rounded-md px-3 py-2">
+      <div className="flex flex-wrap items-center gap-4 text-xs text-ios-ink bg-ios-fill-secondary border border-ios-sep rounded-xl px-3.5 py-2.5">
         <label className="inline-flex items-center gap-1.5 cursor-pointer">
           <input
             type="checkbox"
             checked={onlyProblemClicks}
             onChange={(e) => setOnlyProblemClicks(e.target.checked)}
-            className="accent-zinc-900"
           />
           Hanya Salah / Rage / Dead
         </label>
@@ -488,7 +487,6 @@ export function HeatmapCanvas({
               type="checkbox"
               checked={showHotspots}
               onChange={(e) => setShowHotspots(e.target.checked)}
-              className="accent-zinc-900"
             />
             Tampilkan Hotspot
           </label>
@@ -502,9 +500,9 @@ export function HeatmapCanvas({
             max={48}
             value={radius}
             onChange={(e) => setRadius(Number(e.target.value))}
-            className="w-20 accent-zinc-900 cursor-pointer"
+            className="w-20 cursor-pointer"
           />
-          <span className="text-[11px] text-zinc-500 w-7">{radius}px</span>
+          <span className="text-[11px] text-ios-secondary w-7">{radius}px</span>
         </label>
 
         <label className="inline-flex items-center gap-2 tabular-nums">
@@ -515,15 +513,15 @@ export function HeatmapCanvas({
             max={100}
             value={opacityPct}
             onChange={(e) => setOpacityPct(Number(e.target.value))}
-            className="w-20 accent-zinc-900 cursor-pointer"
+            className="w-20 cursor-pointer"
           />
-          <span className="text-[11px] text-zinc-500 w-8">{opacityPct}%</span>
+          <span className="text-[11px] text-ios-secondary w-8">{opacityPct}%</span>
         </label>
       </div>
 
       {isLoading ? (
         <div
-          className="aspect-video w-full animate-pulse bg-zinc-200/70 rounded-md"
+          className="aspect-video w-full animate-pulse bg-ios-fill rounded-2xl"
           aria-hidden="true"
         />
       ) : (
@@ -546,22 +544,22 @@ export function HeatmapCanvas({
                 void handleUpload(f);
               }
             }}
-            className={`relative border rounded-md overflow-hidden bg-zinc-50 ${
+            className={`relative border rounded-2xl overflow-hidden bg-zinc-50 ${
               hasHotspotSidebar ? 'lg:col-span-8' : ''
-            } ${dragActive ? 'border-zinc-900 border-dashed ring-2 ring-zinc-900/15' : 'border-zinc-200'}`}
+            } ${dragActive ? 'border-ios-ink border-dashed ring-2 ring-ios-ink/20' : 'border-ios-sep'}`}
           >
             <canvas ref={canvasRef} className="w-full h-auto block" />
             {visibleClicks.length === 0 && (
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none p-4">
-                <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/95 border border-zinc-200 text-xs text-zinc-600 shadow-sm">
-                  <MousePointerClick className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+                <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-ios-elevated border border-ios-sep text-xs text-ios-secondary shadow-sm">
+                  <MousePointerClick className="w-3.5 h-3.5 text-ios-secondary" aria-hidden="true" />
                   <span>Belum ada data klik pada filter ini</span>
                 </div>
               </div>
             )}
             {dragActive && (
-              <div className="absolute inset-0 bg-zinc-900/10 flex items-center justify-center pointer-events-none">
-                <div className="px-4 py-2 rounded-md bg-zinc-900 text-white text-xs font-medium">
+              <div className="absolute inset-0 bg-ios-primary/10 flex items-center justify-center pointer-events-none">
+                <div className="px-4 py-2 rounded-xl bg-ios-primary text-ios-primary-fg text-xs font-medium">
                   Lepas gambar untuk dijadikan latar heatmap
                 </div>
               </div>
@@ -569,10 +567,10 @@ export function HeatmapCanvas({
           </div>
 
           {hasHotspotSidebar && hotspotBreakdown && (
-            <div className="lg:col-span-4 border border-zinc-200 rounded-md bg-zinc-50/50 p-3.5 space-y-3">
+            <div className="lg:col-span-4 border border-ios-sep rounded-2xl bg-ios-fill-secondary p-4 space-y-3">
               <div className="flex items-center justify-between text-xs">
-                <h3 className="font-semibold text-zinc-900">Distribusi Klik Hotspot</h3>
-                <span className="text-[11px] text-zinc-500 tabular-nums">
+                <h3 className="font-semibold text-ios-ink">Distribusi Klik Hotspot</h3>
+                <span className="text-[11px] text-ios-secondary tabular-nums">
                   {hotspotBreakdown.total} klik
                 </span>
               </div>
@@ -581,28 +579,30 @@ export function HeatmapCanvas({
                 {hotspotBreakdown.items.map((item) => (
                   <div key={item.id} className="space-y-1 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-zinc-800 truncate">{item.label}</span>
-                      <span className="text-zinc-600 tabular-nums shrink-0">
+                      <span className="font-medium text-ios-ink truncate">{item.label}</span>
+                      <span className="text-ios-secondary tabular-nums shrink-0">
                         {item.count} ({item.pct}%)
                       </span>
                     </div>
-                    <div className="h-1.5 w-full bg-zinc-200/70 rounded-full overflow-hidden">
+                    <div className="h-1.5 w-full bg-ios-fill rounded-full overflow-hidden">
                       <div
-                        className="h-1.5 bg-zinc-900 rounded-full"
+                        className="h-1.5 bg-ios-primary rounded-full"
                         style={{ width: `${item.pct}%` }}
                       />
                     </div>
                   </div>
                 ))}
 
-                <div className="pt-2 border-t border-zinc-200 space-y-1 text-xs">
+                <div className="pt-2 border-t border-ios-sep space-y-1 text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-rose-700">Missclick (Area Kosong)</span>
-                    <span className="text-rose-700 font-medium tabular-nums shrink-0">
+                    <span className="font-medium text-rose-700 dark:text-rose-300">
+                      Missclick (Area Kosong)
+                    </span>
+                    <span className="text-rose-700 dark:text-rose-300 font-medium tabular-nums shrink-0">
                       {hotspotBreakdown.missCount} ({hotspotBreakdown.missPct}%)
                     </span>
                   </div>
-                  <div className="h-1.5 w-full bg-rose-100 rounded-full overflow-hidden">
+                  <div className="h-1.5 w-full bg-rose-100 dark:bg-rose-500/20 rounded-full overflow-hidden">
                     <div
                       className="h-1.5 bg-rose-600 rounded-full"
                       style={{ width: `${hotspotBreakdown.missPct}%` }}
@@ -615,7 +615,7 @@ export function HeatmapCanvas({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ios-secondary tabular-nums">
         <span>
           Total titik klik ({visualMode === 'first' ? 'First Click' : visualMode === 'density' ? 'Density' : 'Semua'}):{' '}
           {visibleClicks.length}
@@ -632,7 +632,7 @@ export function HeatmapCanvas({
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-zinc-900" />
+              <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-ios-primary" />
               <span>Klik normal</span>
             </span>
           )}

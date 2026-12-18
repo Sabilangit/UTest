@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, ExternalLink } from 'lucide-react';
 import { parseThankYouMessage } from '@utest/shared';
 import { apiFetch } from '../../api/client.js';
+import { ThemeToggleButton } from '../../components/ThemeProvider.js';
+import { buttonClasses } from '../../components/ui/index.js';
 import { UTestLogo } from '../../components/UTestLogo.js';
 
 export function ThankYouPage() {
@@ -30,31 +32,38 @@ export function ThankYouPage() {
   return (
     <main
       id="main-content"
-      className="min-h-dvh bg-zinc-50 flex items-center justify-center p-4"
+      className="min-h-dvh bg-ios-bg flex items-center justify-center p-4 relative"
     >
-      <div className="w-full max-w-md bg-white border border-zinc-200 rounded-lg p-6 text-center space-y-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)] utest-scale-in">
+      <div className="fixed top-4 right-4 z-20">
+        <ThemeToggleButton />
+      </div>
+
+      <div className="w-full max-w-md bg-ios-surface border border-ios-sep rounded-2xl p-6 text-center space-y-4 shadow-[var(--ios-shadow-card)]">
         <div className="flex justify-center">
           <UTestLogo />
         </div>
-        <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto">
-          <CheckCircle2 className="w-6 h-6 text-emerald-700" />
+        <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/15 dark:border-emerald-500/30 flex items-center justify-center mx-auto">
+          <CheckCircle2
+            className="w-6 h-6 text-emerald-700 dark:text-emerald-300"
+            aria-hidden="true"
+          />
         </div>
         <div className="space-y-1.5">
-          <h1 className="text-lg font-semibold text-zinc-900 tracking-tight">
+          <h1 className="text-xl font-bold text-ios-ink tracking-[-0.022em]">
             {data?.study.thankYouTitle ?? 'Terima kasih!'}
           </h1>
           {parsed.body && (
-            <p className="text-sm text-zinc-600 leading-relaxed whitespace-pre-line">
+            <p className="text-sm text-ios-secondary leading-relaxed whitespace-pre-line">
               {parsed.body}
             </p>
           )}
         </div>
 
         {typeof missionCount === 'number' && missionCount > 0 && (
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-100 border border-zinc-200 text-xs text-zinc-600 tabular-nums">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-ios-fill-secondary border border-ios-sep text-xs text-ios-secondary tabular-nums">
             <span>
               {missionCount} Task
-              {enableSus ? ' • Kuesioner SUS' : ''} selesai
+              {enableSus ? ' · Kuesioner SUS' : ''} selesai
             </span>
           </div>
         )}
@@ -65,7 +74,7 @@ export function ThankYouPage() {
               href={parsed.ctaUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800"
+              className={buttonClasses({ variant: 'primary', size: 'md', className: 'w-full py-2.5' })}
             >
               <span>{parsed.ctaLabel}</span>
               <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -73,7 +82,7 @@ export function ThankYouPage() {
           </div>
         )}
 
-        <p className="text-xs text-zinc-500 pt-1">Anda dapat menutup halaman ini sekarang.</p>
+        <p className="text-xs text-ios-secondary pt-1">Anda dapat menutup halaman ini sekarang.</p>
       </div>
     </main>
   );

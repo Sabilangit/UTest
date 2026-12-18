@@ -36,18 +36,45 @@ export function DropdownMenu({
   triggerClassName = '',
 }: DropdownMenuProps) {
   const [open, setOpen] = useState(false);
+  const [rendered, setRendered] = useState(false);
+  const [animState, setAnimState] = useState<'open' | 'closed'>('closed');
+  const [placeAbove, setPlaceAbove] = useState(false);
+
   const menuId = useId();
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const itemRefs = useRef<Array<HTMLElement | null>>([]);
   const focusIndexOnOpenRef = useRef<number | null>(null);
 
-  const closeAndReturnFocus = (restoreFocus = false) => {
+  const openMenu = () => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const spaceBelow = window.innerHeight - rect.bottom;
+      setPlaceAbove(spaceBelow < 180 && rect.top > spaceBelow);
+    }
+    setRendered(true);
+    setOpen(true);
+    window.requestAnimationFrame(() => {
+      setAnimState('open');
+    });
+  };
+
+  const closeMenu = (restoreFocus = false) => {
     setOpen(false);
+    setAnimState('closed');
     if (restoreFocus) {
       window.requestAnimationFrame(() => triggerRef.current?.focus());
     }
   };
+
+  useEffect(() => {
+    if (open) return;
+    if (!rendered) return;
+    const timer = window.setTimeout(() => {
+      setRendered(false);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [open, rendered]);
 
   useEffect(() => {
     if (!open) return;
@@ -62,13 +89,13 @@ export function DropdownMenu({
 
     const onOutside = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
+        closeMenu(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        closeAndReturnFocus(true);
+        closeMenu(true);
       }
     };
     window.addEventListener('mousedown', onOutside);
@@ -93,6 +120,14 @@ export function DropdownMenu({
     nodes[nextIdx]?.focus();
   };
 
+  const originCls = placeAbove
+    ? align === 'right'
+      ? 'bottom-full mb-1.5 right-0 origin-bottom-right'
+      : 'bottom-full mb-1.5 left-0 origin-bottom-left'
+    : align === 'right'
+      ? 'top-full mt-1.5 right-0 origin-top-right'
+      : 'top-full mt-1.5 left-0 origin-top-left';
+
   return (
     <div ref={wrapRef} className="relative">
       <button
@@ -100,21 +135,22 @@ export function DropdownMenu({
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
+        aria-controls={rendered ? menuId : undefined}
         aria-label={triggerAriaLabel}
         onClick={() => {
           focusIndexOnOpenRef.current = null;
-          setOpen((v) => !v);
+          if (open) closeMenu(false);
+          else openMenu();
         }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') {
             e.preventDefault();
             focusIndexOnOpenRef.current = 0;
-            setOpen(true);
+            openMenu();
           } else if (e.key === 'ArrowUp') {
             e.preventDefault();
             focusIndexOnOpenRef.current = items.length - 1;
-            setOpen(true);
+            openMenu();
           }
         }}
         className={buttonClasses({ variant, size, className: triggerClassName })}
@@ -122,10 +158,11 @@ export function DropdownMenu({
         {label}
       </button>
 
-      {open && (
+      {rendered && (
         <div
           id={menuId}
           role="menu"
+          data-state={animState}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') {
               e.preventDefault();
@@ -141,26 +178,27 @@ export function DropdownMenu({
               const nodes = itemRefs.current.filter(Boolean);
               nodes[nodes.length - 1]?.focus();
             } else if (e.key === 'Tab') {
-              setOpen(false);
+              closeMenu(false);
             }
           }}
-          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} mt-1.5 ${menuWidthClass} bg-white border border-zinc-200 rounded-md py-1 z-30 shadow-sm utest-scale-in`}
+          style={{ transitionDuration: animState === 'open' ? '160ms' : '110ms' }}
+          className={`ios-popover absolute ${originCls} ${menuWidthClass} bg-ios-elevated border border-ios-sep rounded-xl p-1 z-30 shadow-[var(--ios-shadow-sheet)]`}
         >
           {items.map((item, idx) => {
             const Icon = item.icon;
-            const itemCls = `w-full flex items-center gap-2 px-3 py-2 text-xs text-left transition-colors ${
+            const itemCls = `w-full flex items-center gap-2 px-3 py-2 text-xs rounded-lg text-left transition-colors ${
               item.disabled
                 ? 'opacity-40 pointer-events-none'
                 : item.destructive
-                  ? 'text-rose-700 hover:bg-rose-50 cursor-pointer'
-                  : 'text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer'
+                  ? 'text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 cursor-pointer'
+                  : 'text-ios-ink hover:bg-ios-fill-secondary cursor-pointer'
             }`;
             const content = (
               <>
                 {Icon && (
                   <Icon
                     className={`w-3.5 h-3.5 shrink-0 ${
-                      item.destructive ? 'text-rose-600' : 'text-zinc-500'
+                      item.destructive ? 'text-rose-600 dark:text-rose-300' : 'text-ios-secondary'
                     }`}
                     aria-hidden="true"
                   />
@@ -178,7 +216,7 @@ export function DropdownMenu({
                   }}
                   role="menuitem"
                   to={item.to}
-                  onClick={() => setOpen(false)}
+                  onClick={() => closeMenu(false)}
                   className={itemCls}
                 >
                   {content}
@@ -195,7 +233,7 @@ export function DropdownMenu({
                   }}
                   role="menuitem"
                   href={item.href}
-                  onClick={() => setOpen(false)}
+                  onClick={() => closeMenu(false)}
                   className={itemCls}
                 >
                   {content}
@@ -213,7 +251,7 @@ export function DropdownMenu({
                 role="menuitem"
                 disabled={item.disabled}
                 onClick={() => {
-                  setOpen(false);
+                  closeMenu(false);
                   item.onSelect?.();
                 }}
                 className={itemCls}

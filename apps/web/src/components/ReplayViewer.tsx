@@ -25,32 +25,32 @@ const MARKER_STYLE: Record<
 > = {
   task_start: {
     icon: Play,
-    cls: 'bg-zinc-100 text-zinc-800 border-zinc-200 hover:bg-zinc-200/70',
-    pinCls: 'bg-zinc-700',
+    cls: 'bg-ios-fill-secondary text-ios-ink border-ios-sep hover:bg-ios-fill',
+    pinCls: 'bg-zinc-700 dark:bg-zinc-300',
   },
   hint_opened: {
     icon: Lightbulb,
-    cls: 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100/70',
+    cls: 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100/70 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
     pinCls: 'bg-amber-500',
   },
   wrong_click: {
     icon: ShieldAlert,
-    cls: 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100/70',
+    cls: 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100/70 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
     pinCls: 'bg-rose-600',
   },
   off_path: {
     icon: CornerUpLeft,
-    cls: 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100/70',
+    cls: 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100/70 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
     pinCls: 'bg-amber-500',
   },
   rage_click: {
     icon: Zap,
-    cls: 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100/70',
+    cls: 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100/70 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
     pinCls: 'bg-rose-600',
   },
   task_end: {
     icon: CheckCircle2,
-    cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100/70',
+    cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100/70 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
     pinCls: 'bg-emerald-600',
   },
 };
@@ -193,17 +193,17 @@ export function ReplayViewer({
           message="Rekaman DOM tidak tersedia untuk sesi ini."
         />
       ) : (
-        <div className="bg-white border border-zinc-200 rounded-lg p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
+        <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ios-secondary">
             <div className="flex items-center gap-2">
-              <span className="font-semibold text-zinc-800">Pemutar Session Replay</span>
-              <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
+              <span className="font-semibold text-ios-ink">Pemutar Session Replay</span>
+              <span className="font-mono text-[11px] text-ios-secondary tabular-nums">
                 {formatOffset(computedDurationMs)}
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded border border-zinc-200 bg-zinc-50 p-0.5">
+              <div className="inline-flex rounded-xl bg-ios-fill p-0.5">
                 {([1, 2, 4] as const).map((s) => (
                   <button
                     key={s}
@@ -213,10 +213,10 @@ export function ReplayViewer({
                       playerRef.current?.setSpeed(s);
                       setSpeed(s);
                     }}
-                    className={`px-2 py-0.5 text-[11px] font-medium rounded tabular-nums cursor-pointer ${
+                    className={`px-2 py-0.5 text-[11px] font-medium rounded-lg tabular-nums cursor-pointer ${
                       speed === s
-                        ? 'bg-zinc-900 text-white'
-                        : 'text-zinc-600 hover:text-zinc-900'
+                        ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                        : 'text-ios-secondary hover:text-ios-ink'
                     }`}
                   >
                     {s}x
@@ -231,27 +231,27 @@ export function ReplayViewer({
                   playerRef.current?.toggleSkipInactive();
                   setSkipInactive((v) => !v);
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-medium cursor-pointer ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[11px] font-medium cursor-pointer ${
                   skipInactive
-                    ? 'bg-zinc-900 text-white border-zinc-900'
-                    : 'bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50'
+                    ? 'bg-ios-primary text-ios-primary-fg border-transparent'
+                    : 'bg-ios-surface text-ios-ink border-ios-sep hover:bg-ios-fill-secondary'
                 }`}
               >
                 <FastForward className="w-3 h-3" aria-hidden="true" />
                 Skip Idle
               </button>
 
-              <span className="hidden xl:inline-flex items-center gap-1 text-[11px] text-zinc-500">
-                <kbd className="px-1 py-0.2 rounded bg-zinc-100 border border-zinc-200 text-zinc-600 font-mono">
+              <span className="hidden xl:inline-flex items-center gap-1 text-[11px] text-ios-secondary">
+                <kbd className="px-1.5 py-0.5 rounded bg-ios-fill-secondary border border-ios-sep text-ios-secondary font-mono">
                   Space
                 </kbd>
-                <kbd className="px-1 py-0.2 rounded bg-zinc-100 border border-zinc-200 text-zinc-600 font-mono">
+                <kbd className="px-1.5 py-0.5 rounded bg-ios-fill-secondary border border-ios-sep text-ios-secondary font-mono">
                   ←/→
                 </kbd>
-                <kbd className="px-1 py-0.2 rounded bg-zinc-100 border border-zinc-200 text-zinc-600 font-mono">
+                <kbd className="px-1.5 py-0.5 rounded bg-ios-fill-secondary border border-ios-sep text-ios-secondary font-mono">
                   [/]
                 </kbd>
-                <kbd className="px-1 py-0.2 rounded bg-zinc-100 border border-zinc-200 text-zinc-600 font-mono">
+                <kbd className="px-1.5 py-0.5 rounded bg-ios-fill-secondary border border-ios-sep text-ios-secondary font-mono">
                   1/2/4
                 </kbd>
               </span>
@@ -263,12 +263,12 @@ export function ReplayViewer({
           {/* Visual Marker Scrubber Strip */}
           {markers.length > 0 && (
             <div className="pt-1 space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-zinc-500 font-mono tabular-nums">
+              <div className="flex items-center justify-between text-[11px] text-ios-secondary font-mono tabular-nums">
                 <span>00:00</span>
                 <span>Peta Kejadian</span>
                 <span>{formatOffset(computedDurationMs)}</span>
               </div>
-              <div className="relative h-4 bg-zinc-100 border border-zinc-200 rounded-full overflow-hidden">
+              <div className="relative h-4 bg-ios-fill-secondary border border-ios-sep rounded-full overflow-hidden">
                 {markers.map((m, i) => {
                   const offset = Math.max(0, m.timestampMs - firstTs);
                   const pct = Math.max(
@@ -295,8 +295,8 @@ export function ReplayViewer({
       )}
 
       {markers.length > 0 && (
-        <div className="bg-white border border-zinc-200 rounded-lg p-4 space-y-2.5">
-          <h3 className="text-xs font-semibold text-zinc-900">Timeline Markers</h3>
+        <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-4 space-y-2.5">
+          <h3 className="text-xs font-semibold text-ios-ink">Timeline Markers</h3>
           <div className="flex flex-wrap gap-2">
             {markers.map((m, i) => {
               const style = MARKER_STYLE[m.type];
@@ -307,7 +307,7 @@ export function ReplayViewer({
                   key={i}
                   type="button"
                   onClick={() => seekToMarker(m.timestampMs)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs transition-colors cursor-pointer ${style.cls}`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs transition-colors cursor-pointer ${style.cls}`}
                 >
                   <Icon className="w-3 h-3 shrink-0" aria-hidden="true" />
                   <span>{m.label}</span>

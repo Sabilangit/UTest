@@ -47,7 +47,7 @@ export function TabList<T extends string>({
       <div
         role="tablist"
         aria-label={ariaLabel}
-        className={`inline-flex flex-wrap items-center gap-0.5 rounded-md border border-zinc-200 p-0.5 bg-zinc-50 ${className}`}
+        className={`inline-flex flex-wrap items-center gap-0.5 rounded-xl bg-ios-fill p-1 ${className}`}
       >
         {items.map((item, idx) => {
           const active = item.id === value;
@@ -65,10 +65,10 @@ export function TabList<T extends string>({
               tabIndex={active ? 0 : -1}
               onKeyDown={(e) => handleKeyDown(e, idx)}
               onClick={() => onChange(item.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-[9px] whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 cursor-pointer utest-pressable ${
                 active
-                  ? 'bg-zinc-900 text-white shadow-2xs'
-                  : 'text-zinc-600 hover:text-zinc-900 hover:bg-white/70'
+                  ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                  : 'text-ios-secondary hover:text-ios-ink'
               }`}
             >
               {item.label}
@@ -104,8 +104,8 @@ export function TabList<T extends string>({
             onClick={() => onChange(item.id)}
             className={`py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
               active
-                ? 'border-zinc-900 text-zinc-900'
-                : 'border-transparent text-zinc-500 hover:text-zinc-800'
+                ? 'border-ios-ink text-ios-ink'
+                : 'border-transparent text-ios-secondary hover:text-ios-ink'
             }`}
           >
             {item.label}

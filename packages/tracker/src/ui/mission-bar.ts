@@ -185,7 +185,7 @@ export class MissionBarUI {
 
   private injectStyles() {
     const css = `
-      * { box-sizing: border-box; font-family: Inter, system-ui, -apple-system, sans-serif; }
+      * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif; }
       button {
         transition: background-color 120ms ease, border-color 120ms ease, transform 100ms ease;
       }
@@ -213,8 +213,13 @@ export class MissionBarUI {
       .wrap.top-left { left: ${FLOATING_CORNER_MARGIN}px; top: ${FLOATING_CORNER_MARGIN}px; right: auto; bottom: auto; }
       .wrap.top-right { right: ${FLOATING_CORNER_MARGIN}px; top: ${FLOATING_CORNER_MARGIN}px; left: auto; bottom: auto; }
       .wrap.minimized { width: auto; max-width: min(410px, calc(100vw - 24px)); }
+      .wrap.snap-prep {
+        transition: none !important;
+        will-change: transform;
+      }
       .wrap.snapping {
-        transition: left 200ms cubic-bezier(0.165, 0.84, 0.44, 1), top 200ms cubic-bezier(0.165, 0.84, 0.44, 1);
+        transition: transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
+        will-change: transform;
       }
       .wrap.dragging {
         transition: none !important;
@@ -233,7 +238,7 @@ export class MissionBarUI {
         pointer-events: none;
         z-index: 2147483646;
         box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.24);
-        animation: utest-pulse 1.3s ease-in-out infinite;
+        animation: utest-pulse 700ms cubic-bezier(0.77, 0, 0.175, 1) 3;
       }
       .spotlight-box.is-hidden { display: none; }
       .spotlight-callout {
@@ -271,7 +276,7 @@ export class MissionBarUI {
         justify-content: center;
         color: #F59E0B;
         filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
-        animation: utest-arrow-bounce 0.9s ease-in-out infinite;
+        animation: utest-arrow-bounce 650ms cubic-bezier(0.77, 0, 0.175, 1) 3;
       }
       .spotlight-box.callout-below .spotlight-arrow {
         transform: rotate(180deg);
@@ -315,11 +320,20 @@ export class MissionBarUI {
       }
 
       .card {
-        background: #FFFFFF;
-        border: 1px solid #E4E4E7;
-        border-radius: 12px;
-        box-shadow: 0 8px 24px rgba(0,0,0,0.08);
+        background: rgba(255, 255, 255, 0.94);
+        backdrop-filter: blur(18px) saturate(160%);
+        -webkit-backdrop-filter: blur(18px) saturate(160%);
+        border: 1px solid rgba(60, 60, 67, 0.14);
+        border-radius: 20px;
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05);
         overflow: hidden;
+      }
+      @media (prefers-reduced-transparency: reduce) {
+        .card {
+          background: #FFFFFF;
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
+        }
       }
       .progress-track {
         height: 3px;
@@ -1236,7 +1250,7 @@ export class MissionBarUI {
         this.dragSheet.replaceSync('');
       } else {
         this.dragSheet.replaceSync(
-          `.wrap.dragging { transform: translate3d(${dx}px, ${dy}px, 0); }`,
+          `.wrap.dragging, .wrap.snap-prep, .wrap.snapping { transform: translate3d(${dx}px, ${dy}px, 0); }`,
         );
       }
     } else if (wrap) {
@@ -1245,13 +1259,33 @@ export class MissionBarUI {
     }
   }
 
-  private triggerSnapAnimation(wrap: HTMLElement) {
+  private triggerSnapAnimation(wrap: HTMLElement, fromPos?: FloatingPoint, toPos?: FloatingPoint) {
     if (this.snapAnimTimer !== null) window.clearTimeout(this.snapAnimTimer);
+    if (fromPos && toPos) {
+      const dx = fromPos.x - toPos.x;
+      const dy = fromPos.y - toPos.y;
+      if (dx !== 0 || dy !== 0) {
+        wrap.classList.add('snap-prep');
+        this.setDragTransform(dx, dy, wrap);
+        void wrap.offsetWidth;
+        wrap.classList.remove('snap-prep');
+        wrap.classList.add('snapping');
+        requestAnimationFrame(() => {
+          this.setDragTransform(0, 0, wrap);
+        });
+        this.snapAnimTimer = window.setTimeout(() => {
+          wrap.classList.remove('snapping');
+          this.setDragTransform(null, null, wrap);
+          this.snapAnimTimer = null;
+        }, 230);
+        return;
+      }
+    }
     wrap.classList.add('snapping');
     this.snapAnimTimer = window.setTimeout(() => {
       wrap.classList.remove('snapping');
       this.snapAnimTimer = null;
-    }, 210);
+    }, 230);
   }
 
   private persistDesktopPosition(pos: FloatingPoint, size: FloatingRect) {
@@ -2192,7 +2226,7 @@ export class MissionBarUI {
         }
         this.persistDesktopPosition(this.dragPos, size);
         if (didSnap) {
-          this.triggerSnapAnimation(wrap);
+          this.triggerSnapAnimation(wrap, latestTarget, snapped);
         }
         if (this.pendingRenderAfterDrag) {
           this.pendingRenderAfterDrag = false;

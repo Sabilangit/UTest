@@ -8,6 +8,8 @@ import {
   isSusStraightLining,
 } from '@utest/shared';
 import { apiFetch, ApiError, type SurveyQuestionItem } from '../../api/client.js';
+import { ThemeToggleButton } from '../../components/ThemeProvider.js';
+import { Button } from '../../components/ui/index.js';
 
 function renderSusStatement(text: string, polarity: 'positive' | 'negative') {
   if (polarity !== 'negative') return text;
@@ -107,9 +109,9 @@ export function PostSurveyPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-dvh bg-zinc-50 max-w-xl mx-auto px-4 py-10 space-y-4">
+      <div className="min-h-dvh bg-ios-bg max-w-xl mx-auto px-4 py-10 space-y-4">
         {[1, 2, 3].map((i) => (
-          <div key={i} className="h-28 animate-pulse bg-zinc-200/70 rounded-lg" />
+          <div key={i} className="h-28 animate-pulse bg-ios-surface border border-ios-sep rounded-2xl" />
         ))}
       </div>
     );
@@ -164,18 +166,18 @@ export function PostSurveyPage() {
   };
 
   return (
-    <div className="min-h-dvh bg-zinc-50 pb-14">
+    <div className="min-h-dvh bg-ios-bg pb-14">
       {isPreview && (
-        <div className="bg-violet-50 border-b border-violet-200 px-4 py-2 text-center text-xs font-semibold text-violet-700">
-          MODE PREVIEW — Jawaban tidak disimpan
+        <div className="bg-violet-50 border-b border-violet-200 dark:bg-violet-500/15 dark:border-violet-500/30 px-4 py-2 text-center text-xs font-semibold text-violet-700 dark:text-violet-300">
+          MODE PREVIEW: Jawaban tidak disimpan
         </div>
       )}
 
-      {/* Sticky Progress Bar */}
+      {/* Sticky Progress Bar (single translucent chrome bar) */}
       {study?.enableSus && (
-        <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-zinc-200">
-          <div className="max-w-xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-zinc-600 tabular-nums">
-            <span className="font-medium text-zinc-900">Kuesioner Akhir</span>
+        <div className="sticky top-0 z-20 ios-chrome-bar">
+          <div className="max-w-xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-ios-secondary tabular-nums">
+            <span className="font-semibold text-ios-ink">Kuesioner Akhir</span>
 
             <div className="hidden sm:flex items-center gap-1" aria-label="Navigasi butir SUS">
               {susAnswers.map((ans, idx) => {
@@ -187,14 +189,14 @@ export function PostSurveyPage() {
                     type="button"
                     onClick={() => jumpToQuestion(idx)}
                     aria-label={`Pernyataan ${idx + 1}${ans !== null ? ', sudah dijawab' : ''}`}
-                    className={`w-5 h-5 rounded text-[10px] font-semibold transition-colors cursor-pointer ${
+                    className={`w-5 h-5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
                       ans !== null
-                        ? 'bg-zinc-900 text-white'
+                        ? 'bg-ios-primary text-ios-primary-fg'
                         : isMissingFlagged
-                          ? 'border border-rose-400 bg-rose-50 text-rose-700'
+                          ? 'border border-rose-400 bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
                           : isCurrent
-                            ? 'border border-zinc-900 bg-white text-zinc-900'
-                            : 'border border-zinc-200 bg-zinc-50 text-zinc-500 hover:bg-zinc-100'
+                            ? 'border border-ios-ink bg-ios-surface text-ios-ink'
+                            : 'border border-ios-sep bg-ios-fill-secondary text-ios-secondary hover:bg-ios-fill'
                     }`}
                   >
                     {idx + 1}
@@ -204,20 +206,27 @@ export function PostSurveyPage() {
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="hidden md:inline text-[11px] text-zinc-500">
-                <kbd className="px-1 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-zinc-600 font-mono">
-                  1–5
+              <span className="hidden md:inline text-[11px] text-ios-secondary">
+                <kbd className="px-1.5 py-0.5 rounded bg-ios-fill-secondary border border-ios-sep text-ios-secondary font-mono">
+                  1-5
                 </kbd>
               </span>
               <span>{answeredCount} / 10</span>
+              <ThemeToggleButton className="w-7 h-7" />
             </div>
           </div>
-          <div className="h-1 bg-zinc-100">
+          <div className="h-1 bg-ios-fill">
             <div
-              className="h-1 bg-zinc-900 transition-all duration-200"
+              className="h-1 bg-ios-primary transition-[width] duration-200 ease-[var(--ease-out)]"
               style={{ width: `${(answeredCount / 10) * 100}%` }}
             />
           </div>
+        </div>
+      )}
+
+      {!study?.enableSus && (
+        <div className="max-w-xl mx-auto px-4 pt-4 flex justify-end">
+          <ThemeToggleButton />
         </div>
       )}
 
@@ -235,29 +244,29 @@ export function PostSurveyPage() {
                     cardRefs.current[idx] = el;
                   }}
                   onClick={() => setActiveIndex(idx)}
-                  className={`bg-white rounded-lg p-4 border transition-colors ${
+                  className={`bg-ios-surface rounded-2xl p-4.5 border transition-colors ${
                     isMissing
-                      ? 'border-rose-300 bg-rose-50/20'
+                      ? 'border-rose-400 bg-rose-50/40 dark:border-rose-500/50 dark:bg-rose-500/10'
                       : isActive
-                        ? 'border-zinc-900 shadow-[0_1px_4px_rgba(24,24,27,0.06)]'
-                        : 'border-zinc-200'
+                        ? 'border-ios-ink shadow-[var(--ios-shadow-card)]'
+                        : 'border-ios-sep'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2 mb-3">
                     <div className="flex items-start gap-2.5">
-                      <span className="text-xs font-semibold text-zinc-500 tabular-nums mt-0.5">
+                      <span className="text-xs font-semibold text-ios-secondary tabular-nums mt-0.5">
                         {q.index}.
                       </span>
-                      <p className="text-sm font-medium text-zinc-900 leading-snug">
+                      <p className="text-sm font-medium text-ios-ink leading-snug">
                         {renderSusStatement(q.text, q.polarity)}
                       </p>
                     </div>
                     {val !== null && (
                       <span
                         aria-label="Sudah dijawab"
-                        className="w-5 h-5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 inline-flex items-center justify-center shrink-0"
+                        className="w-5 h-5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 dark:bg-emerald-500/15 dark:border-emerald-500/30 dark:text-emerald-300 inline-flex items-center justify-center shrink-0"
                       >
-                        <Check className="w-3 h-3" />
+                        <Check className="w-3 h-3" aria-hidden="true" />
                       </span>
                     )}
                   </div>
@@ -272,19 +281,19 @@ export function PostSurveyPage() {
                           ev.stopPropagation();
                           selectSusScore(idx, num);
                         }}
-                        className={`min-h-[44px] rounded-md border text-sm font-semibold tabular-nums transition-all active:scale-[0.97] cursor-pointer ${
+                        className={`min-h-[44px] rounded-xl border text-sm font-semibold tabular-nums transition-[background-color,border-color,color,transform] duration-150 utest-pressable cursor-pointer ${
                           val === num
-                            ? 'bg-zinc-900 text-white border-zinc-900'
-                            : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
+                            ? 'bg-ios-primary text-ios-primary-fg border-transparent'
+                            : 'bg-ios-fill-secondary text-ios-ink border-ios-sep hover:bg-ios-fill'
                         }`}
                       >
                         {num}
                       </button>
                     ))}
                   </div>
-                  <div className="grid grid-cols-3 text-[11px] text-zinc-500 mt-1.5">
+                  <div className="grid grid-cols-3 text-[11px] text-ios-secondary mt-1.5">
                     <span>Sangat Tidak Setuju</span>
-                    <span className="text-center text-zinc-500">Netral</span>
+                    <span className="text-center">Netral</span>
                     <span className="text-right">Sangat Setuju</span>
                   </div>
                 </div>
@@ -295,86 +304,93 @@ export function PostSurveyPage() {
             const val = customAnswers[q.id] ?? '';
             const isMissingCustom = showMissingHighlights && q.isRequired && !val.trim();
             return (
-            <div
-              key={q.id}
-              ref={(el) => {
-                customCardRefs.current[cIdx] = el;
-              }}
-              className={`bg-white border rounded-lg p-4 space-y-2.5 transition-colors ${
-                isMissingCustom ? 'border-rose-300 bg-rose-50/20' : 'border-zinc-200'
-              }`}
-            >
-              <label htmlFor={`custom-q-${q.id}`} className="block text-sm font-medium text-zinc-900">
-                {q.prompt}
-                {q.isRequired && <span className="text-rose-600 ml-0.5">*</span>}
-              </label>
-              {q.questionType === 'scale_5' ? (
-                <div className="grid grid-cols-5 gap-2">
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      aria-pressed={customAnswers[q.id] === String(n)}
-                      onClick={() => {
-                        setError('');
-                        setCustomAnswers((prev) => ({ ...prev, [q.id]: String(n) }));
-                      }}
-                      className={`min-h-[44px] rounded-md border text-sm font-semibold tabular-nums cursor-pointer ${
-                        customAnswers[q.id] === String(n)
-                          ? 'bg-zinc-900 text-white border-zinc-900'
-                          : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
-                      }`}
-                    >
-                      {n}
-                    </button>
-                  ))}
-                </div>
-              ) : q.questionType === 'multiple_choice' && (q.options ?? []).length > 0 ? (
-                <div className="space-y-2">
-                  {q.options.map((opt) => {
-                    const selected = customAnswers[q.id] === opt;
-                    return (
+              <div
+                key={q.id}
+                ref={(el) => {
+                  customCardRefs.current[cIdx] = el;
+                }}
+                className={`bg-ios-surface border rounded-2xl p-4.5 space-y-2.5 transition-colors ${
+                  isMissingCustom
+                    ? 'border-rose-400 bg-rose-50/40 dark:border-rose-500/50 dark:bg-rose-500/10'
+                    : 'border-ios-sep'
+                }`}
+              >
+                <label htmlFor={`custom-q-${q.id}`} className="block text-sm font-medium text-ios-ink">
+                  {q.prompt}
+                  {q.isRequired && (
+                    <span className="text-rose-600 dark:text-rose-400 ml-0.5">*</span>
+                  )}
+                </label>
+                {q.questionType === 'scale_5' ? (
+                  <div className="grid grid-cols-5 gap-2">
+                    {[1, 2, 3, 4, 5].map((n) => (
                       <button
-                        key={opt}
+                        key={n}
                         type="button"
-                        aria-pressed={selected}
+                        aria-pressed={customAnswers[q.id] === String(n)}
                         onClick={() => {
                           setError('');
-                          setCustomAnswers((prev) => ({ ...prev, [q.id]: opt }));
+                          setCustomAnswers((prev) => ({ ...prev, [q.id]: String(n) }));
                         }}
-                        className={`w-full min-h-[44px] px-3.5 py-2 rounded-md border text-left text-sm transition-colors cursor-pointer ${
-                          selected
-                            ? 'bg-zinc-900 text-white border-zinc-900 font-medium'
-                            : 'bg-white text-zinc-800 border-zinc-200 hover:bg-zinc-50'
+                        className={`min-h-[44px] rounded-xl border text-sm font-semibold tabular-nums utest-pressable cursor-pointer ${
+                          customAnswers[q.id] === String(n)
+                            ? 'bg-ios-primary text-ios-primary-fg border-transparent'
+                            : 'bg-ios-fill-secondary text-ios-ink border-ios-sep hover:bg-ios-fill'
                         }`}
                       >
-                        {opt}
+                        {n}
                       </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <textarea
-                  id={`custom-q-${q.id}`}
-                  rows={3}
-                  required={q.isRequired}
-                  value={customAnswers[q.id] ?? ''}
-                  onChange={(e) => {
-                    setError('');
-                    setCustomAnswers((prev) => ({ ...prev, [q.id]: e.target.value }));
-                  }}
-                  className="w-full px-3 py-2 text-base sm:text-sm border border-zinc-200 rounded-md focus:outline-none focus:border-zinc-900"
-                />
-              )}
-            </div>
+                    ))}
+                  </div>
+                ) : q.questionType === 'multiple_choice' && (q.options ?? []).length > 0 ? (
+                  <div className="space-y-2">
+                    {q.options.map((opt) => {
+                      const selected = customAnswers[q.id] === opt;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setError('');
+                            setCustomAnswers((prev) => ({ ...prev, [q.id]: opt }));
+                          }}
+                          className={`w-full min-h-[44px] px-3.5 py-2 rounded-xl border text-left text-sm transition-colors utest-pressable cursor-pointer ${
+                            selected
+                              ? 'bg-ios-primary text-ios-primary-fg border-transparent font-medium'
+                              : 'bg-ios-fill-secondary text-ios-ink border-ios-sep hover:bg-ios-fill'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <textarea
+                    id={`custom-q-${q.id}`}
+                    rows={3}
+                    required={q.isRequired}
+                    value={customAnswers[q.id] ?? ''}
+                    onChange={(e) => {
+                      setError('');
+                      setCustomAnswers((prev) => ({ ...prev, [q.id]: e.target.value }));
+                    }}
+                    className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-ios-surface text-ios-ink border border-ios-sep rounded-xl focus:outline-none focus:border-ios-ink"
+                  />
+                )}
+              </div>
             );
           })}
 
           {study?.enableSus && isSusStraightLining(susAnswers) && (
-            <div className="px-3 py-2.5 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 dark:bg-amber-500/15 dark:border-amber-500/30 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+              <AlertCircle
+                className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
               <span>
-                Sekadar pengingat: semua jawaban SUS bernilai sama ({susAnswers[0]}). Pernyataan bernomor ganjil bersifat positif dan genap bersifat negatif — pastikan sudah sesuai sebelum mengirim.
+                Sekadar pengingat: semua jawaban SUS bernilai sama ({susAnswers[0]}). Pernyataan bernomor ganjil bersifat positif dan genap bersifat negatif, pastikan sudah sesuai sebelum mengirim.
               </span>
             </div>
           )}
@@ -382,20 +398,22 @@ export function PostSurveyPage() {
           {error && (
             <div
               role="alert"
-              className="px-3 py-2.5 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-700"
+              className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 dark:bg-rose-500/15 dark:border-rose-500/30 dark:text-rose-300"
             >
               {error}
             </div>
           )}
 
-          <button
+          <Button
             type="submit"
+            variant="primary"
+            size="md"
             disabled={submitting}
-            className="w-full py-3 text-sm font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full py-3"
           >
             {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
             {submitting ? 'Mengirim...' : 'Kirim Jawaban'}
-          </button>
+          </Button>
         </form>
       </main>
     </div>

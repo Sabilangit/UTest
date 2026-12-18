@@ -70,7 +70,7 @@ export function RichInstructionToolbar({
         onClick={() => applyWrap('**', '**', 'tebal')}
         title="Tebal (**teks**)"
         aria-label="Tebal"
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-lg border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill-secondary cursor-pointer utest-pressable"
       >
         <Bold className="w-3 h-3" aria-hidden="true" />
       </button>
@@ -79,7 +79,7 @@ export function RichInstructionToolbar({
         onClick={applyBullet}
         title="Daftar poin (- item)"
         aria-label="Daftar poin"
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-lg border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill-secondary cursor-pointer utest-pressable"
       >
         <List className="w-3 h-3" aria-hidden="true" />
       </button>
@@ -88,7 +88,7 @@ export function RichInstructionToolbar({
         onClick={() => applyWrap('`', '`', 'teks salin')}
         title="Chip salin 1-klik (`teks`)"
         aria-label="Chip salin"
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium rounded border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-lg border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill-secondary cursor-pointer utest-pressable"
       >
         <Copy className="w-3 h-3" aria-hidden="true" />
         <span>Chip</span>

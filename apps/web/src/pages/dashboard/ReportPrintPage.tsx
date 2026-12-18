@@ -7,7 +7,8 @@ import { apiFetch, type AuthUser } from '../../api/client.js';
 import { formatMissionStatusText } from '../../components/StatusBadge.js';
 import type { CustomSurveySummary, SusAndProfileProps } from '../../components/SusReportTables.js';
 import type { TaskTableData } from '../../components/TaskReportTables.js';
-import { ErrorState } from '../../components/ui/index.js';
+import { ErrorState, buttonClasses } from '../../components/ui/index.js';
+import { ThemeToggleButton } from '../../components/ThemeProvider.js';
 
 interface PrintReportData {
   study: {
@@ -69,7 +70,7 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
 
   if (isError) {
     return (
-      <div className="min-h-dvh bg-zinc-50 max-w-lg mx-auto px-4 py-16">
+      <div className="min-h-dvh bg-ios-bg max-w-lg mx-auto px-4 py-16">
         <ErrorState
           title="Gagal memuat laporan cetak"
           message="Data laporan tidak dapat diambil dari server."
@@ -81,9 +82,9 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
 
   if (isLoading || !data) {
     return (
-      <div className="min-h-dvh bg-white p-8 max-w-4xl mx-auto space-y-4">
-        <div className="h-8 w-64 animate-pulse bg-zinc-200/70 rounded" />
-        <div className="h-40 w-full animate-pulse bg-zinc-200/70 rounded" />
+      <div className="min-h-dvh bg-ios-bg p-8 max-w-4xl mx-auto space-y-4">
+        <div className="h-8 w-64 animate-pulse bg-ios-fill rounded-lg" />
+        <div className="h-40 w-full animate-pulse bg-ios-fill rounded-2xl" />
       </div>
     );
   }
@@ -106,19 +107,19 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
   };
 
   return (
-    <div className="min-h-dvh bg-zinc-100 print:bg-white">
+    <div className="min-h-dvh bg-ios-bg print:bg-white">
       {/* Non-print Toolbar */}
-      <div className="print:hidden bg-white border-b border-zinc-200 px-4 py-3 sticky top-0 z-20">
+      <div className="print:hidden ios-chrome-bar px-4 py-3 sticky top-0 z-20">
         <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <Link
               to={`/studies/${studyId}/analytics`}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+              className={buttonClasses({ variant: 'secondary', size: 'sm' })}
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
               Kembali
             </Link>
-            <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-zinc-600">
+            <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-ios-secondary">
               {(
                 [
                   { key: 'narrative', label: 'Narasi' },
@@ -135,7 +136,6 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                     type="checkbox"
                     checked={sections[item.key]}
                     onChange={() => toggleSection(item.key)}
-                    className="accent-zinc-900"
                   />
                   {item.label}
                 </label>
@@ -143,28 +143,31 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            Cetak / Simpan PDF
-          </button>
+          <div className="flex items-center gap-2">
+            <ThemeToggleButton />
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className={buttonClasses({ variant: 'primary', size: 'sm' })}
+            >
+              <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+              Cetak / Simpan PDF
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Printable Report Document */}
+      {/* Printable Report Document (locked to crisp white paper + dark ink) */}
       <article
         id="main-content"
-        className="max-w-4xl mx-auto bg-white my-6 print:my-0 p-8 print:p-0 space-y-8 border border-zinc-200 print:border-none"
+        className="utest-print-paper max-w-4xl mx-auto bg-white text-zinc-900 my-6 print:my-0 p-8 print:p-0 space-y-8 border border-zinc-200 rounded-2xl print:rounded-none print:border-none shadow-sm print:shadow-none"
         style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
       >
         <header className="border-b border-zinc-200 pb-4 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <div className="text-xs text-zinc-500 uppercase tracking-wider">
-                Laporan Evaluasi Usability — UTest ({data.study.targetType === 'prototype' ? 'Prototype Figma' : 'Website Live'})
+                Laporan Evaluasi Usability: UTest ({data.study.targetType === 'prototype' ? 'Prototype Figma' : 'Website Live'})
               </div>
               <h1 className="text-2xl font-semibold text-zinc-900 mt-1">{data.study.title}</h1>
               {data.study.targetType !== 'prototype' && (
@@ -184,19 +187,19 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
             <div className="border border-zinc-200 rounded-md px-3 py-2">
               <div className="text-[11px] text-zinc-500">Completion Rate</div>
               <div className="text-base font-semibold text-zinc-900 tabular-nums">
-                {analytics ? `${analytics.overallCompletionRate}%` : '—'}
+                {analytics ? `${analytics.overallCompletionRate}%` : '-'}
               </div>
             </div>
             <div className="border border-zinc-200 rounded-md px-3 py-2">
               <div className="text-[11px] text-zinc-500">Rata-rata Durasi</div>
               <div className="text-base font-semibold text-zinc-900 tabular-nums">
-                {analytics ? `${analytics.avgTaskDurationSec} dtk` : '—'}
+                {analytics ? `${analytics.avgTaskDurationSec} dtk` : '-'}
               </div>
             </div>
             <div className="border border-zinc-200 rounded-md px-3 py-2">
               <div className="text-[11px] text-zinc-500">Rata-rata SUS</div>
               <div className="text-base font-semibold text-zinc-900 tabular-nums">
-                {data.sus.avgSusScore !== null ? data.sus.avgSusScore.toFixed(1) : '—'}
+                {data.sus.avgSusScore !== null ? data.sus.avgSusScore.toFixed(1) : '-'}
               </div>
             </div>
           </div>
@@ -368,10 +371,10 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                           {q.participantCode}
                         </td>
                         <td className="border border-zinc-200 px-2.5 py-1.5 text-center tabular-nums">
-                          {q.seqScore ?? '—'}
+                          {q.seqScore ?? '-'}
                         </td>
                         <td className="border border-zinc-200 px-2.5 py-1.5 text-zinc-700">
-                          {q.feedbackText || '—'}
+                          {q.feedbackText || '-'}
                         </td>
                         <td className="border border-zinc-200 px-2.5 py-1.5">
                           <div className="space-y-0.5">
@@ -383,11 +386,11 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                             {q.usabilityIssue && (
                               <div className="font-medium text-zinc-900">{q.usabilityIssue}</div>
                             )}
-                            {q.autoFlags.length === 0 && !q.usabilityIssue && '—'}
+                            {q.autoFlags.length === 0 && !q.usabilityIssue && '-'}
                           </div>
                         </td>
                         <td className="border border-zinc-200 px-2.5 py-1.5 text-zinc-700">
-                          {q.researcherNote || '—'}
+                          {q.researcherNote || '-'}
                         </td>
                       </tr>
                     ))}
@@ -405,9 +408,9 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
             </h2>
             <p className="text-sm text-zinc-800 tabular-nums">
               Rata-rata Skor SUS:{' '}
-              <strong>{data.sus.avgSusScore !== null ? data.sus.avgSusScore.toFixed(1) : '—'}</strong>
+              <strong>{data.sus.avgSusScore !== null ? data.sus.avgSusScore.toFixed(1) : '-'}</strong>
               {data.sus.interpretation &&
-                ` (${data.sus.interpretation.acceptability}, Grade ${data.sus.interpretation.grade} — ${data.sus.interpretation.adjective})`}
+                ` (${data.sus.interpretation.acceptability}, Grade ${data.sus.interpretation.grade}: ${data.sus.interpretation.adjective})`}
             </p>
 
             <div className="space-y-1">
@@ -423,7 +426,7 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                   />
                 )}
               </div>
-              <div className="flex justify-between text-[10px] text-zinc-500 tabular-nums">
+              <div className="flex justify-between text-[11px] text-zinc-500 tabular-nums">
                 <span>0 · Not Acceptable</span>
                 <span>50 · Marginal</span>
                 <span>68 · Acceptable</span>
@@ -528,7 +531,7 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                     <td className="border border-zinc-200 px-2.5 py-1.5">{p.viewportBucket}</td>
                     {data.study.profileFields.map((f) => (
                       <td key={f.id} className="border border-zinc-200 px-2.5 py-1.5">
-                        {p.profile[f.id] ?? '—'}
+                        {p.profile[f.id] ?? '-'}
                       </td>
                     ))}
                   </tr>

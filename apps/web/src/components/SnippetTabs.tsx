@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, CheckCircle2, Copy, ExternalLink, RefreshCw, X } from 'lucide-react';
 import { apiFetch } from '../api/client.js';
 import { useToast } from './ToastProvider.js';
+import { Button } from './ui/index.js';
 
 interface SnippetTabsProps {
   studyId: string;
@@ -65,17 +66,17 @@ export function SnippetTabs({
   };
 
   return (
-    <div className="bg-white border border-zinc-200 rounded-lg p-4 space-y-3">
+    <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-5 space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <h3 className="text-sm font-medium text-zinc-900">Pasang Tracker</h3>
+          <h3 className="text-sm font-semibold text-ios-ink">Pasang Tracker</h3>
           {verifiedAt ? (
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-              <CheckCircle2 className="w-3 h-3" />
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30">
+              <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
               Terpasang
             </span>
           ) : (
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-zinc-50 text-zinc-600 border border-zinc-200">
+            <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-ios-fill-secondary text-ios-secondary border border-ios-sep">
               Belum diverifikasi
             </span>
           )}
@@ -84,17 +85,17 @@ export function SnippetTabs({
         <div
           role="tablist"
           aria-label="Format snippet tracker"
-          className="inline-flex rounded-md border border-zinc-200 p-0.5 bg-zinc-50"
+          className="inline-flex rounded-xl bg-ios-fill p-1"
         >
           <button
             type="button"
             role="tab"
             aria-selected={tab === 'html'}
             onClick={() => setTab('html')}
-            className={`px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
+            className={`px-2.5 py-1 text-xs font-medium rounded-[9px] cursor-pointer transition-[background-color,color] duration-150 ${
               tab === 'html'
-                ? 'bg-white text-zinc-900 border border-zinc-200'
-                : 'text-zinc-600 border border-transparent'
+                ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                : 'text-ios-secondary hover:text-ios-ink'
             }`}
           >
             HTML / Vite
@@ -104,10 +105,10 @@ export function SnippetTabs({
             role="tab"
             aria-selected={tab === 'nextjs'}
             onClick={() => setTab('nextjs')}
-            className={`px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
+            className={`px-2.5 py-1 text-xs font-medium rounded-[9px] cursor-pointer transition-[background-color,color] duration-150 ${
               tab === 'nextjs'
-                ? 'bg-white text-zinc-900 border border-zinc-200'
-                : 'text-zinc-600 border border-transparent'
+                ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                : 'text-ios-secondary hover:text-ios-ink'
             }`}
           >
             Next.js
@@ -115,49 +116,46 @@ export function SnippetTabs({
         </div>
       </div>
 
-      <pre className="bg-zinc-950 text-zinc-100 rounded-md p-3 text-xs font-mono overflow-x-auto leading-relaxed">
+      <pre className="bg-zinc-950 text-zinc-100 border border-zinc-800 rounded-xl p-3.5 text-xs font-mono overflow-x-auto leading-relaxed">
         <code>{code}</code>
       </pre>
 
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
+        <Button
+          variant="secondary"
+          size="sm"
           onClick={handleCopy}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border cursor-pointer transition-colors ${
+          className={
             copied
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-              : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
-          }`}
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-500/15 dark:border-emerald-500/30 dark:text-emerald-300'
+              : ''
+          }
         >
-          {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+          {copied ? (
+            <Check className="w-3.5 h-3.5" aria-hidden="true" />
+          ) : (
+            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+          )}
           {copied ? 'Tersalin' : 'Salin'}
-        </button>
-        <button
-          type="button"
-          onClick={handleVerify}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
-        >
+        </Button>
+        <Button variant="primary" size="sm" onClick={handleVerify}>
           {polling ? (
             <>
-              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
               Mengecek...
             </>
           ) : (
             <>
-              <ExternalLink className="w-3.5 h-3.5" />
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
               Verifikasi
             </>
           )}
-        </button>
+        </Button>
         {polling && (
-          <button
-            type="button"
-            onClick={() => setPolling(false)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
+          <Button variant="secondary" size="sm" onClick={() => setPolling(false)}>
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
             Batal
-          </button>
+          </Button>
         )}
       </div>
     </div>

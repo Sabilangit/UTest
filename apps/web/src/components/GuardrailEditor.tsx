@@ -5,6 +5,7 @@ import {
 } from '@utest/shared';
 import { Crosshair } from 'lucide-react';
 import { CollapsibleSection } from './CollapsibleSection.js';
+import { Button, Input, Select, Switch, Textarea } from './ui/index.js';
 
 interface GuardrailEditorProps {
   config: MissionGuardrailConfig;
@@ -25,27 +26,10 @@ function ModeSwitch({
   onToggle: (next: boolean) => void;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onToggle(!checked)}
-      className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
-    >
-      <span className="font-medium text-zinc-900">{label}</span>
-      <span
-        aria-hidden="true"
-        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ${
-          checked ? 'bg-zinc-900' : 'bg-zinc-200'
-        }`}
-      >
-        <span
-          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform duration-150 ${
-            checked ? 'translate-x-4.5' : 'translate-x-1'
-          }`}
-        />
-      </span>
-    </button>
+    <div className="w-full flex items-center justify-between gap-3">
+      <span className="font-medium text-ios-ink">{label}</span>
+      <Switch checked={checked} onCheckedChange={onToggle} ariaLabel={label} />
+    </div>
   );
 }
 
@@ -123,41 +107,44 @@ export function GuardrailEditor({
       badge={anyActive ? 'Aktif' : 'Opsional'}
       badgeVariant={anyActive ? 'active' : 'optional'}
     >
-      <div className="space-y-4 text-sm">
+      <div className="space-y-3.5 text-sm">
         {/* Preset 1-Klik */}
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-zinc-500">Preset:</span>
-          {(['off', 'balanced', 'strict'] as const).map((key) => {
-            const selected = activePreset === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={selected}
-                onClick={() => applyPreset(key)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
-                  selected
-                    ? 'bg-zinc-900 text-white border-zinc-900'
-                    : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50'
-                }`}
-              >
-                {GUARDRAIL_PRESETS[key].label}
-              </button>
-            );
-          })}
+          <span className="text-xs text-ios-secondary">Preset:</span>
+          <div className="inline-flex rounded-xl bg-ios-fill p-1">
+            {(['off', 'balanced', 'strict'] as const).map((key) => {
+              const selected = activePreset === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => applyPreset(key)}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-[9px] transition-[background-color,color] duration-150 cursor-pointer ${
+                    selected
+                      ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                      : 'text-ios-secondary hover:text-ios-ink'
+                  }`}
+                >
+                  {GUARDRAIL_PRESETS[key].label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Mode A: Strict Guard */}
-        <div className="border border-zinc-200 rounded-md p-3 space-y-2.5">
+        <div className="border border-ios-sep bg-ios-fill-secondary rounded-2xl p-3.5 space-y-2.5">
           <ModeSwitch
-            label="Mode A — Strict Guard (Cegat Klik)"
+            label="Mode A: Strict Guard (Cegat Klik)"
             checked={config.strictGuardEnabled}
             onToggle={(checked) => onChange({ ...config, strictGuardEnabled: checked })}
           />
           {config.strictGuardEnabled && (
             <div className="space-y-2.5 pt-1">
-              <div className="flex items-center gap-2">
-                <select
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  controlSize="sm"
                   value={config.strictGuardMode}
                   onChange={(e) =>
                     onChange({
@@ -165,29 +152,29 @@ export function GuardrailEditor({
                       strictGuardMode: e.target.value as 'block_list' | 'allow_list',
                     })
                   }
-                  className="px-2.5 py-1.5 text-xs border border-zinc-200 rounded-md bg-white"
                 >
                   <option value="block_list">Blokir Selector Tertentu</option>
                   <option value="allow_list">Hanya Izinkan Selector Tertentu</option>
-                </select>
-                <button
-                  type="button"
+                </Select>
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={onPickSelector}
                   disabled={pickingGuardrail}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer"
                 >
-                  <Crosshair className="w-3.5 h-3.5" />
+                  <Crosshair className="w-3.5 h-3.5" aria-hidden="true" />
                   {pickingGuardrail ? 'Menunggu...' : 'Pilih di Web'}
-                </button>
+                </Button>
               </div>
               <div>
-                <label className="block text-xs text-zinc-600 mb-1">
+                <label className="block text-xs text-ios-secondary mb-1">
                   {config.strictGuardMode === 'block_list'
                     ? 'Selector Diblokir (1 per baris)'
                     : 'Selector Diizinkan (1 per baris)'}
                 </label>
-                <textarea
+                <Textarea
                   rows={2}
+                  mono
                   value={
                     (config.strictGuardMode === 'block_list'
                       ? config.blockedSelectors
@@ -206,18 +193,17 @@ export function GuardrailEditor({
                     );
                   }}
                   placeholder="#btn-logout-trap"
-                  className="w-full px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md"
                 />
               </div>
               <div>
-                <label className="block text-xs text-zinc-600 mb-1">Pesan Teguran</label>
-                <input
+                <label className="block text-xs text-ios-secondary mb-1">Pesan Teguran</label>
+                <Input
                   type="text"
+                  controlSize="sm"
                   value={config.strictGuardMessage}
                   onChange={(e) =>
                     onChange({ ...config, strictGuardMessage: e.target.value })
                   }
-                  className="w-full px-2.5 py-1.5 text-xs border border-zinc-200 rounded-md"
                 />
               </div>
             </div>
@@ -225,29 +211,29 @@ export function GuardrailEditor({
         </div>
 
         {/* Mode B: Smart Friction */}
-        <div className="border border-zinc-200 rounded-md p-3 space-y-2.5">
+        <div className="border border-ios-sep bg-ios-fill-secondary rounded-2xl p-3.5 space-y-2.5">
           <ModeSwitch
-            label="Mode B — Smart Friction Auto-Hint"
+            label="Mode B: Smart Friction Auto-Hint"
             checked={config.smartFrictionEnabled}
             onToggle={(checked) => onChange({ ...config, smartFrictionEnabled: checked })}
           />
           {config.smartFrictionEnabled && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">
-              <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-ios-ink cursor-pointer">
                 <input
                   type="checkbox"
                   checked={config.triggerOnRageClick}
                   onChange={(e) =>
                     onChange({ ...config, triggerOnRageClick: e.target.checked })
                   }
-                  className="accent-zinc-900"
                 />
                 Picu saat Rage Click
               </label>
               <div>
-                <label className="block text-xs text-zinc-600 mb-1">Batas Dead Click</label>
-                <input
+                <label className="block text-xs text-ios-secondary mb-1">Batas Dead Click</label>
+                <Input
                   type="number"
+                  controlSize="sm"
                   min={1}
                   max={20}
                   value={config.deadClickThreshold}
@@ -257,13 +243,14 @@ export function GuardrailEditor({
                       deadClickThreshold: Math.max(1, Number(e.target.value) || 2),
                     })
                   }
-                  className="w-full px-2.5 py-1 text-xs tabular-nums border border-zinc-200 rounded-md"
+                  className="tabular-nums"
                 />
               </div>
               <div>
-                <label className="block text-xs text-zinc-600 mb-1">Maks Klik (0 = Off)</label>
-                <input
+                <label className="block text-xs text-ios-secondary mb-1">Maks Klik (0 = Off)</label>
+                <Input
                   type="number"
+                  controlSize="sm"
                   min={0}
                   max={100}
                   value={config.maxClicksBeforeHint}
@@ -273,15 +260,16 @@ export function GuardrailEditor({
                       maxClicksBeforeHint: Math.max(0, Number(e.target.value) || 0),
                     })
                   }
-                  className="w-full px-2.5 py-1 text-xs tabular-nums border border-zinc-200 rounded-md"
+                  className="tabular-nums"
                 />
               </div>
               <div>
-                <label className="block text-xs text-zinc-600 mb-1">
+                <label className="block text-xs text-ios-secondary mb-1">
                   Diam Terlalu Lama (dtk)
                 </label>
-                <input
+                <Input
                   type="number"
+                  controlSize="sm"
                   min={0}
                   max={600}
                   value={config.idleHintSeconds}
@@ -292,7 +280,7 @@ export function GuardrailEditor({
                     })
                   }
                   placeholder="0 = Off"
-                  className="w-full px-2.5 py-1 text-xs tabular-nums border border-zinc-200 rounded-md"
+                  className="tabular-nums"
                 />
               </div>
             </div>
@@ -300,30 +288,31 @@ export function GuardrailEditor({
         </div>
 
         {/* Mode C: Off-Path URL Guard */}
-        <div className="border border-zinc-200 rounded-md p-3 space-y-2.5">
+        <div className="border border-ios-sep bg-ios-fill-secondary rounded-2xl p-3.5 space-y-2.5">
           <ModeSwitch
-            label="Mode C — Off-Path URL Guard"
+            label="Mode C: Off-Path URL Guard"
             checked={config.offPathGuardEnabled}
             onToggle={(checked) => onChange({ ...config, offPathGuardEnabled: checked })}
           />
           {config.offPathGuardEnabled && (
             <div className="pt-1 space-y-1.5">
               <div className="flex items-center justify-between">
-                <label className="block text-xs text-zinc-600">
+                <label className="block text-xs text-ios-secondary">
                   Pola URL Diizinkan (1 per baris)
                 </label>
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="xs"
                   onClick={onPickAllowedUrls}
                   disabled={pickingUrls}
-                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 cursor-pointer"
                 >
-                  <Crosshair className="w-3 h-3" />
+                  <Crosshair className="w-3 h-3" aria-hidden="true" />
                   {pickingUrls ? 'Menunggu...' : 'Pilih URL'}
-                </button>
+                </Button>
               </div>
-              <textarea
+              <Textarea
                 rows={2}
+                mono
                 value={config.allowedUrlPatterns.join('\n')}
                 onChange={(e) =>
                   onChange({
@@ -335,7 +324,6 @@ export function GuardrailEditor({
                   })
                 }
                 placeholder="/products&#10;/checkout"
-                className="w-full px-2.5 py-1.5 text-xs font-mono border border-zinc-200 rounded-md"
               />
             </div>
           )}
