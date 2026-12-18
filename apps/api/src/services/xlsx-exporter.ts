@@ -1,4 +1,6 @@
 import ExcelJS from 'exceljs';
+import { getNielsenSeverityMeta } from '@utest/shared';
+import { formatOffsetClock } from './issue-synthesis.js';
 import type { getStudyAnalyticsAndTables } from './report-tables.js';
 
 type ReportBundle = NonNullable<Awaited<ReturnType<typeof getStudyAnalyticsAndTables>>>;
@@ -128,6 +130,7 @@ export async function buildXlsxExport(data: ReportBundle): Promise<Buffer> {
     'Status',
     'Petunjuk',
     'SEQ',
+    'Tag Feedback',
     'Feedback Responden',
     'Auto Flags',
     'Task Issue',
@@ -142,6 +145,7 @@ export async function buildXlsxExport(data: ReportBundle): Promise<Buffer> {
         q.status,
         q.hintSource,
         q.seqScore ?? '',
+        (q.feedbackTags ?? []).join(', '),
         q.feedbackText,
         q.autoFlags.join('; '),
         q.usabilityIssue,
@@ -234,6 +238,39 @@ export async function buildXlsxExport(data: ReportBundle): Promise<Buffer> {
     avgRow.font = { bold: true };
   }
   autoFitColumns(calcSheet);
+
+  // 7. Sintesis Isu UX
+  const issueSheet = wb.addWorksheet('Sintesis Isu UX');
+  const issueHeader = issueSheet.addRow([
+    'Severity',
+    'Level',
+    'Status',
+    'Judul Isu',
+    'Tag',
+    'Task',
+    'Deskripsi',
+    'Jumlah Bukti',
+    'Bukti Timestamp Replay',
+  ]);
+  styleHeaderRow(issueHeader);
+  for (const iss of data.tables.issues ?? []) {
+    const meta = getNielsenSeverityMeta(iss.severity);
+    const evidenceText = iss.evidence
+      .map((ev) => `${ev.participantCode} (${formatOffsetClock(ev.offsetMs)}): ${ev.note}`)
+      .join(' | ');
+    issueSheet.addRow([
+      meta.code,
+      meta.shortLabel,
+      iss.status,
+      iss.title,
+      iss.tag,
+      iss.missionOrderIndex ? `Task ${iss.missionOrderIndex} — ${iss.missionTitle}` : 'Umum',
+      iss.description,
+      iss.evidenceCount,
+      evidenceText,
+    ]);
+  }
+  autoFitColumns(issueSheet);
 
   const arrayBuffer = await wb.xlsx.writeBuffer();
   return Buffer.from(arrayBuffer);

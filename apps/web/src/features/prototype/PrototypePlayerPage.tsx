@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowDown,
@@ -52,6 +52,10 @@ import {
 import { apiFetch } from '../../api/client.js';
 import { EmptyState } from '../../components/EmptyState.js';
 import { PrototypePostTaskModal } from './components/PrototypePostTaskModal.js';
+import {
+  clearParticipantResumeSession,
+  saveParticipantResumeSession,
+} from '../../utils/participant-session.js';
 
 interface PlayerMission {
   id: string;
@@ -75,6 +79,7 @@ interface PrototypePlayerConfigResponse {
   sessionToken: string;
   status: string;
   currentMissionIndex: number;
+  nextReplayChunkIndex?: number;
   studyTitle: string;
   prototypeConfig: PrototypeConfig;
   enableClickTracking: boolean;
@@ -213,6 +218,7 @@ function RichProtoText({ text, keyPrefix }: { text: string; keyPrefix: string })
 }
 
 export function PrototypePlayerPage() {
+  const { shortCode = '' } = useParams();
   const [searchParams] = useSearchParams();
   const sessionToken = searchParams.get('sessionToken') || '';
   const singleTaskMode = searchParams.get('singleTask') === '1';
@@ -255,6 +261,7 @@ export function PrototypePlayerPage() {
   const [postModal, setPostModal] = useState<{ status: 'success' | 'give_up' } | null>(null);
   const [seqScore, setSeqScore] = useState<number | null>(null);
   const [feedbackText, setFeedbackText] = useState('');
+  const [feedbackTags, setFeedbackTags] = useState<string[]>([]);
   const [submittingState, setSubmittingState] = useState(false);
   const [singlePreviewDone, setSinglePreviewDone] = useState(false);
   const [missRipple, setMissRipple] = useState<{ x: number; y: number; key: number } | null>(null);
@@ -350,6 +357,7 @@ export function PrototypePlayerPage() {
       setPostModal(null);
       setSeqScore(null);
       setFeedbackText('');
+      setFeedbackTags([]);
       setSinglePreviewDone(false);
       setSkipConfirm(false);
 
@@ -384,12 +392,18 @@ export function PrototypePlayerPage() {
   // Initial setup when config arrives
   useEffect(() => {
     if (!config) return;
+    if (!config.isPreview && shortCode && config.sessionToken) {
+      saveParticipantResumeSession(shortCode, {
+        sessionToken: config.sessionToken,
+        participantName: '',
+      });
+    }
     initMission(Math.min(config.currentMissionIndex, Math.max(0, config.missions.length - 1)), config);
     return () => {
       if (coachmarkTimerRef.current !== null) window.clearTimeout(coachmarkTimerRef.current);
       if (skipTimerRef.current !== null) window.clearTimeout(skipTimerRef.current);
     };
-  }, [config, initMission]);
+  }, [config, shortCode, initMission]);
 
   // Preload adjacent screens linked from active screen hotspots + next mission start screen
   useEffect(() => {
@@ -437,7 +451,7 @@ export function PrototypePlayerPage() {
     if (!config || config.isPreview || !config.enableSessionReplay) return;
     let cancelled = false;
     let events: unknown[] = [];
-    let chunkIndex = 0;
+    let chunkIndex = Math.max(0, config.nextReplayChunkIndex ?? 0);
     let flushTimer: number | null = null;
 
     (async () => {
@@ -559,14 +573,14 @@ export function PrototypePlayerPage() {
           if (activeMission.postSeqEnabled || activeMission.postTextEnabled) {
             setPostModal({ status: 'success' });
           } else {
-            void submitMissionAndAdvance('success', null, null);
+            void submitMissionAndAdvance('success', null, null, []);
           }
         }, 500);
       } else {
         if (activeMission.postSeqEnabled || activeMission.postTextEnabled) {
           setPostModal({ status: 'give_up' });
         } else {
-          void submitMissionAndAdvance('give_up', null, null);
+          void submitMissionAndAdvance('give_up', null, null, []);
         }
       }
     },
@@ -578,6 +592,7 @@ export function PrototypePlayerPage() {
     status: 'success' | 'give_up',
     seq: number | null,
     feedback: string | null,
+    tags: string[] = [],
   ) => {
     if (!config || !activeMission) return;
     setSubmittingState(true);
@@ -603,6 +618,7 @@ export function PrototypePlayerPage() {
           hintUsedAtMs: hintUsedAtRef.current,
           seqScore: seq,
           feedbackText: feedback,
+          feedbackTags: tags,
         }),
       }).catch(() => {});
     }
@@ -619,6 +635,9 @@ export function PrototypePlayerPage() {
     if (nextIdx < config.missions.length) {
       initMission(nextIdx, config);
     } else {
+      if (!config.isPreview && shortCode) {
+        clearParticipantResumeSession(shortCode);
+      }
       window.location.href = config.returnUrl;
     }
   };
@@ -1810,6 +1829,12 @@ export function PrototypePlayerPage() {
           onSelectSeqScore={setSeqScore}
           feedbackText={feedbackText}
           onChangeFeedbackText={setFeedbackText}
+          selectedFeedbackTags={feedbackTags}
+          onToggleFeedbackTag={(tag) =>
+            setFeedbackTags((prev) =>
+              prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
+            )
+          }
           submittingState={submittingState}
           onSubmitPostModal={() => {
             if (!postModal) return;
@@ -1817,6 +1842,7 @@ export function PrototypePlayerPage() {
               postModal.status,
               seqScore,
               feedbackText.trim() || null,
+              feedbackTags,
             );
           }}
           singlePreviewDone={singlePreviewDone}

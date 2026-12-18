@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import rrwebPlayer from 'rrweb-player';
 import 'rrweb-player/dist/style.css';
 import {
+  Bookmark,
   CheckCircle2,
   CornerUpLeft,
   FastForward,
@@ -14,7 +15,7 @@ import {
 import { EmptyState } from './EmptyState.js';
 
 export interface TimelineMarker {
-  type: 'task_start' | 'hint_opened' | 'wrong_click' | 'off_path' | 'rage_click' | 'task_end';
+  type: 'task_start' | 'hint_opened' | 'wrong_click' | 'off_path' | 'rage_click' | 'task_end' | 'note';
   label: string;
   timestampMs: number;
 }
@@ -53,6 +54,11 @@ const MARKER_STYLE: Record<
     cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100/70 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
     pinCls: 'bg-emerald-600',
   },
+  note: {
+    icon: Bookmark,
+    cls: 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100/70 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30',
+    pinCls: 'bg-sky-600',
+  },
 };
 
 export function formatOffset(ms: number): string {
@@ -67,16 +73,20 @@ export function ReplayViewer({
   markers,
   seekRequest,
   initialSeekTimestampMs,
+  onCaptureMoment,
 }: {
   events: unknown[];
   markers: TimelineMarker[];
   seekRequest?: { timestampMs: number; nonce: number } | null;
   initialSeekTimestampMs?: number | null;
+  onCaptureMoment?: (timestampMs: number, offsetMs: number) => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<rrwebPlayer | null>(null);
   const markersRef = useRef<TimelineMarker[]>(markers);
   markersRef.current = markers;
+  const onCaptureMomentRef = useRef(onCaptureMoment);
+  onCaptureMomentRef.current = onCaptureMoment;
 
   const [speed, setSpeed] = useState<1 | 2 | 4>(1);
   const [skipInactive, setSkipInactive] = useState(true);
@@ -161,6 +171,10 @@ export function ReplayViewer({
         const nextSpeed = Number(e.key) as 1 | 2 | 4;
         curPlayer.setSpeed(nextSpeed);
         setSpeed(nextSpeed);
+      } else if ((e.key === 'n' || e.key === 'N') && onCaptureMomentRef.current) {
+        e.preventDefault();
+        const offsetMs = Math.max(0, Math.round(curPlayer.getReplayer().getCurrentTime()));
+        onCaptureMomentRef.current(firstTsRef.current + offsetMs, offsetMs);
       }
     };
 
@@ -203,6 +217,22 @@ export function ReplayViewer({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {onCaptureMoment && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const offsetMs = playerRef.current
+                      ? Math.max(0, Math.round(playerRef.current.getReplayer().getCurrentTime()))
+                      : 0;
+                    onCaptureMoment(firstTs + offsetMs, offsetMs);
+                  }}
+                  title="Tandai momen saat ini (Shortcut: N)"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-ios-sep bg-ios-surface text-[11px] font-medium text-ios-ink hover:bg-ios-fill-secondary cursor-pointer utest-pressable"
+                >
+                  <Bookmark className="w-3 h-3 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                  Tandai Momen
+                </button>
+              )}
               <div className="inline-flex rounded-xl bg-ios-fill p-0.5">
                 {([1, 2, 4] as const).map((s) => (
                   <button

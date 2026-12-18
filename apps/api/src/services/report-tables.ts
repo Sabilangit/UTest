@@ -10,7 +10,7 @@ import {
   type ProfileFieldDef,
   type ViewportBucket,
 } from '@utest/shared';
-import { db } from '../db/index.js';
+import { db, ensureResearchUpgradeSchema } from '../db/index.js';
 import {
   missionResults,
   missions,
@@ -20,6 +20,7 @@ import {
   surveyQuestions,
 } from '../db/schema.js';
 import { resolveExpiredDropOffs } from './dropoff-resolver.js';
+import { getStudyIssuesWithEvidence } from './issue-synthesis.js';
 
 export interface AnalyticsSegmentationFilters {
   viewport?: ViewportBucket;
@@ -31,6 +32,7 @@ export async function getStudyAnalyticsAndTables(
   studyId: string,
   filters?: AnalyticsSegmentationFilters,
 ) {
+  await ensureResearchUpgradeSchema();
   await resolveExpiredDropOffs(studyId);
 
   const [study] = await db.select().from(studies).where(eq(studies.id, studyId));
@@ -209,11 +211,22 @@ export async function getStudyAnalyticsAndTables(
         hintSource: r.hintSource as HintSource,
         seqScore: r.seqScore,
         feedbackText: r.feedbackText ?? '',
+        feedbackTags: Array.isArray(r.feedbackTags) ? r.feedbackTags : [],
         autoFlags,
         usabilityIssue: r.usabilityIssue,
         researcherNote: r.researcherNote,
       };
     });
+
+    const tagCountsMap = new Map<string, number>();
+    for (const q of qualitative) {
+      for (const t of q.feedbackTags) {
+        tagCountsMap.set(t, (tagCountsMap.get(t) ?? 0) + 1);
+      }
+    }
+    const feedbackTagCounts = Array.from(tagCountsMap.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count);
 
     const avgDurationSec =
       quantitative.length > 0
@@ -290,6 +303,7 @@ export async function getStudyAnalyticsAndTables(
             : 0,
       },
       qualitative,
+      feedbackTagCounts,
     };
   });
 
@@ -422,6 +436,8 @@ export async function getStudyAnalyticsAndTables(
     };
   });
 
+  const { issues: clusteredIssues } = await getStudyIssuesWithEvidence(studyId);
+
   return {
     study: {
       id: study.id,
@@ -466,6 +482,7 @@ export async function getStudyAnalyticsAndTables(
         interpretation: susInterpretation,
       },
       customSurvey,
+      issues: clusteredIssues,
     },
   };
 }

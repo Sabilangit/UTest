@@ -1,9 +1,11 @@
 import { useId } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import {
+  DEFAULT_CONSENT_TEXT,
   formatThankYouMessage,
   parseThankYouMessage,
   type ProfileFieldDef,
+  type StudyDevicePolicy,
 } from '@utest/shared';
 import type { StudyDetail } from '../../api/client.js';
 import { CollapsibleSection } from '../CollapsibleSection.js';
@@ -281,6 +283,76 @@ export function StudyOptionalSettings({
                 placeholder="https://form.contoh.com"
               />
             </div>
+          </div>
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        title="Privasi & Perangkat"
+        badge={
+          studyDraft.consentEnabled || (studyDraft.devicePolicy && studyDraft.devicePolicy !== 'any')
+            ? 'Aktif'
+            : 'Opsional'
+        }
+        badgeVariant={
+          studyDraft.consentEnabled || (studyDraft.devicePolicy && studyDraft.devicePolicy !== 'any')
+            ? 'active'
+            : 'optional'
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="flex items-center justify-between gap-3">
+            <label
+              htmlFor={`${uid}-consent-enabled`}
+              className="font-medium text-ios-ink cursor-pointer"
+            >
+              Persetujuan Privasi (Informed Consent)
+            </label>
+            <Switch
+              id={`${uid}-consent-enabled`}
+              checked={Boolean(studyDraft.consentEnabled)}
+              onCheckedChange={(checked) => {
+                onUpdateField('consentEnabled', checked);
+                if (checked && !studyDraft.consentText?.trim()) {
+                  onUpdateField('consentText', DEFAULT_CONSENT_TEXT);
+                }
+              }}
+            />
+          </div>
+
+          {studyDraft.consentEnabled && (
+            <div>
+              <label htmlFor={`${uid}-consent-text`} className="block text-ios-secondary mb-1">
+                Teks Persetujuan
+              </label>
+              <Textarea
+                id={`${uid}-consent-text`}
+                rows={2}
+                value={studyDraft.consentText ?? DEFAULT_CONSENT_TEXT}
+                onChange={(e) => onUpdateField('consentText', e.target.value)}
+                placeholder={DEFAULT_CONSENT_TEXT}
+              />
+            </div>
+          )}
+
+          <div className="pt-2 border-t border-ios-sep">
+            <label htmlFor={`${uid}-device-policy`} className="block text-ios-secondary mb-1">
+              Kebijakan Perangkat
+            </label>
+            <Select
+              id={`${uid}-device-policy`}
+              controlSize="sm"
+              value={studyDraft.devicePolicy ?? 'any'}
+              onChange={(e) =>
+                onUpdateField('devicePolicy', e.target.value as StudyDevicePolicy)
+              }
+              className="w-full"
+            >
+              <option value="any">Bebas (Semua Perangkat)</option>
+              <option value="prefer_desktop">Rekomendasi Desktop</option>
+              <option value="desktop_only">Wajib Desktop / Laptop</option>
+              <option value="mobile_only">Wajib HP (Mobile)</option>
+            </Select>
           </div>
         </div>
       </CollapsibleSection>

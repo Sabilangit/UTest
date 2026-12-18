@@ -262,3 +262,66 @@ export interface NarrativeSummaryInput {
   avgSusScore: number | null;
   tasks: NarrativeTaskStat[];
 }
+
+export type StudyDevicePolicy = 'any' | 'prefer_desktop' | 'desktop_only' | 'mobile_only';
+
+export type NielsenSeverity = 0 | 1 | 2 | 3 | 4;
+
+export type StudyIssueStatus = 'open' | 'resolved' | 'wont_fix';
+
+export interface ReplayNoteDto {
+  id: string;
+  studyId: string;
+  sessionId: string;
+  participantCode: string;
+  missionId: string | null;
+  missionOrderIndex: number | null;
+  missionTitle: string | null;
+  issueId: string | null;
+  issueTitle: string | null;
+  issueSeverity: NielsenSeverity | null;
+  timestampMs: number;
+  offsetMs: number;
+  note: string;
+  tag: string;
+  createdAt: string;
+}
+
+export interface StudyIssueEvidenceDto {
+  noteId: string;
+  sessionId: string;
+  participantCode: string;
+  missionOrderIndex: number | null;
+  timestampMs: number;
+  offsetMs: number;
+  note: string;
+  tag: string;
+}
+
+export interface StudyIssueDto {
+  id: string;
+  studyId: string;
+  missionId: string | null;
+  missionOrderIndex: number | null;
+  missionTitle: string | null;
+  title: string;
+  description: string;
+  severity: NielsenSeverity;
+  status: StudyIssueStatus;
+  tag: string;
+  evidenceCount: number;
+  evidence: StudyIssueEvidenceDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UnclusteredFindingDto {
+  resultId: string;
+  sessionId: string;
+  participantCode: string;
+  missionId: string;
+  missionOrderIndex: number;
+  missionTitle: string;
+  usabilityIssue: string;
+  researcherNote: string;
+}

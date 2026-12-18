@@ -1,18 +1,22 @@
 import zlib from 'node:zlib';
 import { Hono, type Context } from 'hono';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import {
   buildAutoIssueFlags,
   bulkDeleteSessionsSchema,
+  createReplayNoteSchema,
+  createStudyIssueSchema,
   extractScreenId,
   normalizeUrl,
   screenPageUrl,
   updateQualitativeSchema,
+  updateReplayNoteSchema,
+  updateStudyIssueSchema,
   type HintSource,
   type MissionResultStatus,
   type ViewportBucket,
 } from '@utest/shared';
-import { db } from '../db/index.js';
+import { db, ensureResearchUpgradeSchema } from '../db/index.js';
 import {
   clickEvents,
   missionResults,
@@ -21,11 +25,17 @@ import {
   prototypeHotspots,
   prototypeScreens,
   replayChunks,
+  replayNotes,
   sessions,
+  studyIssues,
 } from '../db/schema.js';
 import { requireAuth, type AuthVariables } from '../middleware/auth.js';
 import { getOwnedStudy } from '../utils/study-access.js';
 import { apiError } from '../utils/api-error.js';
+import {
+  getSessionReplayNotes,
+  getStudyIssuesWithEvidence,
+} from '../services/issue-synthesis.js';
 import {
   getStudyAnalyticsAndTables,
   type AnalyticsSegmentationFilters,
@@ -420,6 +430,7 @@ analyticsRoutes.delete('/:studyId/sessions/:sessionId', async (c) => {
 });
 
 analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
+  await ensureResearchUpgradeSchema();
   const user = c.get('user');
   const { studyId, sessionId } = c.req.param();
   const { error, study } = await getOwnedStudy(c, studyId, user.sub);
@@ -484,7 +495,14 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
     .orderBy(asc(clickEvents.timestampMs));
 
   const markers: {
-    type: 'task_start' | 'hint_opened' | 'wrong_click' | 'off_path' | 'rage_click' | 'task_end';
+    type:
+      | 'task_start'
+      | 'hint_opened'
+      | 'wrong_click'
+      | 'off_path'
+      | 'rage_click'
+      | 'task_end'
+      | 'note';
     label: string;
     timestampMs: number;
   }[] = [];
@@ -530,11 +548,39 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
     }
   }
 
+  const firstEventTs =
+    (events[0] as { timestamp?: number } | undefined)?.timestamp ?? 0;
+  const participantCode = `R${sess.participantSeq ?? '?'}`;
+  const [notesList, issueList] = await Promise.all([
+    getSessionReplayNotes(studyId, sessionId, participantCode, firstEventTs),
+    db
+      .select({
+        id: studyIssues.id,
+        title: studyIssues.title,
+        severity: studyIssues.severity,
+        tag: studyIssues.tag,
+        status: studyIssues.status,
+      })
+      .from(studyIssues)
+      .where(eq(studyIssues.studyId, studyId))
+      .orderBy(desc(studyIssues.severity), desc(studyIssues.createdAt)),
+  ]);
+
+  for (const n of notesList) {
+    const snippet = n.note.length > 36 ? `${n.note.slice(0, 35)}…` : n.note;
+    markers.push({
+      type: 'note',
+      label: n.tag ? `${n.tag}: ${snippet}` : snippet,
+      timestampMs: n.timestampMs,
+    });
+  }
+
   markers.sort((a, b) => a.timestampMs - b.timestampMs);
 
   const enrichedResults = results
     .map((r) => ({
       ...r,
+      feedbackTags: r.feedbackTags ?? [],
       missionTitle: missionMap.get(r.missionId)?.title ?? '',
       orderIndex: missionMap.get(r.missionId)?.orderIndex ?? 0,
       startedAtMs: r.startedAt.getTime(),
@@ -556,7 +602,7 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
     adjacentSessions,
     session: {
       id: sess.id,
-      participantCode: `R${sess.participantSeq ?? '?'}`,
+      participantCode,
       participantName: sess.participantName || 'Anonim',
       status: sess.status,
       viewportBucket: sess.viewportBucket,
@@ -566,5 +612,231 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
     events,
     missionMarkers: markers,
     missionResults: enrichedResults,
+    replayNotes: notesList,
+    studyIssues: issueList,
   });
+});
+
+// ============================================================
+// REPLAY NOTES & ISSUE SYNTHESIS BOARD
+// ============================================================
+
+analyticsRoutes.post('/:studyId/sessions/:sessionId/notes', async (c) => {
+  await ensureResearchUpgradeSchema();
+  const user = c.get('user');
+  const { studyId, sessionId } = c.req.param();
+  const { error } = await getOwnedStudy(c, studyId, user.sub);
+  if (error) return error;
+
+  const [sess] = await db
+    .select({ id: sessions.id, participantSeq: sessions.participantSeq })
+    .from(sessions)
+    .where(and(eq(sessions.id, sessionId), eq(sessions.studyId, studyId)));
+  if (!sess) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = createReplayNoteSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Catatan replay tidak valid.', {
+      issues: parsed.error.flatten(),
+    });
+  }
+
+  const d = parsed.data;
+  let resolvedIssueId = d.issueId ?? null;
+  let createdIssue: typeof studyIssues.$inferSelect | null = null;
+
+  if (d.newIssueTitle) {
+    const [newIss] = await db
+      .insert(studyIssues)
+      .values({
+        studyId,
+        missionId: d.missionId ?? null,
+        title: d.newIssueTitle,
+        description: d.note,
+        severity: d.newIssueSeverity ?? 2,
+        status: 'open',
+        tag: d.newIssueTag ?? d.tag ?? '',
+      })
+      .returning();
+    createdIssue = newIss;
+    resolvedIssueId = newIss.id;
+  } else if (resolvedIssueId) {
+    const [existingIssue] = await db
+      .select({ id: studyIssues.id })
+      .from(studyIssues)
+      .where(and(eq(studyIssues.id, resolvedIssueId), eq(studyIssues.studyId, studyId)));
+    if (!existingIssue) {
+      return apiError(c, 404, 'NOT_FOUND', 'Isu UX tidak ditemukan.');
+    }
+  }
+
+  const [createdNote] = await db
+    .insert(replayNotes)
+    .values({
+      studyId,
+      sessionId,
+      missionId: d.missionId ?? null,
+      issueId: resolvedIssueId,
+      timestampMs: d.timestampMs,
+      note: d.note,
+      tag: d.tag,
+    })
+    .returning();
+
+  const [firstChunk] = await db
+    .select({ firstTimestampMs: replayChunks.firstTimestampMs })
+    .from(replayChunks)
+    .where(eq(replayChunks.sessionId, sessionId))
+    .orderBy(asc(replayChunks.chunkIndex))
+    .limit(1);
+
+  const notes = await getSessionReplayNotes(
+    studyId,
+    sessionId,
+    `R${sess.participantSeq ?? '?'}`,
+    firstChunk?.firstTimestampMs ?? d.timestampMs,
+  );
+  const enrichedNote = notes.find((n) => n.id === createdNote.id) ?? null;
+
+  return c.json({ note: enrichedNote, createdIssue }, 201);
+});
+
+analyticsRoutes.patch('/:studyId/notes/:noteId', async (c) => {
+  await ensureResearchUpgradeSchema();
+  const user = c.get('user');
+  const { studyId, noteId } = c.req.param();
+  const { error } = await getOwnedStudy(c, studyId, user.sub);
+  if (error) return error;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = updateReplayNoteSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Pembaruan catatan tidak valid.');
+  }
+
+  const [existing] = await db
+    .select()
+    .from(replayNotes)
+    .where(and(eq(replayNotes.id, noteId), eq(replayNotes.studyId, studyId)));
+  if (!existing) {
+    return apiError(c, 404, 'NOT_FOUND', 'Catatan tidak ditemukan.');
+  }
+
+  const [updated] = await db
+    .update(replayNotes)
+    .set(parsed.data)
+    .where(eq(replayNotes.id, noteId))
+    .returning();
+
+  return c.json({ note: updated });
+});
+
+analyticsRoutes.delete('/:studyId/notes/:noteId', async (c) => {
+  await ensureResearchUpgradeSchema();
+  const user = c.get('user');
+  const { studyId, noteId } = c.req.param();
+  const { error } = await getOwnedStudy(c, studyId, user.sub);
+  if (error) return error;
+
+  const deleted = await db
+    .delete(replayNotes)
+    .where(and(eq(replayNotes.id, noteId), eq(replayNotes.studyId, studyId)))
+    .returning({ id: replayNotes.id });
+
+  if (deleted.length === 0) {
+    return apiError(c, 404, 'NOT_FOUND', 'Catatan tidak ditemukan.');
+  }
+  return c.json({ ok: true });
+});
+
+analyticsRoutes.get('/:studyId/issues', async (c) => {
+  await ensureResearchUpgradeSchema();
+  const user = c.get('user');
+  const { studyId } = c.req.param();
+  const { error } = await getOwnedStudy(c, studyId, user.sub);
+  if (error) return error;
+
+  const data = await getStudyIssuesWithEvidence(studyId);
+  return c.json(data);
+});
+
+analyticsRoutes.post('/:studyId/issues', async (c) => {
+  await ensureResearchUpgradeSchema();
+  const user = c.get('user');
+  const { studyId } = c.req.param();
+  const { error } = await getOwnedStudy(c, studyId, user.sub);
+  if (error) return error;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = createStudyIssueSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Data isu UX tidak valid.', {
+      issues: parsed.error.flatten(),
+    });
+  }
+
+  const d = parsed.data;
+  const [created] = await db
+    .insert(studyIssues)
+    .values({
+      studyId,
+      missionId: d.missionId ?? null,
+      title: d.title,
+      description: d.description,
+      severity: d.severity,
+      status: d.status,
+      tag: d.tag,
+    })
+    .returning();
+
+  return c.json({ issue: created }, 201);
+});
+
+analyticsRoutes.patch('/:studyId/issues/:issueId', async (c) => {
+  await ensureResearchUpgradeSchema();
+  const user = c.get('user');
+  const { studyId, issueId } = c.req.param();
+  const { error } = await getOwnedStudy(c, studyId, user.sub);
+  if (error) return error;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = updateStudyIssueSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Pembaruan isu tidak valid.');
+  }
+
+  const [existing] = await db
+    .select({ id: studyIssues.id })
+    .from(studyIssues)
+    .where(and(eq(studyIssues.id, issueId), eq(studyIssues.studyId, studyId)));
+  if (!existing) {
+    return apiError(c, 404, 'NOT_FOUND', 'Isu UX tidak ditemukan.');
+  }
+
+  const [updated] = await db
+    .update(studyIssues)
+    .set({ ...parsed.data, updatedAt: new Date() })
+    .where(eq(studyIssues.id, issueId))
+    .returning();
+
+  return c.json({ issue: updated });
+});
+
+analyticsRoutes.delete('/:studyId/issues/:issueId', async (c) => {
+  await ensureResearchUpgradeSchema();
+  const user = c.get('user');
+  const { studyId, issueId } = c.req.param();
+  const { error } = await getOwnedStudy(c, studyId, user.sub);
+  if (error) return error;
+
+  const deleted = await db
+    .delete(studyIssues)
+    .where(and(eq(studyIssues.id, issueId), eq(studyIssues.studyId, studyId)))
+    .returning({ id: studyIssues.id });
+
+  if (deleted.length === 0) {
+    return apiError(c, 404, 'NOT_FOUND', 'Isu UX tidak ditemukan.');
+  }
+  return c.json({ ok: true });
 });

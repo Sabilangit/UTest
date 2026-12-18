@@ -1,6 +1,7 @@
 import type {
   MissionGuardrailConfig,
   MissionSuccessType,
+  NielsenSeverity,
   ProfileFieldDef,
   SusQuestionItem,
 } from '../types/index.js';
@@ -417,3 +418,74 @@ export const STUDY_TEMPLATES: Record<
     ],
   },
 };
+
+export const DEFAULT_CONSENT_TEXT =
+  'Saya menyetujui aktivitas klik, navigasi, dan masukan saya direkam untuk keperluan evaluasi usability. Input sensitif seperti kata sandi disamarkan secara otomatis.';
+
+export const DEFAULT_POST_TASK_FEEDBACK_TAGS = [
+  'Tombol sulit ditemukan',
+  'Teks membingungkan',
+  'Alur terlalu panjang',
+  'Tampilan kurang jelas',
+  'Lancar & jelas',
+] as const;
+
+export const DEFAULT_ISSUE_TAGS = [
+  'Navigasi',
+  'Label/Teks',
+  'Tombol/CTA',
+  'Formulir',
+  'Tata Letak',
+  'Performa/Bug',
+] as const;
+
+export interface NielsenSeverityMeta {
+  level: NielsenSeverity;
+  code: string;
+  shortLabel: string;
+  label: string;
+  description: string;
+}
+
+export const NIELSEN_SEVERITY_LEVELS: readonly NielsenSeverityMeta[] = [
+  {
+    level: 4,
+    code: 'S4',
+    shortLabel: 'Katastrofik',
+    label: 'S4 — Katastrofik',
+    description: 'Wajib diperbaiki segera sebelum rilis; menghalangi task selesai.',
+  },
+  {
+    level: 3,
+    code: 'S3',
+    shortLabel: 'Major',
+    label: 'S3 — Major',
+    description: 'Masalah serius yang sangat menghambat pengguna; prioritas tinggi.',
+  },
+  {
+    level: 2,
+    code: 'S2',
+    shortLabel: 'Minor',
+    label: 'S2 — Minor',
+    description: 'Masalah ringan; menghambat sebagian kecil namun masih bisa dilewati.',
+  },
+  {
+    level: 1,
+    code: 'S1',
+    shortLabel: 'Kosmetik',
+    label: 'S1 — Kosmetik',
+    description: 'Hanya gangguan visual kecil; diperbaiki jika waktu tersedia.',
+  },
+  {
+    level: 0,
+    code: 'S0',
+    shortLabel: 'Bukan Isu',
+    label: 'S0 — Bukan Isu',
+    description: 'Bukan masalah usability yang berdampak pada pengguna.',
+  },
+];
+
+export function getNielsenSeverityMeta(level: number): NielsenSeverityMeta {
+  const found = NIELSEN_SEVERITY_LEVELS.find((item) => item.level === level);
+  return found ?? NIELSEN_SEVERITY_LEVELS[2];
+}

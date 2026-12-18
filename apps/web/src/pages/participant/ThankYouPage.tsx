@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, ExternalLink } from 'lucide-react';
@@ -6,9 +7,13 @@ import { apiFetch } from '../../api/client.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
 import { buttonClasses } from '../../components/ui/index.js';
 import { UTestLogo } from '../../components/UTestLogo.js';
+import { clearParticipantResumeSession } from '../../utils/participant-session.js';
 
 export function ThankYouPage() {
   const { shortCode = '' } = useParams();
+  useEffect(() => {
+    clearParticipantResumeSession(shortCode);
+  }, [shortCode]);
   const { data } = useQuery({
     queryKey: ['public-study-thanks', shortCode],
     queryFn: () =>

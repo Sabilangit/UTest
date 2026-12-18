@@ -156,7 +156,7 @@
           t: sessionParam,
           p: previewParam === '1' ? '1' : '',
           s: singleTaskParam === '1' ? '1' : '',
-          exp: Date.now() + 7200000,
+          exp: Date.now() + 86400000,
         }),
       );
     } catch {

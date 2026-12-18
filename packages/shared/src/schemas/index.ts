@@ -2,6 +2,15 @@ import { z } from 'zod';
 
 export const studyStatusSchema = z.enum(['draft', 'active', 'paused', 'closed']);
 export const studyTargetTypeSchema = z.enum(['web', 'prototype']);
+export const studyDevicePolicySchema = z.enum(['any', 'prefer_desktop', 'desktop_only', 'mobile_only']);
+export const nielsenSeveritySchema = z.union([
+  z.literal(0),
+  z.literal(1),
+  z.literal(2),
+  z.literal(3),
+  z.literal(4),
+]);
+export const studyIssueStatusSchema = z.enum(['open', 'resolved', 'wont_fix']);
 export const prototypeViewportPresetSchema = z.enum(['auto', 'mobile', 'desktop']);
 export const prototypeScrollDirectionSchema = z.enum(['none', 'vertical']);
 export const prototypeActionTypeSchema = z.enum(['navigate', 'overlay', 'back', 'close_overlay']);
@@ -161,6 +170,9 @@ export const updateStudySchema = z.object({
   enableClickTracking: z.boolean().optional(),
   enableSessionReplay: z.boolean().optional(),
   enableSus: z.boolean().optional(),
+  consentEnabled: z.boolean().optional(),
+  consentText: z.string().max(1000).optional(),
+  devicePolicy: studyDevicePolicySchema.optional(),
 });
 
 export const updateStudyStatusSchema = z.object({
@@ -221,6 +233,7 @@ export const startSessionSchema = z.object({
   viewportW: z.number().int().min(100).max(10000).optional().default(1280),
   viewportH: z.number().int().min(100).max(10000).optional().default(720),
   previewToken: z.string().optional(),
+  consentAccepted: z.boolean().optional().default(false),
 });
 
 export const submitSurveySchema = z.object({
@@ -261,6 +274,7 @@ export const missionStateSchema = z.object({
   hintUsedAtMs: z.number().int().nonnegative().nullable().optional().default(null),
   seqScore: z.number().int().min(1).max(7).nullable().optional().default(null),
   feedbackText: z.string().max(2000).nullable().optional().default(null),
+  feedbackTags: z.array(z.string().trim().min(1).max(60)).max(8).optional().default([]),
 });
 
 export const ingestClickItemSchema = z.object({
@@ -435,3 +449,39 @@ export const bulkDeleteSessionsSchema = z
     (d) => d.deleteAll === true || (Array.isArray(d.sessionIds) && d.sessionIds.length > 0),
     { message: 'Pilih minimal 1 sesi atau aktifkan hapus semua.' },
   );
+
+export const createStudyIssueSchema = z.object({
+  missionId: z.string().uuid().nullable().optional().default(null),
+  title: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(2000).optional().default(''),
+  severity: nielsenSeveritySchema.optional().default(2),
+  status: studyIssueStatusSchema.optional().default('open'),
+  tag: z.string().trim().max(64).optional().default(''),
+});
+
+export const updateStudyIssueSchema = z.object({
+  missionId: z.string().uuid().nullable().optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().trim().max(2000).optional(),
+  severity: nielsenSeveritySchema.optional(),
+  status: studyIssueStatusSchema.optional(),
+  tag: z.string().trim().max(64).optional(),
+});
+
+export const createReplayNoteSchema = z.object({
+  missionId: z.string().uuid().nullable().optional().default(null),
+  issueId: z.string().uuid().nullable().optional().default(null),
+  timestampMs: z.number().int().nonnegative(),
+  note: z.string().trim().min(1).max(2000),
+  tag: z.string().trim().max(64).optional().default(''),
+  newIssueTitle: z.string().trim().min(1).max(200).optional(),
+  newIssueSeverity: nielsenSeveritySchema.optional(),
+  newIssueTag: z.string().trim().max(64).optional(),
+});
+
+export const updateReplayNoteSchema = z.object({
+  missionId: z.string().uuid().nullable().optional(),
+  issueId: z.string().uuid().nullable().optional(),
+  note: z.string().trim().min(1).max(2000).optional(),
+  tag: z.string().trim().max(64).optional(),
+});

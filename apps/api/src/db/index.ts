@@ -176,3 +176,74 @@ export function ensurePrototypeSchema(): Promise<void> {
   }
   return prototypeSchemaReady;
 }
+
+let researchUpgradeSchemaReady: Promise<void> | null = null;
+
+/**
+ * Runtime safeguard ensuring research/UX upgrade columns and tables exist even before manual db:migrate.
+ */
+export function ensureResearchUpgradeSchema(): Promise<void> {
+  if (!researchUpgradeSchemaReady) {
+    researchUpgradeSchemaReady = (async () => {
+      try {
+        const { rows } = await pool.query<{ ready: boolean }>(`
+          SELECT (
+            to_regclass('public.study_issues') IS NOT NULL
+            AND to_regclass('public.replay_notes') IS NOT NULL
+            AND EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'studies' AND column_name = 'consent_enabled'
+            )
+            AND EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'mission_results' AND column_name = 'feedback_tags'
+            )
+          ) AS ready
+        `);
+        if (Boolean(rows[0]?.ready)) return;
+      } catch {
+        researchUpgradeSchemaReady = null;
+        return;
+      }
+
+      try {
+        await pool.query(`
+          ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "consent_enabled" boolean DEFAULT false NOT NULL;
+          ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "consent_text" text DEFAULT 'Saya menyetujui aktivitas klik, navigasi, dan masukan saya direkam untuk keperluan evaluasi usability. Input sensitif seperti kata sandi disamarkan secara otomatis.' NOT NULL;
+          ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "device_policy" varchar(24) DEFAULT 'any' NOT NULL;
+          ALTER TABLE "sessions" ADD COLUMN IF NOT EXISTS "consent_accepted_at" timestamp with time zone;
+          ALTER TABLE "mission_results" ADD COLUMN IF NOT EXISTS "feedback_tags" jsonb DEFAULT '[]'::jsonb NOT NULL;
+          CREATE TABLE IF NOT EXISTS "study_issues" (
+            "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+            "study_id" uuid NOT NULL REFERENCES "studies"("id") ON DELETE CASCADE,
+            "mission_id" uuid REFERENCES "missions"("id") ON DELETE SET NULL,
+            "title" varchar(200) NOT NULL,
+            "description" text DEFAULT '' NOT NULL,
+            "severity" smallint DEFAULT 2 NOT NULL,
+            "status" varchar(24) DEFAULT 'open' NOT NULL,
+            "tag" varchar(64) DEFAULT '' NOT NULL,
+            "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+            "updated_at" timestamp with time zone DEFAULT now() NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS "replay_notes" (
+            "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+            "study_id" uuid NOT NULL REFERENCES "studies"("id") ON DELETE CASCADE,
+            "session_id" uuid NOT NULL REFERENCES "sessions"("id") ON DELETE CASCADE,
+            "mission_id" uuid REFERENCES "missions"("id") ON DELETE SET NULL,
+            "issue_id" uuid REFERENCES "study_issues"("id") ON DELETE SET NULL,
+            "timestamp_ms" bigint NOT NULL,
+            "note" text NOT NULL,
+            "tag" varchar(64) DEFAULT '' NOT NULL,
+            "created_at" timestamp with time zone DEFAULT now() NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS "study_issues_study_severity_idx" ON "study_issues" ("study_id", "severity");
+          CREATE INDEX IF NOT EXISTS "replay_notes_session_ts_idx" ON "replay_notes" ("session_id", "timestamp_ms");
+          CREATE INDEX IF NOT EXISTS "replay_notes_study_issue_idx" ON "replay_notes" ("study_id", "issue_id");
+        `);
+      } catch {
+        // Ignore if DB user lacks DDL privilege; migration SQL covers this
+      }
+    })();
+  }
+  return researchUpgradeSchemaReady;
+}

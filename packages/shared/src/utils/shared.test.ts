@@ -18,6 +18,11 @@ import {
   normalizeGuardrailConfig,
   getViewportBucket,
   bulkDeleteSessionsSchema,
+  getNielsenSeverityMeta,
+  createStudyIssueSchema,
+  createReplayNoteSchema,
+  missionStateSchema,
+  updateStudySchema,
 } from '../index.js';
 
 describe('SUS Calculator & Interpretation', () => {
@@ -337,5 +342,65 @@ describe('SUS Diagnostics, ThankYou CTA & Straight-Lining', () => {
     assert.equal(isSusStraightLining([3, 3, 3, 3, 3, 3, 3, 3, 3, 3]), true);
     assert.equal(isSusStraightLining([5, 5, 5, 5, 5, 5, 5, 5, 5, 4]), false);
     assert.equal(isSusStraightLining([5, 5, 5, 5, 5, 5, 5, 5, 5, null]), false);
+  });
+});
+
+describe('Research & UX Upgrade Schemas & Severity Helpers', () => {
+  it('resolves Nielsen severity metadata with safe fallback', () => {
+    assert.equal(getNielsenSeverityMeta(4).code, 'S4');
+    assert.equal(getNielsenSeverityMeta(4).shortLabel, 'Katastrofik');
+    assert.equal(getNielsenSeverityMeta(0).code, 'S0');
+    assert.equal(getNielsenSeverityMeta(99).code, 'S2');
+  });
+
+  it('validates study consent/device policy and mission feedbackTags', () => {
+    const studyRes = updateStudySchema.safeParse({
+      consentEnabled: true,
+      consentText: 'Setuju direkam',
+      devicePolicy: 'desktop_only',
+    });
+    assert.equal(studyRes.success, true);
+
+    const invalidPolicy = updateStudySchema.safeParse({ devicePolicy: 'tv_only' });
+    assert.equal(invalidPolicy.success, false);
+
+    const mState = missionStateSchema.safeParse({
+      sessionToken: 'abc123',
+      missionId: '11111111-1111-4111-8111-111111111111',
+      status: 'success',
+      durationMs: 4500,
+      clickCount: 3,
+      feedbackTags: ['Tombol sulit ditemukan', 'Teks membingungkan'],
+    });
+    assert.equal(mState.success, true);
+    if (mState.success) {
+      assert.deepEqual(mState.data.feedbackTags, [
+        'Tombol sulit ditemukan',
+        'Teks membingungkan',
+      ]);
+    }
+  });
+
+  it('validates issue synthesis and timestamped replay note schemas', () => {
+    const issue = createStudyIssueSchema.safeParse({
+      title: 'Tombol Simpan tidak terlihat',
+      severity: 3,
+      tag: 'Tombol/CTA',
+    });
+    assert.equal(issue.success, true);
+
+    const invalidSeverity = createStudyIssueSchema.safeParse({
+      title: 'Test',
+      severity: 5,
+    });
+    assert.equal(invalidSeverity.success, false);
+
+    const note = createReplayNoteSchema.safeParse({
+      timestampMs: 1700000000000,
+      note: 'Ragu saat mencari tombol simpan',
+      newIssueTitle: 'Tombol Simpan kurang kontras',
+      newIssueSeverity: 3,
+    });
+    assert.equal(note.success, true);
   });
 });

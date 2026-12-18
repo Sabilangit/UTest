@@ -2,21 +2,35 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
+  Check,
   Clock,
   Compass,
+  Copy,
+  Laptop,
   Loader2,
   Monitor,
   QrCode,
+  RotateCcw,
   ShieldCheck,
   SkipForward,
   Smartphone,
 } from 'lucide-react';
 import QRCode from 'qrcode';
-import type { ProfileFieldDef, PrototypeViewportPreset, StudyStatus } from '@utest/shared';
+import type {
+  ProfileFieldDef,
+  PrototypeViewportPreset,
+  StudyDevicePolicy,
+  StudyStatus,
+} from '@utest/shared';
 import { apiFetch, ApiError } from '../../api/client.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
 import { Button, Input, Select } from '../../components/ui/index.js';
 import { UTestLogo } from '../../components/UTestLogo.js';
+import {
+  clearParticipantResumeSession,
+  readParticipantResumeSession,
+  saveParticipantResumeSession,
+} from '../../utils/participant-session.js';
 
 interface PublicStudyInfo {
   shortCode: string;
@@ -32,6 +46,22 @@ interface PublicStudyInfo {
   isPreview: boolean;
   missionCount: number;
   enableSus: boolean;
+  enableClickTracking?: boolean;
+  enableSessionReplay?: boolean;
+  consentEnabled?: boolean;
+  consentText?: string;
+  devicePolicy?: StudyDevicePolicy;
+}
+
+interface SessionResumeStatus {
+  resumable: boolean;
+  reason?: string;
+  participantName?: string;
+  currentMissionIndex?: number;
+  totalMissions?: number;
+  currentMissionTitle?: string;
+  needsSurvey?: boolean;
+  resumeUrl?: string;
 }
 
 export function WelcomePage() {
@@ -41,6 +71,7 @@ export function WelcomePage() {
 
   const [participantName, setParticipantName] = useState('');
   const [profile, setProfile] = useState<Record<string, string>>({});
+  const [consentAccepted, setConsentAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [viewportWidth, setViewportWidth] = useState(
@@ -48,23 +79,17 @@ export function WelcomePage() {
   );
   const [qrOpen, setQrOpen] = useState(false);
   const [qrUrl, setQrUrl] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [resumeDismissed, setResumeDismissed] = useState(false);
+  const [storedResume] = useState(() =>
+    previewToken ? null : readParticipantResumeSession(shortCode),
+  );
 
   useEffect(() => {
     const onResize = () => setViewportWidth(window.innerWidth);
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-
-  useEffect(() => {
-    if (!qrOpen || typeof window === 'undefined') return;
-    QRCode.toDataURL(window.location.href, {
-      width: 180,
-      margin: 2,
-      color: { dark: '#18181B', light: '#FFFFFF' },
-    })
-      .then(setQrUrl)
-      .catch(() => {});
-  }, [qrOpen]);
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ['public-study', shortCode, previewToken],
@@ -74,6 +99,37 @@ export function WelcomePage() {
       ),
     enabled: Boolean(shortCode),
   });
+
+  const resumeQuery = useQuery({
+    queryKey: ['public-session-resume', shortCode, storedResume?.sessionToken],
+    queryFn: () =>
+      apiFetch<SessionResumeStatus>(
+        `/api/public/sessions/${encodeURIComponent(storedResume!.sessionToken)}/status?shortCode=${encodeURIComponent(shortCode)}`,
+      ),
+    enabled: Boolean(shortCode && storedResume?.sessionToken && !previewToken && !resumeDismissed),
+  });
+
+  useEffect(() => {
+    if (resumeQuery.data && !resumeQuery.data.resumable) {
+      clearParticipantResumeSession(shortCode);
+    }
+  }, [resumeQuery.data, shortCode]);
+
+  const devicePolicy = data?.study?.devicePolicy ?? 'any';
+  const needQrNow =
+    qrOpen ||
+    (devicePolicy === 'mobile_only' && viewportWidth >= 640 && !data?.study?.isPreview);
+
+  useEffect(() => {
+    if (!needQrNow || typeof window === 'undefined') return;
+    QRCode.toDataURL(window.location.href, {
+      width: 180,
+      margin: 2,
+      color: { dark: '#18181B', light: '#FFFFFF' },
+    })
+      .then(setQrUrl)
+      .catch(() => {});
+  }, [needQrNow]);
 
   if (isLoading) {
     return (
@@ -104,23 +160,55 @@ export function WelcomePage() {
   const study = data.study;
   const blocked = !study.isPreview && (study.status !== 'active' || study.isQuotaReached);
   const estMinutes = Math.max(2, Math.ceil(study.missionCount * 1.5));
+  const isMobileViewport = viewportWidth < 640;
+  const effectivePolicy: StudyDevicePolicy = study.devicePolicy ?? 'any';
+  const deviceBlockedDesktopOnly =
+    !blocked && !study.isPreview && effectivePolicy === 'desktop_only' && isMobileViewport;
+  const deviceBlockedMobileOnly =
+    !blocked && !study.isPreview && effectivePolicy === 'mobile_only' && !isMobileViewport;
+  const deviceBlocked = deviceBlockedDesktopOnly || deviceBlockedMobileOnly;
+  const resumableData =
+    !blocked && !deviceBlocked && !resumeDismissed && resumeQuery.data?.resumable
+      ? resumeQuery.data
+      : null;
+
+  const copyCurrentUrl = async () => {
+    if (typeof window === 'undefined') return;
+    await navigator.clipboard?.writeText(window.location.href);
+    setCopiedLink(true);
+    window.setTimeout(() => setCopiedLink(false), 1800);
+  };
 
   const handleStart = async (e: FormEvent) => {
     e.preventDefault();
+    if (study.consentEnabled && !study.isPreview && !consentAccepted) {
+      setError('Harap centang persetujuan privasi sebelum memulai tes.');
+      return;
+    }
     setError('');
     setSubmitting(true);
     try {
-      const res = await apiFetch<{ redirectUrl: string }>('/api/public/sessions', {
-        method: 'POST',
-        body: JSON.stringify({
-          shortCode,
+      const res = await apiFetch<{ sessionToken: string; isPreview: boolean; redirectUrl: string }>(
+        '/api/public/sessions',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            shortCode,
+            participantName,
+            participantProfile: profile,
+            viewportW: window.innerWidth,
+            viewportH: window.innerHeight,
+            previewToken,
+            consentAccepted: Boolean(consentAccepted || !study.consentEnabled),
+          }),
+        },
+      );
+      if (!res.isPreview && res.sessionToken) {
+        saveParticipantResumeSession(shortCode, {
+          sessionToken: res.sessionToken,
           participantName,
-          participantProfile: profile,
-          viewportW: window.innerWidth,
-          viewportH: window.innerHeight,
-          previewToken,
-        }),
-      });
+        });
+      }
       window.location.href = res.redirectUrl;
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Gagal memulai sesi.');
@@ -168,7 +256,11 @@ export function WelcomePage() {
               </li>
               <li className="flex items-center gap-2.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
-                <span>Tidak ada jawaban salah, cukup ikuti alur dengan wajar</span>
+                <span>
+                  {study.enableSessionReplay || study.enableClickTracking
+                    ? 'Tidak ada jawaban salah · input kata sandi otomatis disamarkan'
+                    : 'Tidak ada jawaban salah, cukup ikuti alur dengan wajar'}
+                </span>
               </li>
               <li className="flex items-center gap-2.5">
                 <SkipForward className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
@@ -178,6 +270,23 @@ export function WelcomePage() {
           )}
 
           {!blocked &&
+            !study.isPreview &&
+            effectivePolicy === 'prefer_desktop' &&
+            isMobileViewport && (
+              <div className="bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-3.5 flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-2 text-ios-ink">
+                  <Laptop className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0" aria-hidden="true" />
+                  <span>Disarankan dibuka di laptop/desktop, namun tetap bisa lanjut di HP.</span>
+                </span>
+                <Button variant="secondary" size="xs" onClick={copyCurrentUrl}>
+                  {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedLink ? 'Tersalin' : 'Salin Link'}
+                </Button>
+              </div>
+            )}
+
+          {!blocked &&
+            effectivePolicy === 'any' &&
             study.targetType === 'prototype' &&
             study.prototypeViewport === 'mobile' &&
             viewportWidth >= 768 && (
@@ -217,6 +326,7 @@ export function WelcomePage() {
             )}
 
           {!blocked &&
+            effectivePolicy === 'any' &&
             study.targetType === 'prototype' &&
             study.prototypeViewport === 'desktop' &&
             viewportWidth < 640 && (
@@ -231,6 +341,103 @@ export function WelcomePage() {
               {study.isQuotaReached
                 ? 'Kuota responden untuk studi ini sudah penuh.'
                 : 'Studi ini sedang tidak menerima responden.'}
+            </div>
+          ) : deviceBlockedDesktopOnly ? (
+            <div className="bg-ios-fill-secondary border border-ios-sep rounded-2xl p-4 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <Laptop className="w-4 h-4 text-ios-ink shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="space-y-1">
+                  <div className="text-sm font-semibold text-ios-ink">Wajib dibuka di Desktop / Laptop</div>
+                  <p className="text-xs text-ios-secondary leading-relaxed">
+                    Studi ini khusus menguji tampilan layar besar. Salin tautan ini lalu buka di browser laptop Anda.
+                  </p>
+                </div>
+              </div>
+              <Button variant="primary" size="md" onClick={copyCurrentUrl} className="w-full">
+                {copiedLink ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                {copiedLink ? 'Tautan Tersalin' : 'Salin Link untuk Laptop'}
+              </Button>
+            </div>
+          ) : deviceBlockedMobileOnly ? (
+            <div className="bg-ios-fill-secondary border border-ios-sep rounded-2xl p-4 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <Smartphone className="w-4 h-4 text-ios-ink shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="space-y-1">
+                  <div className="text-sm font-semibold text-ios-ink">Wajib dibuka di HP (Mobile)</div>
+                  <p className="text-xs text-ios-secondary leading-relaxed">
+                    Studi ini khusus menguji pengalaman layar HP. Pindai kode QR di bawah atau salin tautannya.
+                  </p>
+                </div>
+              </div>
+              {qrUrl && (
+                <div className="flex items-center gap-3 pt-1">
+                  <img
+                    src={qrUrl}
+                    alt="QR Code buka di HP"
+                    width={108}
+                    height={108}
+                    className="w-27 h-27 rounded-xl border border-zinc-200 bg-white p-1.5"
+                  />
+                  <Button variant="secondary" size="sm" onClick={copyCurrentUrl}>
+                    {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedLink ? 'Tersalin' : 'Salin Link'}
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : resumableData ? (
+            <div className="bg-ios-fill-secondary border border-ios-sep rounded-2xl p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-ios-ink">
+                    Sesi sebelumnya ditemukan
+                    {resumableData.participantName ? ` · ${resumableData.participantName}` : ''}
+                  </div>
+                  <div className="text-xs text-ios-secondary tabular-nums">
+                    {resumableData.needsSurvey
+                      ? 'Semua task selesai · tinggal kuesioner akhir'
+                      : `Task ${Math.min(
+                          (resumableData.currentMissionIndex ?? 0) + 1,
+                          resumableData.totalMissions || 1,
+                        )} dari ${resumableData.totalMissions || 1}${
+                          resumableData.currentMissionTitle
+                            ? ` — ${resumableData.currentMissionTitle}`
+                            : ''
+                        }`}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <Button
+                  variant="primary"
+                  size="md"
+                  className="flex-1"
+                  onClick={() => {
+                    if (resumableData.resumeUrl) {
+                      window.location.href = resumableData.resumeUrl;
+                    }
+                  }}
+                >
+                  {resumableData.needsSurvey
+                    ? 'Lanjutkan ke Kuesioner'
+                    : `Lanjutkan dari Task ${Math.min(
+                        (resumableData.currentMissionIndex ?? 0) + 1,
+                        resumableData.totalMissions || 1,
+                      )}/${resumableData.totalMissions || 1}`}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="md"
+                  onClick={() => {
+                    clearParticipantResumeSession(shortCode);
+                    setResumeDismissed(true);
+                  }}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Mulai dari awal
+                </Button>
+              </div>
             </div>
           ) : (
             <form onSubmit={handleStart} className="space-y-4">
@@ -308,11 +515,29 @@ export function WelcomePage() {
                 );
               })}
 
+              {study.consentEnabled && !study.isPreview && (
+                <label className="flex items-start gap-2.5 bg-ios-fill-secondary border border-ios-sep rounded-xl p-3 text-xs text-ios-ink cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={consentAccepted}
+                    onChange={(e) => {
+                      setConsentAccepted(e.target.checked);
+                      if (e.target.checked) setError('');
+                    }}
+                    className="mt-0.5 shrink-0"
+                  />
+                  <span className="leading-relaxed">
+                    {study.consentText ||
+                      'Saya menyetujui aktivitas klik, navigasi, dan masukan saya direkam untuk keperluan evaluasi usability.'}
+                  </span>
+                </label>
+              )}
+
               <Button
                 type="submit"
                 variant="primary"
                 size="md"
-                disabled={submitting}
+                disabled={submitting || (Boolean(study.consentEnabled) && !study.isPreview && !consentAccepted)}
                 className="w-full py-3"
               >
                 {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}

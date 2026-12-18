@@ -2,8 +2,14 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Printer } from 'lucide-react';
-import { computeSusItemDiagnostics, type ProfileFieldDef } from '@utest/shared';
+import {
+  computeSusItemDiagnostics,
+  getNielsenSeverityMeta,
+  type ProfileFieldDef,
+  type StudyIssueDto,
+} from '@utest/shared';
 import { apiFetch, type AuthUser } from '../../api/client.js';
+import { formatOffset } from '../../components/ReplayViewer.js';
 import { formatMissionStatusText } from '../../components/StatusBadge.js';
 import type { CustomSurveySummary, SusAndProfileProps } from '../../components/SusReportTables.js';
 import type { TaskTableData } from '../../components/TaskReportTables.js';
@@ -23,6 +29,7 @@ interface PrintReportData {
   tasks: TaskTableData[];
   sus: SusAndProfileProps['sus'];
   customSurvey?: CustomSurveySummary[];
+  issues?: StudyIssueDto[];
 }
 
 interface PrintAnalyticsData {
@@ -51,6 +58,7 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     funnel: true,
     quantitative: true,
     qualitative: true,
+    issues: true,
     sus: true,
     customSurvey: true,
     profiles: true,
@@ -126,6 +134,7 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                   { key: 'funnel', label: 'Funnel' },
                   { key: 'quantitative', label: 'Kuantitatif' },
                   { key: 'qualitative', label: 'Kualitatif' },
+                  { key: 'issues', label: 'Sintesis Isu' },
                   { key: 'sus', label: 'SUS' },
                   { key: 'customSurvey', label: 'Survei' },
                   { key: 'profiles', label: 'Profil' },
@@ -374,7 +383,21 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                           {q.seqScore ?? '-'}
                         </td>
                         <td className="border border-zinc-200 px-2.5 py-1.5 text-zinc-700">
-                          {q.feedbackText || '-'}
+                          <div className="space-y-1">
+                            {q.feedbackTags && q.feedbackTags.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {q.feedbackTags.map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="px-1.5 py-0.5 text-[10px] rounded border border-zinc-300 bg-zinc-50 text-zinc-800"
+                                  >
+                                    {tag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <div>{q.feedbackText || (q.feedbackTags?.length ? '' : '-')}</div>
+                          </div>
                         </td>
                         <td className="border border-zinc-200 px-2.5 py-1.5">
                           <div className="space-y-0.5">
@@ -398,6 +421,62 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                 </table>
               </div>
             ))}
+          </section>
+        )}
+
+        {sections.issues && (data.issues?.length ?? 0) > 0 && (
+          <section className="space-y-3">
+            <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
+              Sintesis Isu UX (Skala Severity Nielsen 0–4)
+            </h2>
+            <table className="w-full text-xs border border-zinc-200 border-collapse">
+              <thead className="bg-zinc-50">
+                <tr>
+                  <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Severity</th>
+                  <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Judul Isu & Deskripsi</th>
+                  <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Task / Tag</th>
+                  <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Bukti Timestamp Replay</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.issues!.map((iss) => {
+                  const meta = getNielsenSeverityMeta(iss.severity);
+                  return (
+                    <tr key={iss.id} className="align-top">
+                      <td className="border border-zinc-200 px-2.5 py-1.5 font-semibold tabular-nums whitespace-nowrap">
+                        {meta.code} · {meta.shortLabel}
+                      </td>
+                      <td className="border border-zinc-200 px-2.5 py-1.5">
+                        <div className="font-semibold text-zinc-900">{iss.title}</div>
+                        {iss.description && (
+                          <div className="text-[11px] text-zinc-600 mt-0.5">{iss.description}</div>
+                        )}
+                      </td>
+                      <td className="border border-zinc-200 px-2.5 py-1.5 text-zinc-700">
+                        <div>
+                          {iss.missionOrderIndex ? `Task ${iss.missionOrderIndex}` : 'Umum'}
+                        </div>
+                        {iss.tag && <div className="text-[11px] text-zinc-500">{iss.tag}</div>}
+                      </td>
+                      <td className="border border-zinc-200 px-2.5 py-1.5 text-zinc-700">
+                        {iss.evidence.length === 0 ? (
+                          '-'
+                        ) : (
+                          <ul className="space-y-0.5">
+                            {iss.evidence.map((ev) => (
+                              <li key={ev.noteId} className="tabular-nums">
+                                <strong>{ev.participantCode}</strong> ({formatOffset(ev.offsetMs)}):{' '}
+                                {ev.note}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </section>
         )}
 

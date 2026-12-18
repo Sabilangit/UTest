@@ -101,9 +101,18 @@ async function fetchWithRetry(
   }
 
   const mStateKey = (missionId: string) => `__utest_mstate_${missionId}`;
+  const mStateLsPrefix = `__utest_mstate_${sessionToken.slice(0, 12)}_`;
+  const mStateLsKey = (missionId: string) => `${mStateLsPrefix}${missionId}`;
 
   const loadMissionState = (mission: RunnerMission): PersistedMissionState => {
-    const raw = sessionStorage.getItem(mStateKey(mission.id));
+    let raw = sessionStorage.getItem(mStateKey(mission.id));
+    if (!raw) {
+      try {
+        raw = localStorage.getItem(mStateLsKey(mission.id));
+      } catch {
+        raw = null;
+      }
+    }
     if (raw) {
       try {
         const parsed = JSON.parse(raw) as Partial<PersistedMissionState>;
@@ -160,15 +169,28 @@ async function fetchWithRetry(
   let previewDebugTimer: number | null = null;
 
   const saveMissionState = () => {
+    const serialized = JSON.stringify(mState);
     try {
-      sessionStorage.setItem(mStateKey(activeMission.id), JSON.stringify(mState));
+      sessionStorage.setItem(mStateKey(activeMission.id), serialized);
     } catch {
       // ignore storage quota
+    }
+    if (!config.isPreview) {
+      try {
+        localStorage.setItem(mStateLsKey(activeMission.id), serialized);
+      } catch {
+        // ignore storage quota
+      }
     }
   };
 
   const clearMissionState = (missionId: string) => {
     sessionStorage.removeItem(mStateKey(missionId));
+    try {
+      localStorage.removeItem(mStateLsKey(missionId));
+    } catch {
+      // ignore
+    }
   };
 
   const clearActiveSessionStorage = () => {
@@ -178,6 +200,9 @@ async function fetchWithRetry(
     sessionStorage.removeItem('__utest_single_task');
     try {
       localStorage.removeItem('__utest_active_session');
+      for (const m of config.missions) {
+        localStorage.removeItem(mStateLsKey(m.id));
+      }
     } catch {
       // ignore
     }
@@ -226,7 +251,12 @@ async function fetchWithRetry(
   const beacon = new BeaconQueue(apiOrigin, sessionToken, config.isPreview);
   const visibilityWatcher = new ElementVisibilityWatcher();
   const replay = config.enableSessionReplay
-    ? new ReplayRecorder(apiOrigin, sessionToken, config.isPreview)
+    ? new ReplayRecorder(
+        apiOrigin,
+        sessionToken,
+        config.isPreview,
+        config.nextReplayChunkIndex ?? 0,
+      )
     : null;
 
   const sendHintEvent = (source: HintSource, triggerDetail?: string) => {
@@ -574,7 +604,11 @@ async function fetchWithRetry(
     const hasPostModal =
       status === 'success' && (activeMission.postSeqEnabled || activeMission.postTextEnabled);
 
-    const finalize = async (seqScore: number | null, feedbackText: string | null) => {
+    const finalize = async (
+      seqScore: number | null,
+      feedbackText: string | null,
+      feedbackTags: string[] = [],
+    ) => {
       beacon.flush(false);
       if (!config.isPreview) {
         const payloadBody = JSON.stringify({
@@ -592,6 +626,7 @@ async function fetchWithRetry(
           hintUsedAtMs: mState.hintUsedAtMs,
           seqScore,
           feedbackText,
+          feedbackTags,
         });
         let savedOk = false;
         try {
@@ -675,16 +710,20 @@ async function fetchWithRetry(
           ui.showPostMissionModal();
           pendingFinalize = finalize;
         } else {
-          void finalize(null, null);
+          void finalize(null, null, []);
         }
       }, 500);
     } else {
-      void finalize(null, null);
+      void finalize(null, null, []);
     }
   };
 
   let pendingFinalize:
-    | ((seqScore: number | null, feedbackText: string | null) => Promise<void>)
+    | ((
+        seqScore: number | null,
+        feedbackText: string | null,
+        feedbackTags: string[],
+      ) => Promise<void>)
     | null = null;
 
   ui = new MissionBarUI(config.isPreview, config.demoAccount, {
@@ -800,11 +839,11 @@ async function fetchWithRetry(
         ui.setPreviewDebugStatus(computePreviewDebug());
       }
     },
-    onSubmitPostModal: (seq, text) => {
+    onSubmitPostModal: (seq, text, tags) => {
       if (pendingFinalize) {
         const fn = pendingFinalize;
         pendingFinalize = null;
-        void fn(seq, text);
+        void fn(seq, text, tags);
       }
     },
   });

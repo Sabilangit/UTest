@@ -10,6 +10,7 @@ import {
 import { apiFetch, ApiError, type SurveyQuestionItem } from '../../api/client.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
 import { Button } from '../../components/ui/index.js';
+import { clearParticipantResumeSession } from '../../utils/participant-session.js';
 
 function renderSusStatement(text: string, polarity: 'positive' | 'negative') {
   if (polarity !== 'negative') return text;
@@ -158,6 +159,7 @@ export function PostSurveyPage() {
           })),
         }),
       });
+      clearParticipantResumeSession(shortCode);
       navigate(`/t/${shortCode}/thanks`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Gagal mengirim jawaban.');

@@ -12,7 +12,7 @@ import {
   type HintSource,
   type MissionResultStatus,
 } from '@utest/shared';
-import { db, ensurePrototypeSchema } from '../db/index.js';
+import { db, ensurePrototypeSchema, ensureResearchUpgradeSchema } from '../db/index.js';
 import {
   missionResults,
   missions,
@@ -42,6 +42,7 @@ function extractOrigin(baseUrl: string): string {
 }
 
 studyRoutes.get('/', async (c) => {
+  await ensureResearchUpgradeSchema();
   const user = c.get('user');
   const userStudies = await db
     .select()
@@ -175,6 +176,7 @@ studyRoutes.post('/', async (c) => {
   }
 
   await ensurePrototypeSchema();
+  await ensureResearchUpgradeSchema();
   const {
     title,
     description,
@@ -252,6 +254,7 @@ studyRoutes.post('/', async (c) => {
 });
 
 studyRoutes.get('/:studyId', async (c) => {
+  await ensureResearchUpgradeSchema();
   const user = c.get('user');
   const { studyId } = c.req.param();
   const { error, study } = await getOwnedStudy(c, studyId, user.sub);
@@ -286,6 +289,7 @@ studyRoutes.get('/:studyId', async (c) => {
 });
 
 studyRoutes.patch('/:studyId', async (c) => {
+  await ensureResearchUpgradeSchema();
   const user = c.get('user');
   const { studyId } = c.req.param();
   const { error, study } = await getOwnedStudy(c, studyId, user.sub);
@@ -386,6 +390,9 @@ studyRoutes.post('/:studyId/duplicate', async (c) => {
       enableClickTracking: study.enableClickTracking,
       enableSessionReplay: study.enableSessionReplay,
       enableSus: study.enableSus,
+      consentEnabled: study.consentEnabled,
+      consentText: study.consentText,
+      devicePolicy: study.devicePolicy,
     })
     .returning();
 

@@ -54,10 +54,12 @@ export interface TaskTableData {
     hintSource: string;
     seqScore: number | null;
     feedbackText: string;
+    feedbackTags?: string[];
     autoFlags: string[];
     usabilityIssue: string;
     researcherNote: string;
   }[];
+  feedbackTagCounts?: { tag: string; count: number }[];
 }
 
 const HINT_LABEL: Record<string, string> = {
@@ -512,6 +514,21 @@ export function TaskReportTables({
           </div>
         </div>
 
+        {(task.feedbackTagCounts?.length ?? 0) > 0 && (
+          <div className="px-4 py-2.5 border-b border-ios-sep bg-ios-fill-secondary/60 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-ios-secondary font-medium mr-1">Tag Cepat Responden:</span>
+            {task.feedbackTagCounts!.map((item) => (
+              <span
+                key={item.tag}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-ios-sep bg-ios-surface text-ios-ink"
+              >
+                <span>{item.tag}</span>
+                <strong className="tabular-nums text-ios-secondary">{item.count}</strong>
+              </span>
+            ))}
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
             <thead className="bg-ios-fill-secondary text-ios-secondary border-b border-ios-sep">
@@ -548,7 +565,23 @@ export function TaskReportTables({
                     <td className="px-3 py-2.5 text-center">
                       <SeqScoreBadge score={q.seqScore} />
                     </td>
-                    <td className="px-3 py-2.5 text-ios-ink max-w-xs">{q.feedbackText || '-'}</td>
+                    <td className="px-3 py-2.5 text-ios-ink max-w-xs">
+                      <div className="space-y-1">
+                        {q.feedbackTags && q.feedbackTags.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {q.feedbackTags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="px-1.5 py-0.5 text-[11px] rounded-full bg-ios-fill-secondary border border-ios-sep text-ios-ink"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <div>{q.feedbackText || (q.feedbackTags?.length ? '' : '-')}</div>
+                      </div>
+                    </td>
                     <td className="px-3 py-2.5 space-y-1.5">
                       {q.autoFlags.length > 0 && (
                         <div className="flex flex-wrap gap-1">

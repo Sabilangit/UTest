@@ -1,7 +1,8 @@
-import type {
-  InputHTMLAttributes,
-  SelectHTMLAttributes,
-  TextareaHTMLAttributes,
+import {
+  forwardRef,
+  type InputHTMLAttributes,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
 } from 'react';
 
 type ControlSize = 'sm' | 'md';
@@ -47,14 +48,13 @@ export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElemen
   controlSize?: ControlSize;
 }
 
-export function Textarea({
-  mono = false,
-  controlSize = 'sm',
-  className = '',
-  ...rest
-}: TextareaProps) {
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function Textarea(
+  { mono = false, controlSize = 'sm', className = '', ...rest },
+  ref,
+) {
   return (
     <textarea
+      ref={ref}
       className={[
         'w-full border border-ios-sep rounded-xl bg-ios-surface text-ios-ink placeholder:text-ios-secondary/75 transition-[border-color,background-color,box-shadow] duration-150 focus:outline-none focus:border-ios-ink disabled:bg-ios-fill-secondary disabled:text-ios-secondary',
         INPUT_SIZE[controlSize],
@@ -66,7 +66,7 @@ export function Textarea({
       {...rest}
     />
   );
-}
+});
 
 export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   controlSize?: ControlSize;

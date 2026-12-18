@@ -25,10 +25,16 @@ export class ReplayRecorder {
   private timer: number | null = null;
   private hasFullSnapshot = false;
 
-  constructor(apiOrigin: string, sessionToken: string, isPreview: boolean) {
+  constructor(
+    apiOrigin: string,
+    sessionToken: string,
+    isPreview: boolean,
+    initialChunkIndex = 0,
+  ) {
     this.apiOrigin = apiOrigin;
     this.sessionToken = sessionToken;
     this.isPreview = isPreview;
+    this.chunkIndex = Math.max(0, initialChunkIndex);
   }
 
   start() {

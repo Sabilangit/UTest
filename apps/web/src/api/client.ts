@@ -3,6 +3,7 @@ import type {
   MissionSuccessType,
   ProfileFieldDef,
   PrototypeConfig,
+  StudyDevicePolicy,
   StudyStatus,
   StudyTargetType,
   SurveyQuestionType,
@@ -122,6 +123,9 @@ export interface StudyDetail {
   enableClickTracking: boolean;
   enableSessionReplay: boolean;
   enableSus: boolean;
+  consentEnabled?: boolean;
+  consentText?: string;
+  devicePolicy?: StudyDevicePolicy;
   verifiedAt: string | null;
   previewRunAt: string | null;
   missions: MissionItem[];

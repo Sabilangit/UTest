@@ -1,0 +1,633 @@
+import { useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ArrowUpRight,
+  Bookmark,
+  ChevronDown,
+  ChevronUp,
+  Layers,
+  Pencil,
+  Play,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import {
+  DEFAULT_ISSUE_TAGS,
+  NIELSEN_SEVERITY_LEVELS,
+  type NielsenSeverity,
+  type StudyIssueDto,
+  type StudyIssueStatus,
+  type UnclusteredFindingDto,
+} from '@utest/shared';
+import { apiFetch, ApiError } from '../../api/client.js';
+import { ConfirmDialog } from '../ConfirmDialog.js';
+import { EmptyState } from '../EmptyState.js';
+import { Modal } from '../Modal.js';
+import { formatOffset } from '../ReplayViewer.js';
+import { IssueStatusBadge, NielsenSeverityBadge } from '../StatusBadge.js';
+import { useToast } from '../ToastProvider.js';
+import { Button, ErrorState, Input, Select, Textarea } from '../ui/index.js';
+
+interface IssuesResponse {
+  issues: StudyIssueDto[];
+  unclusteredFindings: UnclusteredFindingDto[];
+}
+
+interface MissionOption {
+  id: string;
+  orderIndex: number;
+  title: string;
+}
+
+interface IssueFormState {
+  mode: 'create' | 'edit';
+  issueId?: string;
+  title: string;
+  description: string;
+  severity: NielsenSeverity;
+  status: StudyIssueStatus;
+  missionId: string;
+  tag: string;
+}
+
+export function IssueSynthesisTab({
+  studyId,
+  missions,
+}: {
+  studyId: string;
+  missions: MissionOption[];
+}) {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  const [severityFilter, setSeverityFilter] = useState<'all' | NielsenSeverity>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | StudyIssueStatus>('all');
+  const [missionFilter, setMissionFilter] = useState<string>('all');
+  const [formState, setFormState] = useState<IssueFormState | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<StudyIssueDto | null>(null);
+  const [unclusteredOpen, setUnclusteredOpen] = useState(false);
+
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ['study-issues', studyId],
+    queryFn: () => apiFetch<IssuesResponse>(`/api/studies/${studyId}/issues`),
+    enabled: Boolean(studyId),
+  });
+
+  const invalidateIssues = () => {
+    queryClient.invalidateQueries({ queryKey: ['study-issues', studyId] });
+    queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: (payload: IssueFormState) => {
+      const body = {
+        title: payload.title.trim(),
+        description: payload.description.trim(),
+        severity: payload.severity,
+        status: payload.status,
+        missionId: payload.missionId || null,
+        tag: payload.tag.trim(),
+      };
+      if (payload.mode === 'edit' && payload.issueId) {
+        return apiFetch(`/api/studies/${studyId}/issues/${payload.issueId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        });
+      }
+      return apiFetch(`/api/studies/${studyId}/issues`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+    },
+    onSuccess: (_res, vars) => {
+      invalidateIssues();
+      setFormState(null);
+      toast(vars.mode === 'edit' ? 'Isu UX diperbarui' : 'Isu UX ditambahkan');
+    },
+    onError: (err) => {
+      toast(err instanceof ApiError ? err.message : 'Gagal menyimpan isu UX', 'error');
+    },
+  });
+
+  const quickStatusMutation = useMutation({
+    mutationFn: ({ issueId, status }: { issueId: string; status: StudyIssueStatus }) =>
+      apiFetch(`/api/studies/${studyId}/issues/${issueId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }),
+    onSuccess: () => {
+      invalidateIssues();
+      toast('Status isu diperbarui');
+    },
+    onError: () => toast('Gagal mengubah status isu', 'error'),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (issueId: string) =>
+      apiFetch(`/api/studies/${studyId}/issues/${issueId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      invalidateIssues();
+      setDeleteTarget(null);
+      toast('Isu UX dihapus');
+    },
+    onError: () => toast('Gagal menghapus isu UX', 'error'),
+  });
+
+  const promoteMutation = useMutation({
+    mutationFn: (finding: UnclusteredFindingDto) =>
+      apiFetch(`/api/studies/${studyId}/issues`, {
+        method: 'POST',
+        body: JSON.stringify({
+          title: finding.usabilityIssue,
+          description: finding.researcherNote
+            ? `${finding.participantCode}: ${finding.researcherNote}`
+            : '',
+          missionId: finding.missionId,
+          severity: 2,
+          status: 'open',
+          tag: '',
+        }),
+      }),
+    onSuccess: () => {
+      invalidateIssues();
+      toast('Temuan dipromosikan ke Synthesis Board');
+    },
+    onError: () => toast('Gagal mempromosikan temuan', 'error'),
+  });
+
+  const issues = data?.issues ?? [];
+  const unclustered = data?.unclusteredFindings ?? [];
+
+  const severityCounts = useMemo(() => {
+    const counts: Record<number, number> = { 4: 0, 3: 0, 2: 0, 1: 0, 0: 0 };
+    for (const iss of issues) {
+      counts[iss.severity] = (counts[iss.severity] ?? 0) + 1;
+    }
+    return counts;
+  }, [issues]);
+
+  const filteredIssues = useMemo(
+    () =>
+      issues.filter((iss) => {
+        if (severityFilter !== 'all' && iss.severity !== severityFilter) return false;
+        if (statusFilter !== 'all' && iss.status !== statusFilter) return false;
+        if (missionFilter !== 'all' && (iss.missionId ?? '') !== missionFilter) return false;
+        return true;
+      }),
+    [issues, severityFilter, statusFilter, missionFilter],
+  );
+
+  if (isError) {
+    return (
+      <ErrorState
+        title="Gagal memuat Synthesis Board"
+        message="Daftar isu usability tidak dapat diambil dari server."
+        onRetry={() => void refetch()}
+      />
+    );
+  }
+
+  if (isLoading) {
+    return (
+      <div className="space-y-3">
+        {[1, 2, 3].map((i) => (
+          <div
+            key={i}
+            className="h-28 animate-pulse bg-ios-surface border border-ios-sep rounded-2xl"
+          />
+        ))}
+      </div>
+    );
+  }
+
+  const openCreateModal = () => {
+    setFormState({
+      mode: 'create',
+      title: '',
+      description: '',
+      severity: 3,
+      status: 'open',
+      missionId: '',
+      tag: '',
+    });
+  };
+
+  const openEditModal = (iss: StudyIssueDto) => {
+    setFormState({
+      mode: 'edit',
+      issueId: iss.id,
+      title: iss.title,
+      description: iss.description,
+      severity: iss.severity,
+      status: iss.status,
+      missionId: iss.missionId ?? '',
+      tag: iss.tag,
+    });
+  };
+
+  const handleFormSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!formState || !formState.title.trim()) return;
+    saveMutation.mutate(formState);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Top Severity Summary + Create CTA */}
+      <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {([4, 3, 2, 1] as const).map((lvl) => {
+            const active = severityFilter === lvl;
+            return (
+              <button
+                key={lvl}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSeverityFilter(active ? 'all' : lvl)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors utest-pressable ${
+                  active
+                    ? 'bg-ios-primary text-ios-primary-fg border-transparent'
+                    : 'bg-ios-fill-secondary text-ios-ink border-ios-sep hover:bg-ios-fill'
+                }`}
+              >
+                <span className="font-semibold tabular-nums">S{lvl}</span>
+                <span className="opacity-80">
+                  {lvl === 4
+                    ? 'Katastrofik'
+                    : lvl === 3
+                      ? 'Major'
+                      : lvl === 2
+                        ? 'Minor'
+                        : 'Kosmetik'}
+                </span>
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[11px] tabular-nums ${
+                    active ? 'bg-white/20 text-ios-primary-fg' : 'bg-ios-surface text-ios-secondary'
+                  }`}
+                >
+                  {severityCounts[lvl] ?? 0}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            controlSize="sm"
+            aria-label="Filter status isu"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'all' | StudyIssueStatus)}
+          >
+            <option value="all">Semua Status</option>
+            <option value="open">Terbuka</option>
+            <option value="resolved">Selesai</option>
+            <option value="wont_fix">Diabaikan</option>
+          </Select>
+
+          <Select
+            controlSize="sm"
+            aria-label="Filter task isu"
+            value={missionFilter}
+            onChange={(e) => setMissionFilter(e.target.value)}
+          >
+            <option value="all">Semua Task</option>
+            {missions.map((m) => (
+              <option key={m.id} value={m.id}>
+                Task {m.orderIndex}: {m.title}
+              </option>
+            ))}
+          </Select>
+
+          <Button variant="primary" size="sm" onClick={openCreateModal}>
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            Tambah Isu
+          </Button>
+        </div>
+      </div>
+
+      {/* Unclustered per-task findings promotion drawer */}
+      {unclustered.length > 0 && (
+        <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setUnclusteredOpen((v) => !v)}
+            className="w-full px-4 py-3 flex items-center justify-between gap-2 text-xs font-medium text-ios-ink hover:bg-ios-fill-secondary cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Layers className="w-3.5 h-3.5 text-ios-secondary" aria-hidden="true" />
+              <span>Promosikan dari Catatan Task</span>
+              <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 text-[11px] tabular-nums">
+                {unclustered.length} belum dikelompokkan
+              </span>
+            </span>
+            {unclusteredOpen ? (
+              <ChevronUp className="w-4 h-4 text-ios-secondary" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-ios-secondary" aria-hidden="true" />
+            )}
+          </button>
+
+          {unclusteredOpen && (
+            <div className="border-t border-ios-sep divide-y divide-ios-sep">
+              {unclustered.map((f) => (
+                <div
+                  key={f.resultId}
+                  className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-medium text-ios-ink">
+                      <span className="text-ios-secondary tabular-nums mr-1.5">
+                        {f.participantCode} · Task {f.missionOrderIndex}
+                      </span>
+                      {f.usabilityIssue}
+                    </div>
+                    {f.researcherNote && (
+                      <p className="text-[11px] text-ios-secondary truncate max-w-2xl">
+                        {f.researcherNote}
+                      </p>
+                    )}
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={promoteMutation.isPending}
+                    onClick={() => promoteMutation.mutate(f)}
+                  >
+                    <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
+                    Jadikan Isu
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Issues List */}
+      {filteredIssues.length === 0 ? (
+        <EmptyState
+          icon={Bookmark}
+          message={
+            issues.length === 0
+              ? 'Belum ada isu UX terstruktur. Tandai momen di Session Replay atau tambahkan isu secara manual.'
+              : 'Tidak ada isu yang cocok dengan filter saat ini.'
+          }
+          ctaLabel={issues.length === 0 ? 'Tambah Isu UX' : undefined}
+          onCta={issues.length === 0 ? openCreateModal : undefined}
+        />
+      ) : (
+        <div className="space-y-3">
+          {filteredIssues.map((iss) => (
+            <div
+              key={iss.id}
+              className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <NielsenSeverityBadge severity={iss.severity} />
+                    <IssueStatusBadge status={iss.status} />
+                    {iss.tag && (
+                      <span className="px-2 py-0.5 rounded-full border border-ios-sep bg-ios-fill-secondary text-[11px] text-ios-secondary">
+                        {iss.tag}
+                      </span>
+                    )}
+                    {iss.missionOrderIndex !== null && (
+                      <span className="px-2 py-0.5 rounded-full border border-ios-sep bg-ios-fill-secondary text-[11px] text-ios-ink tabular-nums">
+                        Task {iss.missionOrderIndex}
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="text-sm font-semibold text-ios-ink">{iss.title}</h3>
+                  {iss.description && (
+                    <p className="text-xs text-ios-secondary leading-relaxed whitespace-pre-line">
+                      {iss.description}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Select
+                    controlSize="sm"
+                    aria-label={`Ubah status ${iss.title}`}
+                    value={iss.status}
+                    onChange={(e) =>
+                      quickStatusMutation.mutate({
+                        issueId: iss.id,
+                        status: e.target.value as StudyIssueStatus,
+                      })
+                    }
+                  >
+                    <option value="open">Terbuka</option>
+                    <option value="resolved">Selesai</option>
+                    <option value="wont_fix">Diabaikan</option>
+                  </Select>
+                  <button
+                    type="button"
+                    aria-label={`Edit isu ${iss.title}`}
+                    onClick={() => openEditModal(iss)}
+                    className="ios-touch-target p-1.5 rounded-xl border border-ios-sep bg-ios-surface text-ios-secondary hover:text-ios-ink hover:bg-ios-fill-secondary cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Hapus isu ${iss.title}`}
+                    onClick={() => setDeleteTarget(iss)}
+                    className="ios-touch-target p-1.5 rounded-xl border border-ios-sep bg-ios-surface text-ios-secondary hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Evidence Timestamp Replay Chips */}
+              <div className="pt-2 border-t border-ios-sep flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-medium text-ios-secondary mr-1 tabular-nums">
+                  Bukti Replay ({iss.evidenceCount}):
+                </span>
+                {iss.evidence.length === 0 ? (
+                  <span className="text-[11px] text-ios-secondary">
+                    Belum ada klip tertaut — tandai momen di pemutar Session Replay.
+                  </span>
+                ) : (
+                  iss.evidence.map((ev) => (
+                    <Link
+                      key={ev.noteId}
+                      to={`/studies/${studyId}/sessions/${ev.sessionId}?t=${ev.timestampMs}`}
+                      title={ev.note}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-ios-sep bg-ios-fill-secondary hover:bg-ios-fill text-[11px] text-ios-ink transition-colors"
+                    >
+                      <Play className="w-2.5 h-2.5 text-sky-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
+                      <span className="font-semibold tabular-nums">{ev.participantCode}</span>
+                      <span className="font-mono text-ios-secondary tabular-nums">
+                        {formatOffset(ev.offsetMs)}
+                      </span>
+                      <span className="max-w-[180px] truncate text-ios-secondary">
+                        — {ev.note}
+                      </span>
+                    </Link>
+                  ))
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Create / Edit Issue Modal */}
+      <Modal
+        open={Boolean(formState)}
+        title={formState?.mode === 'edit' ? 'Edit Isu UX' : 'Tambah Isu UX'}
+        onClose={() => setFormState(null)}
+        maxWidthClass="max-w-lg"
+      >
+        {formState && (
+          <form onSubmit={handleFormSubmit} className="space-y-3 text-xs">
+            <div>
+              <label htmlFor="issue-title-input" className="block font-medium text-ios-ink mb-1">
+                Judul Isu *
+              </label>
+              <Input
+                id="issue-title-input"
+                type="text"
+                required
+                value={formState.title}
+                onChange={(e) => setFormState({ ...formState, title: e.target.value })}
+                placeholder="Contoh: Tombol Simpan kurang menonjol di bawah form"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label htmlFor="issue-severity-select" className="block font-medium text-ios-ink mb-1">
+                  Severity (Nielsen 0–4)
+                </label>
+                <Select
+                  id="issue-severity-select"
+                  controlSize="sm"
+                  value={String(formState.severity)}
+                  onChange={(e) =>
+                    setFormState({
+                      ...formState,
+                      severity: Number(e.target.value) as NielsenSeverity,
+                    })
+                  }
+                  className="w-full"
+                >
+                  {NIELSEN_SEVERITY_LEVELS.map((lvl) => (
+                    <option key={lvl.level} value={lvl.level}>
+                      {lvl.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
+              <div>
+                <label htmlFor="issue-mission-select" className="block font-medium text-ios-ink mb-1">
+                  Task Terkait
+                </label>
+                <Select
+                  id="issue-mission-select"
+                  controlSize="sm"
+                  value={formState.missionId}
+                  onChange={(e) => setFormState({ ...formState, missionId: e.target.value })}
+                  className="w-full"
+                >
+                  <option value="">Umum (Lintas Task)</option>
+                  {missions.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      Task {m.orderIndex}: {m.title}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label htmlFor="issue-tag-input" className="block font-medium text-ios-ink mb-1">
+                  Kategori / Tag
+                </label>
+                <Input
+                  id="issue-tag-input"
+                  type="text"
+                  list="utest-issue-tags"
+                  controlSize="sm"
+                  value={formState.tag}
+                  onChange={(e) => setFormState({ ...formState, tag: e.target.value })}
+                  placeholder="Navigasi, Tombol/CTA..."
+                />
+                <datalist id="utest-issue-tags">
+                  {DEFAULT_ISSUE_TAGS.map((t) => (
+                    <option key={t} value={t} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div>
+                <label htmlFor="issue-status-select" className="block font-medium text-ios-ink mb-1">
+                  Status
+                </label>
+                <Select
+                  id="issue-status-select"
+                  controlSize="sm"
+                  value={formState.status}
+                  onChange={(e) =>
+                    setFormState({ ...formState, status: e.target.value as StudyIssueStatus })
+                  }
+                  className="w-full"
+                >
+                  <option value="open">Terbuka</option>
+                  <option value="resolved">Selesai</option>
+                  <option value="wont_fix">Diabaikan</option>
+                </Select>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="issue-desc-input" className="block font-medium text-ios-ink mb-1">
+                Deskripsi & Rekomendasi (Opsional)
+              </label>
+              <Textarea
+                id="issue-desc-input"
+                rows={3}
+                value={formState.description}
+                onChange={(e) => setFormState({ ...formState, description: e.target.value })}
+                placeholder="Ringkas akar masalah dan saran perbaikan..."
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="secondary" size="sm" onClick={() => setFormState(null)}>
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={saveMutation.isPending}
+                disabled={saveMutation.isPending || !formState.title.trim()}
+              >
+                {formState.mode === 'edit' ? 'Simpan Perubahan' : 'Buat Isu'}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Hapus Isu UX"
+        message={`Isu "${deleteTarget?.title ?? ''}" akan dihapus. Catatan replay yang tertaut tetap aman tanpa tautan isu.`}
+        loading={deleteMutation.isPending}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.id);
+        }}
+      />
+    </div>
+  );
+}

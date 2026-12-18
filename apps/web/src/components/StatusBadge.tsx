@@ -7,7 +7,7 @@ import {
   Smartphone,
   Tablet,
 } from 'lucide-react';
-import type { StudyStatus } from '@utest/shared';
+import { getNielsenSeverityMeta, type StudyIssueStatus, type StudyStatus } from '@utest/shared';
 
 const STUDY_STATUS_MAP: Record<
   StudyStatus,
@@ -197,6 +197,54 @@ export function SeqScoreBadge({ score }: { score: number | null }) {
       className={`inline-flex items-center justify-center min-w-[26px] px-1.5 py-0.5 rounded-md border text-[11px] font-semibold tabular-nums ${cls}`}
     >
       {score}
+    </span>
+  );
+}
+
+export function NielsenSeverityBadge({ severity }: { severity: number }) {
+  const meta = getNielsenSeverityMeta(severity);
+  const cls =
+    severity >= 4
+      ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+      : severity === 3
+        ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
+        : severity === 2
+          ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30'
+          : 'bg-ios-fill-secondary text-ios-secondary border-ios-sep';
+
+  return (
+    <span
+      title={meta.description}
+      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap tabular-nums ${cls}`}
+    >
+      <span>{meta.code}</span>
+      <span className="font-medium">{meta.shortLabel}</span>
+    </span>
+  );
+}
+
+export function IssueStatusBadge({ status }: { status: StudyIssueStatus | string }) {
+  const cfg =
+    status === 'resolved'
+      ? {
+          label: 'Selesai',
+          cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
+        }
+      : status === 'wont_fix'
+        ? {
+            label: 'Diabaikan',
+            cls: 'bg-ios-fill-secondary text-ios-secondary border-ios-sep',
+          }
+        : {
+            label: 'Terbuka',
+            cls: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
+          };
+
+  return (
+    <span
+      className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-medium whitespace-nowrap ${cfg.cls}`}
+    >
+      {cfg.label}
     </span>
   );
 }

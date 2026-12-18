@@ -30,6 +30,7 @@ export interface RunnerConfigResponse {
   sessionToken: string;
   status: 'in_progress' | 'completed' | 'abandoned';
   currentMissionIndex: number;
+  nextReplayChunkIndex?: number;
   baseUrl?: string;
   enableClickTracking: boolean;
   enableSessionReplay: boolean;

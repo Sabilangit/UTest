@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { RotateCcw, X } from 'lucide-react';
+import { DEFAULT_POST_TASK_FEEDBACK_TAGS } from '@utest/shared';
 import { Button, Textarea } from '../../../components/ui/index.js';
 
 interface PrototypePostTaskModalProps {
@@ -12,6 +13,8 @@ interface PrototypePostTaskModalProps {
   onSelectSeqScore: (n: number) => void;
   feedbackText: string;
   onChangeFeedbackText: (val: string) => void;
+  selectedFeedbackTags: string[];
+  onToggleFeedbackTag: (tag: string) => void;
   submittingState: boolean;
   onSubmitPostModal: () => void;
   singlePreviewDone: boolean;
@@ -29,6 +32,8 @@ export function PrototypePostTaskModal({
   onSelectSeqScore,
   feedbackText,
   onChangeFeedbackText,
+  selectedFeedbackTags,
+  onToggleFeedbackTag,
   submittingState,
   onSubmitPostModal,
   singlePreviewDone,
@@ -86,13 +91,37 @@ export function PrototypePostTaskModal({
             )}
 
             {postTextEnabled && (
-              <div>
+              <div className="space-y-2">
                 <label
                   htmlFor={feedbackId}
-                  className="block text-xs font-medium text-ios-secondary mb-1"
+                  className="block text-xs font-medium text-ios-secondary"
                 >
                   {postTextPrompt}
                 </label>
+                <div
+                  className="flex flex-wrap gap-1.5"
+                  role="group"
+                  aria-label="Pilih kendala atau kesan cepat"
+                >
+                  {DEFAULT_POST_TASK_FEEDBACK_TAGS.map((tag) => {
+                    const active = selectedFeedbackTags.includes(tag);
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onToggleFeedbackTag(tag)}
+                        className={`min-h-[34px] px-2.5 py-1 rounded-full border text-[11px] font-medium cursor-pointer transition-colors utest-pressable ${
+                          active
+                            ? 'bg-ios-primary text-ios-primary-fg border-ios-primary'
+                            : 'bg-ios-fill-secondary text-ios-ink border-ios-sep hover:bg-ios-fill'
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    );
+                  })}
+                </div>
                 <Textarea
                   id={feedbackId}
                   rows={2}

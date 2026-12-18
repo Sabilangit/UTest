@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import {
   normalizeGuardrailConfig,
   prototypeSyncHotspotsSchema,
@@ -8,12 +8,13 @@ import {
   prototypeSyncScreenSchema,
 } from '@utest/shared';
 import { env } from '../config/env.js';
-import { db, ensurePrototypeSchema } from '../db/index.js';
+import { db, ensurePrototypeSchema, ensureResearchUpgradeSchema } from '../db/index.js';
 import {
   missionResults,
   missions,
   prototypeHotspots,
   prototypeScreens,
+  replayChunks,
   sessions,
   studies,
   surveyQuestions,
@@ -75,6 +76,7 @@ publicPrototypeRoutes.get('/screens/:screenId/image', async (c) => {
 
 publicPrototypeRoutes.get('/config', async (c) => {
   await ensurePrototypeSchema();
+  await ensureResearchUpgradeSchema();
   const sessionToken = c.req.query('sessionToken');
   if (!sessionToken) {
     return apiError(c, 400, 'VALIDATION_ERROR', 'sessionToken wajib diisi.');
@@ -140,11 +142,18 @@ publicPrototypeRoutes.get('/config', async (c) => {
     }
   }
 
+  const [chunkMaxRow] = await db
+    .select({ maxIdx: sql<number>`COALESCE(MAX(${replayChunks.chunkIndex}), -1)` })
+    .from(replayChunks)
+    .where(eq(replayChunks.sessionId, session.id));
+  const nextReplayChunkIndex = Number(chunkMaxRow?.maxIdx ?? -1) + 1;
+
   return c.json({
     isPreview: session.isPreview,
     sessionToken: session.sessionToken,
     status: session.status,
     currentMissionIndex: session.currentMissionIndex,
+    nextReplayChunkIndex,
     studyTitle: study.title,
     prototypeConfig: study.prototypeConfig ?? {
       viewportPreset: 'auto',

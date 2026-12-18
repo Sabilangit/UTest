@@ -1,3 +1,5 @@
+import { getNielsenSeverityMeta } from '@utest/shared';
+import { formatOffsetClock } from './issue-synthesis.js';
 import type { getStudyAnalyticsAndTables } from './report-tables.js';
 
 type ReportBundle = NonNullable<Awaited<ReturnType<typeof getStudyAnalyticsAndTables>>>;
@@ -16,7 +18,7 @@ function toCsvRow(cols: unknown[]): string {
 
 export function buildCsvExport(
   data: ReportBundle,
-  type: 'all' | 'profiles' | 'quantitative' | 'qualitative' | 'sus_raw' | 'sus_calc',
+  type: 'all' | 'profiles' | 'quantitative' | 'qualitative' | 'sus_raw' | 'sus_calc' | 'issues',
   missionId?: string,
 ): string {
   const lines: string[] = [];
@@ -94,6 +96,7 @@ export function buildCsvExport(
         'Status',
         'Sumber Petunjuk',
         'SEQ',
+        'Tag Feedback',
         'Feedback Responden',
         'Auto Flags',
         'Task Issue',
@@ -109,6 +112,7 @@ export function buildCsvExport(
             q.status,
             q.hintSource,
             q.seqScore ?? '',
+            (q.feedbackTags ?? []).join('; '),
             q.feedbackText,
             q.autoFlags.join('; '),
             q.usabilityIssue,
@@ -162,11 +166,47 @@ export function buildCsvExport(
     }
   };
 
+  const addIssues = () => {
+    lines.push(
+      toCsvRow([
+        'Severity',
+        'Level',
+        'Status',
+        'Judul Isu',
+        'Tag',
+        'Task',
+        'Deskripsi',
+        'Jumlah Bukti',
+        'Bukti Timestamp Replay',
+      ]),
+    );
+    for (const iss of data.tables.issues ?? []) {
+      const meta = getNielsenSeverityMeta(iss.severity);
+      const evidenceText = iss.evidence
+        .map((ev) => `${ev.participantCode} (${formatOffsetClock(ev.offsetMs)}): ${ev.note}`)
+        .join(' | ');
+      lines.push(
+        toCsvRow([
+          meta.code,
+          meta.shortLabel,
+          iss.status,
+          iss.title,
+          iss.tag,
+          iss.missionOrderIndex ? `Task ${iss.missionOrderIndex} - ${iss.missionTitle}` : 'Umum',
+          iss.description,
+          iss.evidenceCount,
+          evidenceText,
+        ]),
+      );
+    }
+  };
+
   if (type === 'profiles') addProfiles();
   else if (type === 'quantitative') addQuantitative();
   else if (type === 'qualitative') addQualitative();
   else if (type === 'sus_raw') addSusRaw();
   else if (type === 'sus_calc') addSusCalc();
+  else if (type === 'issues') addIssues();
   else {
     lines.push('=== PROFIL RESPONDEN ===');
     addProfiles();
@@ -176,6 +216,9 @@ export function buildCsvExport(
     lines.push('');
     lines.push('=== KUALITATIF & TASK ISSUE ===');
     addQualitative();
+    lines.push('');
+    lines.push('=== SINTESIS ISU UX ===');
+    addIssues();
     lines.push('');
     lines.push('=== SKOR MENTAH SUS ===');
     addSusRaw();

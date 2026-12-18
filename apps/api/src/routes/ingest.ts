@@ -94,7 +94,7 @@ ingestRoutes.post('/replay', async (c) => {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Batas ukuran replay tercapai.');
   }
 
-  await db
+  const inserted = await db
     .insert(replayChunks)
     .values({
       sessionId: session.id,
@@ -106,14 +106,17 @@ ingestRoutes.post('/replay', async (c) => {
       firstTimestampMs: d.firstTimestampMs,
       lastTimestampMs: d.lastTimestampMs,
     })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ id: replayChunks.id });
 
-  await db
-    .update(sessions)
-    .set({
-      replayBytesTotal: sql`${sessions.replayBytesTotal} + ${buf.length}`,
-    })
-    .where(eq(sessions.id, session.id));
+  if (inserted.length > 0) {
+    await db
+      .update(sessions)
+      .set({
+        replayBytesTotal: sql`${sessions.replayBytesTotal} + ${buf.length}`,
+      })
+      .where(eq(sessions.id, session.id));
+  }
 
   return c.json({ ok: true });
 });

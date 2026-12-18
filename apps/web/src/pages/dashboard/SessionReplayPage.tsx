@@ -1,8 +1,14 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ChevronLeft, ChevronRight, Clock, Trash2 } from 'lucide-react';
-import { apiFetch, type AuthUser } from '../../api/client.js';
+import { ArrowLeft, Bookmark, ChevronLeft, ChevronRight, Clock, Trash2 } from 'lucide-react';
+import {
+  DEFAULT_ISSUE_TAGS,
+  NIELSEN_SEVERITY_LEVELS,
+  type NielsenSeverity,
+  type ReplayNoteDto,
+} from '@utest/shared';
+import { apiFetch, ApiError, type AuthUser } from '../../api/client.js';
 import { AppHeader } from '../../components/AppHeader.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import {
@@ -13,12 +19,13 @@ import {
 import { AnalyticsSkeleton } from '../../components/Skeletons.js';
 import {
   MissionStatusBadge,
+  NielsenSeverityBadge,
   SeqScoreBadge,
   SessionStatusBadge,
   ViewportBadge,
 } from '../../components/StatusBadge.js';
 import { useToast } from '../../components/ToastProvider.js';
-import { ErrorBoundary, ErrorState } from '../../components/ui/index.js';
+import { Button, ErrorBoundary, ErrorState, Input, Select, Textarea } from '../../components/ui/index.js';
 
 interface ReplayResponse {
   studyTitle?: string;
@@ -46,6 +53,7 @@ interface ReplayResponse {
     startedAtMs?: number;
     seqScore: number | null;
     feedbackText: string | null;
+    feedbackTags?: string[];
     usabilityIssue: string;
     researcherNote: string;
     autoFlags?: string[];
@@ -54,12 +62,25 @@ interface ReplayResponse {
     deadClickCount: number;
     usedHint: boolean;
   }[];
+  replayNotes?: ReplayNoteDto[];
+  studyIssues?: {
+    id: string;
+    title: string;
+    severity: number;
+    tag: string;
+    status: string;
+  }[];
 }
 
 export function SessionReplayPage({ user }: { user: AuthUser }) {
   const { id: studyId = '', sessionId = '' } = useParams();
   const [searchParams] = useSearchParams();
   const requestedMissionId = searchParams.get('missionId');
+  const requestedTimestampRaw = searchParams.get('t');
+  const requestedTimestampMs =
+    requestedTimestampRaw && Number.isFinite(Number(requestedTimestampRaw))
+      ? Number(requestedTimestampRaw)
+      : null;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -67,8 +88,25 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
   const [seekRequest, setSeekRequest] = useState<{ timestampMs: number; nonce: number } | null>(
     null,
   );
+  const [panelTab, setPanelTab] = useState<'moments' | 'tasks'>(() =>
+    requestedTimestampMs !== null ? 'moments' : 'tasks',
+  );
+  const [capturedTs, setCapturedTs] = useState<{ timestampMs: number; offsetMs: number } | null>(
+    null,
+  );
+  const [noteText, setNoteText] = useState('');
+  const [noteTag, setNoteTag] = useState('');
+  const [noteMissionId, setNoteMissionId] = useState('');
+  const [noteIssueSelect, setNoteIssueSelect] = useState('');
+  const [newIssueTitle, setNewIssueTitle] = useState('');
+  const [newIssueSeverity, setNewIssueSeverity] = useState<NielsenSeverity>(3);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const saveTimerRef = useRef<number | null>(null);
+  const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (requestedMissionId) setNoteMissionId(requestedMissionId);
+  }, [requestedMissionId]);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['session-replay', studyId, sessionId],
@@ -90,6 +128,47 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
       navigate(`/studies/${studyId}/analytics?tab=replay`);
     },
     onError: () => toast('Gagal menghapus sesi', 'error'),
+  });
+
+  const createNoteMutation = useMutation({
+    mutationFn: (payload: {
+      timestampMs: number;
+      note: string;
+      tag: string;
+      missionId: string | null;
+      issueId: string | null;
+      newIssueTitle?: string;
+      newIssueSeverity?: NielsenSeverity;
+    }) =>
+      apiFetch(`/api/studies/${studyId}/sessions/${sessionId}/notes`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => {
+      setNoteText('');
+      setNoteTag('');
+      setNewIssueTitle('');
+      if (noteIssueSelect === '__new__') setNoteIssueSelect('');
+      queryClient.invalidateQueries({ queryKey: ['session-replay', studyId, sessionId] });
+      queryClient.invalidateQueries({ queryKey: ['study-issues', studyId] });
+      queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
+      toast('Momen replay disimpan');
+    },
+    onError: (err) => {
+      toast(err instanceof ApiError ? err.message : 'Gagal menyimpan momen', 'error');
+    },
+  });
+
+  const deleteNoteMutation = useMutation({
+    mutationFn: (noteId: string) =>
+      apiFetch(`/api/studies/${studyId}/notes/${noteId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['session-replay', studyId, sessionId] });
+      queryClient.invalidateQueries({ queryKey: ['study-issues', studyId] });
+      queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
+      toast('Momen dihapus');
+    },
+    onError: () => toast('Gagal menghapus momen', 'error'),
   });
 
   const saveQualitative = async (
@@ -156,9 +235,41 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
   const targetMission = requestedMissionId
     ? data.missionResults.find((r) => r.missionId === requestedMissionId)
     : null;
-  const initialSeekTimestampMs = targetMission?.startedAtMs ?? null;
+  const initialSeekTimestampMs = requestedTimestampMs ?? targetMission?.startedAtMs ?? null;
   const prevSess = data.adjacentSessions?.prev ?? null;
   const nextSess = data.adjacentSessions?.next ?? null;
+  const replayNotes = data.replayNotes ?? [];
+  const studyIssues = data.studyIssues ?? [];
+
+  const activeCaptureTs = capturedTs?.timestampMs ?? (firstEventTs > 0 ? firstEventTs : Date.now());
+  const activeCaptureOffset =
+    capturedTs?.offsetMs ??
+    (firstEventTs > 0 ? Math.max(0, activeCaptureTs - firstEventTs) : 0);
+
+  const handleCaptureMoment = (timestampMs: number, offsetMs: number) => {
+    setCapturedTs({ timestampMs, offsetMs });
+    setPanelTab('moments');
+    window.setTimeout(() => noteInputRef.current?.focus(), 40);
+  };
+
+  const handleNoteSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!noteText.trim()) return;
+    if (noteIssueSelect === '__new__' && !newIssueTitle.trim()) {
+      toast('Masukkan judul isu baru', 'error');
+      return;
+    }
+    createNoteMutation.mutate({
+      timestampMs: activeCaptureTs,
+      note: noteText.trim(),
+      tag: noteTag.trim(),
+      missionId: noteMissionId || null,
+      issueId: noteIssueSelect && noteIssueSelect !== '__new__' ? noteIssueSelect : null,
+      ...(noteIssueSelect === '__new__'
+        ? { newIssueTitle: newIssueTitle.trim(), newIssueSeverity }
+        : {}),
+    });
+  };
 
   return (
     <div className="min-h-dvh bg-ios-bg pb-12">
@@ -256,16 +367,38 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
                 markers={data.missionMarkers}
                 seekRequest={seekRequest}
                 initialSeekTimestampMs={initialSeekTimestampMs}
+                onCaptureMoment={handleCaptureMoment}
               />
             </ErrorBoundary>
           </div>
 
           {/* Right 4 cols: Watch & Annotate Panel */}
           <aside className="lg:col-span-4 lg:sticky lg:top-16 bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
-            <div className="px-4 py-3 border-b border-ios-sep flex items-center justify-between gap-2">
-              <h2 className="text-xs font-semibold text-ios-ink">
-                Catatan & Task ({data.missionResults.length})
-              </h2>
+            <div className="px-3.5 py-2.5 border-b border-ios-sep flex items-center justify-between gap-2">
+              <div className="inline-flex rounded-xl bg-ios-fill p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setPanelTab('moments')}
+                  className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer transition-colors ${
+                    panelTab === 'moments'
+                      ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                      : 'text-ios-secondary hover:text-ios-ink'
+                  }`}
+                >
+                  Momen ({replayNotes.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPanelTab('tasks')}
+                  className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer transition-colors ${
+                    panelTab === 'tasks'
+                      ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
+                      : 'text-ios-secondary hover:text-ios-ink'
+                  }`}
+                >
+                  Task ({data.missionResults.length})
+                </button>
+              </div>
               {saveStatus === 'saving' ? (
                 <span className="text-[11px] text-ios-secondary">Menyimpan...</span>
               ) : saveStatus === 'saved' ? (
@@ -279,7 +412,170 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
               ) : null}
             </div>
 
-            <div className="divide-y divide-ios-sep max-h-[75vh] overflow-y-auto">
+            {panelTab === 'moments' ? (
+              <div className="divide-y divide-ios-sep max-h-[75vh] overflow-y-auto">
+                <form onSubmit={handleNoteSubmit} className="p-3.5 space-y-2.5 text-xs bg-ios-fill-secondary/50">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30 font-mono text-[11px] tabular-nums">
+                      <Bookmark className="w-3 h-3" aria-hidden="true" />
+                      {formatOffset(activeCaptureOffset)}
+                    </span>
+                    <span className="text-[11px] text-ios-secondary">
+                      Tekan <kbd className="px-1 py-0.5 rounded bg-ios-surface border border-ios-sep font-mono">N</kbd> di player
+                    </span>
+                  </div>
+
+                  <Textarea
+                    ref={noteInputRef}
+                    rows={2}
+                    controlSize="sm"
+                    value={noteText}
+                    onChange={(e) => setNoteText(e.target.value)}
+                    placeholder="Tulis temuan di momen ini (misal: ragu klik tombol Simpan)..."
+                  />
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <Select
+                      controlSize="sm"
+                      aria-label="Task terkait momen"
+                      value={noteMissionId}
+                      onChange={(e) => setNoteMissionId(e.target.value)}
+                    >
+                      <option value="">Task (Opsional)</option>
+                      {data.missionResults.map((r) => (
+                        <option key={r.missionId} value={r.missionId}>
+                          Task {r.orderIndex}
+                        </option>
+                      ))}
+                    </Select>
+
+                    <Input
+                      type="text"
+                      controlSize="sm"
+                      list="utest-replay-note-tags"
+                      value={noteTag}
+                      onChange={(e) => setNoteTag(e.target.value)}
+                      placeholder="Tag (Navigasi...)"
+                    />
+                    <datalist id="utest-replay-note-tags">
+                      {DEFAULT_ISSUE_TAGS.map((t) => (
+                        <option key={t} value={t} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  <Select
+                    controlSize="sm"
+                    aria-label="Hubungkan ke isu UX"
+                    value={noteIssueSelect}
+                    onChange={(e) => setNoteIssueSelect(e.target.value)}
+                    className="w-full"
+                  >
+                    <option value="">Tanpa tautan Isu UX</option>
+                    <option value="__new__">+ Buat Isu UX Baru...</option>
+                    {studyIssues.map((iss) => (
+                      <option key={iss.id} value={iss.id}>
+                        [S{iss.severity}] {iss.title}
+                      </option>
+                    ))}
+                  </Select>
+
+                  {noteIssueSelect === '__new__' && (
+                    <div className="p-2.5 rounded-xl border border-ios-sep bg-ios-surface space-y-2">
+                      <Input
+                        type="text"
+                        controlSize="sm"
+                        value={newIssueTitle}
+                        onChange={(e) => setNewIssueTitle(e.target.value)}
+                        placeholder="Judul isu UX baru..."
+                      />
+                      <Select
+                        controlSize="sm"
+                        aria-label="Severity isu baru"
+                        value={String(newIssueSeverity)}
+                        onChange={(e) =>
+                          setNewIssueSeverity(Number(e.target.value) as NielsenSeverity)
+                        }
+                        className="w-full"
+                      >
+                        {NIELSEN_SEVERITY_LEVELS.map((lvl) => (
+                          <option key={lvl.level} value={lvl.level}>
+                            {lvl.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                  )}
+
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    loading={createNoteMutation.isPending}
+                    disabled={createNoteMutation.isPending || !noteText.trim()}
+                    className="w-full"
+                  >
+                    Simpan Momen
+                  </Button>
+                </form>
+
+                {replayNotes.length === 0 ? (
+                  <div className="p-5 text-center text-xs text-ios-secondary">
+                    Belum ada catatan ber-timestamp. Klik <strong>Tandai Momen</strong> di player saat menemukan kejadian penting.
+                  </div>
+                ) : (
+                  replayNotes.map((n) => (
+                    <div key={n.id} className="p-3.5 space-y-1.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSeekRequest({ timestampMs: n.timestampMs, nonce: Date.now() })
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-ios-sep bg-ios-fill-secondary hover:bg-ios-fill font-mono text-[11px] font-semibold text-ios-ink cursor-pointer tabular-nums"
+                          >
+                            <Clock className="w-3 h-3 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                            {formatOffset(n.offsetMs)}
+                          </button>
+                          {n.missionOrderIndex !== null && (
+                            <span className="text-[11px] text-ios-secondary tabular-nums">
+                              Task {n.missionOrderIndex}
+                            </span>
+                          )}
+                          {n.tag && (
+                            <span className="px-1.5 py-0.5 rounded-md bg-ios-fill-secondary border border-ios-sep text-[11px] text-ios-secondary">
+                              {n.tag}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Hapus catatan momen"
+                          onClick={() => deleteNoteMutation.mutate(n.id)}
+                          className="p-1 text-ios-secondary hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                      <p className="text-ios-ink leading-relaxed">{n.note}</p>
+                      {n.issueTitle && n.issueSeverity !== null && (
+                        <div className="flex items-center gap-1.5 pt-0.5">
+                          <NielsenSeverityBadge severity={n.issueSeverity} />
+                          <Link
+                            to={`/studies/${studyId}/analytics?tab=issues`}
+                            className="text-[11px] font-medium text-ios-secondary hover:text-ios-ink truncate underline underline-offset-2"
+                          >
+                            {n.issueTitle}
+                          </Link>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            ) : (
+              <div className="divide-y divide-ios-sep max-h-[75vh] overflow-y-auto">
               {data.missionResults.map((r) => {
                 const offsetLabel =
                   typeof r.startedAtMs === 'number' && firstEventTs > 0
@@ -335,6 +631,19 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
                       </div>
                     )}
 
+                    {(r.feedbackTags && r.feedbackTags.length > 0) && (
+                      <div className="flex flex-wrap gap-1">
+                        {r.feedbackTags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="px-2 py-0.5 text-[11px] font-medium rounded-full bg-ios-fill-secondary border border-ios-sep text-ios-ink"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
                     {r.feedbackText && (
                       <p className="text-[11px] text-ios-ink bg-ios-fill-secondary border border-ios-sep rounded-xl px-2.5 py-1.5">
                         "{r.feedbackText}"
@@ -375,7 +684,8 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
                   </div>
                 );
               })}
-            </div>
+              </div>
+            )}
           </aside>
         </div>
       </main>

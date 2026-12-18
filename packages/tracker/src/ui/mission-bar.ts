@@ -1,4 +1,5 @@
 import {
+  DEFAULT_POST_TASK_FEEDBACK_TAGS,
   FLOATING_CORNER_MARGIN,
   FLOATING_DRAG_THRESHOLD_PX,
   FLOATING_MARGIN,
@@ -42,7 +43,11 @@ export interface MissionBarCallbacks {
   onRestartSinglePreview: () => void;
   onExitPreview: () => void;
   onResetCheckpoints: () => void;
-  onSubmitPostModal: (seqScore: number | null, feedbackText: string | null) => void;
+  onSubmitPostModal: (
+    seqScore: number | null,
+    feedbackText: string | null,
+    feedbackTags: string[],
+  ) => void;
 }
 
 const DOCK_STORAGE_KEY = '__utest_dock_corner';
@@ -103,6 +108,7 @@ export class MissionBarUI {
   private modalSubmitting = false;
   private modalError = '';
   private feedbackDraft = '';
+  private selectedFeedbackTags = new Set<string>();
   private selectedSeq: number | null = null;
   private dragPos: FloatingPoint | null = null;
   private persistedNormPos: PersistedFloatingPosition | null = null;
@@ -917,6 +923,33 @@ export class MissionBarUI {
       .modal-title { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
       .modal-prompt { font-size: 13px; color: #3F3F46; margin-top: 10px; }
       .modal-prompt-text { font-size: 13px; color: #3F3F46; margin-top: 8px; }
+      .feedback-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      .feedback-chip {
+        min-height: 34px;
+        padding: 5px 10px;
+        border-radius: 999px;
+        border: 1px solid #E4E4E7;
+        background: #FAFAFA;
+        color: #3F3F46;
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+      }
+      .feedback-chip:hover {
+        background: #F4F4F5;
+        border-color: #D4D4D8;
+      }
+      .feedback-chip.selected {
+        background: #18181B;
+        color: #FFFFFF;
+        border-color: #18181B;
+      }
       .modal-actions { margin-top: 14px; display: flex; justify-content: flex-end; }
       .footer-left { display: flex; gap: 6px; align-items: center; }
 
@@ -1038,6 +1071,7 @@ export class MissionBarUI {
     this.successFeedbackVisible = false;
     this.modalVisible = false;
     this.selectedSeq = null;
+    this.selectedFeedbackTags.clear();
     this.spotlight.hide();
     if (!this.minimized && !sessionStorage.getItem(COACHMARK_STORAGE_KEY)) {
       this.coachmarkVisible = true;
@@ -1193,6 +1227,7 @@ export class MissionBarUI {
     this.modalSubmitting = false;
     this.modalError = '';
     this.feedbackDraft = '';
+    this.selectedFeedbackTags.clear();
     this.selectedSeq = null;
     this.render();
   }
@@ -1476,6 +1511,16 @@ export class MissionBarUI {
             m.postTextEnabled
               ? `
             <div class="modal-prompt-text">${this.escapeHtml(m.postTextPrompt)}</div>
+            <div class="feedback-chips" role="group" aria-label="Pilih kendala atau kesan cepat">
+              ${DEFAULT_POST_TASK_FEEDBACK_TAGS.map(
+                (tag) =>
+                  `<button type="button" class="feedback-chip ${
+                    this.selectedFeedbackTags.has(tag) ? 'selected' : ''
+                  }" data-ftag="${this.escapeHtml(tag)}" aria-pressed="${
+                    this.selectedFeedbackTags.has(tag) ? 'true' : 'false'
+                  }">${this.escapeHtml(tag)}</button>`,
+              ).join('')}
+            </div>
             <textarea class="textarea" rows="3" id="utest-feedback-input" placeholder="Tulis singkat (opsional)...">${this.escapeHtml(this.feedbackDraft)}</textarea>
           `
               : ''
@@ -1498,6 +1543,22 @@ export class MissionBarUI {
         });
       });
 
+      backdrop.querySelectorAll<HTMLButtonElement>('[data-ftag]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const tag = btn.dataset.ftag || '';
+          if (!tag) return;
+          if (this.selectedFeedbackTags.has(tag)) {
+            this.selectedFeedbackTags.delete(tag);
+            btn.classList.remove('selected');
+            btn.setAttribute('aria-pressed', 'false');
+          } else {
+            this.selectedFeedbackTags.add(tag);
+            btn.classList.add('selected');
+            btn.setAttribute('aria-pressed', 'true');
+          }
+        });
+      });
+
       const feedbackInput = backdrop.querySelector<HTMLTextAreaElement>('#utest-feedback-input');
       feedbackInput?.addEventListener('input', () => {
         this.feedbackDraft = feedbackInput.value;
@@ -1510,7 +1571,11 @@ export class MissionBarUI {
         this.modalSubmitting = true;
         this.modalError = '';
         this.render();
-        this.callbacks.onSubmitPostModal(this.selectedSeq, text || null);
+        this.callbacks.onSubmitPostModal(
+          this.selectedSeq,
+          text || null,
+          Array.from(this.selectedFeedbackTags),
+        );
       });
       return;
     }

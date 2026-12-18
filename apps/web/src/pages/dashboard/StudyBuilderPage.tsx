@@ -354,6 +354,9 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
           enableClickTracking: draft.enableClickTracking,
           enableSessionReplay: draft.enableSessionReplay,
           enableSus: draft.enableSus,
+          consentEnabled: draft.consentEnabled,
+          consentText: draft.consentText,
+          devicePolicy: draft.devicePolicy,
         }),
       }),
     onSuccess: () => {

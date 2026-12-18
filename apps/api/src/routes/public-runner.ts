@@ -11,10 +11,11 @@ import {
   startSessionSchema,
   submitSurveySchema,
 } from '@utest/shared';
-import { db } from '../db/index.js';
+import { db, ensureResearchUpgradeSchema } from '../db/index.js';
 import {
   missionResults,
   missions,
+  replayChunks,
   sessions,
   studies,
   surveyAnswers,
@@ -88,6 +89,7 @@ publicRunnerRoutes.post('/picker/select', async (c) => {
 });
 
 publicRunnerRoutes.get('/studies/:shortCode', async (c) => {
+  await ensureResearchUpgradeSchema();
   const { shortCode } = c.req.param();
   const previewToken = c.req.query('previewToken');
 
@@ -143,12 +145,86 @@ publicRunnerRoutes.get('/studies/:shortCode', async (c) => {
       isPreview,
       missionCount: studyMissions.length,
       enableSus: study.enableSus,
+      enableClickTracking: study.enableClickTracking,
+      enableSessionReplay: study.enableSessionReplay,
+      consentEnabled: study.consentEnabled,
+      consentText: study.consentText,
+      devicePolicy: study.devicePolicy,
       surveyQuestions: studyQuestions,
     },
   });
 });
 
+publicRunnerRoutes.get('/sessions/:sessionToken/status', async (c) => {
+  await ensureResearchUpgradeSchema();
+  const { sessionToken } = c.req.param();
+  const shortCode = c.req.query('shortCode');
+
+  const [session] = await db
+    .select()
+    .from(sessions)
+    .where(eq(sessions.sessionToken, sessionToken));
+  if (!session || session.isPreview) {
+    return c.json({ resumable: false, reason: 'not_found' });
+  }
+
+  const [study] = await db.select().from(studies).where(eq(studies.id, session.studyId));
+  if (!study || (shortCode && study.shortCode !== shortCode)) {
+    return c.json({ resumable: false, reason: 'not_found' });
+  }
+
+  if (session.status === 'completed') {
+    return c.json({ resumable: false, reason: 'completed' });
+  }
+
+  if (session.status !== 'in_progress' || study.status !== 'active') {
+    return c.json({ resumable: false, reason: 'inactive' });
+  }
+
+  const studyMissions = await db
+    .select()
+    .from(missions)
+    .where(eq(missions.studyId, study.id))
+    .orderBy(asc(missions.orderIndex));
+
+  const studyQuestions = await db
+    .select({ id: surveyQuestions.id })
+    .from(surveyQuestions)
+    .where(eq(surveyQuestions.studyId, study.id));
+
+  const needsSurvey = study.enableSus || studyQuestions.length > 0;
+  const appBase = env.APP_URL.replace(/\/$/, '');
+  const idx = session.currentMissionIndex;
+  const currentMission = studyMissions[idx];
+
+  let resumeUrl = '';
+  if (!currentMission || idx >= studyMissions.length) {
+    resumeUrl = needsSurvey
+      ? `${appBase}/t/${study.shortCode}/survey?sessionToken=${encodeURIComponent(session.sessionToken)}`
+      : `${appBase}/t/${study.shortCode}/thanks`;
+  } else if (study.targetType === 'prototype') {
+    resumeUrl = `${appBase}/t/${study.shortCode}/prototype?sessionToken=${encodeURIComponent(session.sessionToken)}`;
+  } else {
+    const target = currentMission.startUrl.startsWith('http')
+      ? new URL(currentMission.startUrl)
+      : new URL(currentMission.startUrl, study.baseUrl);
+    target.searchParams.set('utest_session', session.sessionToken);
+    resumeUrl = target.toString();
+  }
+
+  return c.json({
+    resumable: true,
+    participantName: session.participantName,
+    currentMissionIndex: idx,
+    totalMissions: studyMissions.length,
+    currentMissionTitle: currentMission?.title ?? '',
+    needsSurvey: idx >= studyMissions.length && needsSurvey,
+    resumeUrl,
+  });
+});
+
 publicRunnerRoutes.post('/sessions', async (c) => {
+  await ensureResearchUpgradeSchema();
   const body = await c.req.json().catch(() => null);
   const parsed = startSessionSchema.safeParse(body);
   if (!parsed.success) {
@@ -157,8 +233,15 @@ publicRunnerRoutes.post('/sessions', async (c) => {
     });
   }
 
-  const { shortCode, participantName, participantProfile, viewportW, viewportH, previewToken } =
-    parsed.data;
+  const {
+    shortCode,
+    participantName,
+    participantProfile,
+    viewportW,
+    viewportH,
+    previewToken,
+    consentAccepted,
+  } = parsed.data;
 
   const [study] = await db.select().from(studies).where(eq(studies.shortCode, shortCode));
   if (!study) {
@@ -222,8 +305,34 @@ publicRunnerRoutes.post('/sessions', async (c) => {
     }
   }
 
-  const sessionToken = crypto.randomBytes(24).toString('hex');
+  if (study.consentEnabled && !consentAccepted) {
+    return apiError(
+      c,
+      400,
+      'VALIDATION_ERROR',
+      'Harap setujui pernyataan privasi sebelum memulai sesi.',
+    );
+  }
+
   const viewportBucket = getViewportBucket(viewportW);
+  if (study.devicePolicy === 'desktop_only' && viewportBucket === 'mobile') {
+    return apiError(
+      c,
+      403,
+      'DEVICE_NOT_SUPPORTED',
+      'Studi ini wajib dibuka melalui perangkat desktop atau laptop.',
+    );
+  }
+  if (study.devicePolicy === 'mobile_only' && viewportBucket !== 'mobile') {
+    return apiError(
+      c,
+      403,
+      'DEVICE_NOT_SUPPORTED',
+      'Studi ini wajib dibuka melalui perangkat HP (mobile).',
+    );
+  }
+
+  const sessionToken = crypto.randomBytes(24).toString('hex');
   const userAgent = c.req.header('User-Agent') || '';
 
   const createdSession = await db.transaction(async (tx) => {
@@ -253,6 +362,7 @@ publicRunnerRoutes.post('/sessions', async (c) => {
         viewportH,
         viewportBucket,
         userAgent,
+        consentAcceptedAt: consentAccepted ? new Date() : null,
       })
       .returning();
 
@@ -330,11 +440,18 @@ publicRunnerRoutes.get('/runner/config', async (c) => {
     }
   }
 
+  const [chunkMaxRow] = await db
+    .select({ maxIdx: sql<number>`COALESCE(MAX(${replayChunks.chunkIndex}), -1)` })
+    .from(replayChunks)
+    .where(eq(replayChunks.sessionId, session.id));
+  const nextReplayChunkIndex = Number(chunkMaxRow?.maxIdx ?? -1) + 1;
+
   return c.json({
     isPreview: session.isPreview,
     sessionToken: session.sessionToken,
     status: session.status,
     currentMissionIndex: session.currentMissionIndex,
+    nextReplayChunkIndex,
     baseUrl: study.baseUrl,
     enableClickTracking: study.enableClickTracking,
     enableSessionReplay: study.enableSessionReplay,
@@ -436,6 +553,7 @@ publicRunnerRoutes.post('/sessions/mission-state', async (c) => {
       hintUsedAt: d.hintUsedAtMs ? new Date(d.hintUsedAtMs) : undefined,
       seqScore: d.seqScore,
       feedbackText: d.feedbackText,
+      feedbackTags: d.feedbackTags,
     })
     .where(
       and(

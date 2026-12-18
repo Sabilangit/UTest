@@ -12,7 +12,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { SusInterpretation, ViewportBucket } from '@utest/shared';
+import type { StudyIssueDto, SusInterpretation, ViewportBucket } from '@utest/shared';
 import { apiFetch, type AuthUser } from '../../api/client.js';
 import { AppHeader } from '../../components/AppHeader.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
@@ -35,6 +35,7 @@ import {
   AnalyticsKpiGrid,
   type FunnelItem,
 } from '../../components/analytics/AnalyticsKpiGrid.js';
+import { IssueSynthesisTab } from '../../components/analytics/IssueSynthesisTab.js';
 import {
   SessionsReplayTab,
   type ReplaySessionItem,
@@ -84,6 +85,7 @@ interface ReportTablesResponse {
   tasks: TaskTableData[];
   sus: SusAndProfileProps['sus'];
   customSurvey?: CustomSurveySummary[];
+  issues?: StudyIssueDto[];
 }
 
 type DeleteDialogState =
@@ -99,15 +101,22 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get('tab');
-  const tab: 'overview' | 'tasks' | 'sus' | 'heatmap' | 'replay' =
-    rawTab === 'tasks' || rawTab === 'sus' || rawTab === 'heatmap' || rawTab === 'replay'
+  const tab: 'overview' | 'tasks' | 'issues' | 'sus' | 'heatmap' | 'replay' =
+    rawTab === 'tasks' ||
+    rawTab === 'issues' ||
+    rawTab === 'sus' ||
+    rawTab === 'heatmap' ||
+    rawTab === 'replay'
       ? rawTab
       : 'overview';
   const rawTaskIdx = Number(searchParams.get('task'));
   const selectedTaskIdx =
     Number.isInteger(rawTaskIdx) && rawTaskIdx >= 0 ? rawTaskIdx : 0;
 
-  const setTab = (next: 'overview' | 'tasks' | 'sus' | 'heatmap' | 'replay', taskIdx?: number) => {
+  const setTab = (
+    next: 'overview' | 'tasks' | 'issues' | 'sus' | 'heatmap' | 'replay',
+    taskIdx?: number,
+  ) => {
     setSearchParams(
       (prev) => {
         const p = new URLSearchParams(prev);
@@ -321,6 +330,13 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
             items={[
               { id: 'overview', label: 'Overview' },
               { id: 'tasks', label: `Tabel Task (${tables.tasks.length})` },
+              {
+                id: 'issues',
+                label:
+                  (tables.issues?.length ?? 0) > 0
+                    ? `Sintesis Isu (${tables.issues!.length})`
+                    : 'Sintesis Isu',
+              },
               { id: 'sus', label: 'SUS & Profil' },
               { id: 'heatmap', label: 'Heatmap' },
               { id: 'replay', label: 'Sesi & Replay' },
@@ -490,6 +506,23 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                 queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
               }}
               onRequestDeleteSession={requestDeleteSingle}
+            />
+          </div>
+        )}
+
+        {tab === 'issues' && (
+          <div
+            id="analytics-panel-issues"
+            role="tabpanel"
+            aria-labelledby="analytics-tab-issues"
+          >
+            <IssueSynthesisTab
+              studyId={studyId}
+              missions={tables.tasks.map((t) => ({
+                id: t.missionId,
+                orderIndex: t.orderIndex,
+                title: t.title,
+              }))}
             />
           </div>
         )}

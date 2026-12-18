@@ -17,6 +17,7 @@ import {
   customType,
 } from 'drizzle-orm/pg-core';
 import {
+  DEFAULT_CONSENT_TEXT,
   DEFAULT_GUARDRAIL_CONFIG,
   type MissionGuardrailConfig,
   type ProfileFieldDef,
@@ -157,6 +158,9 @@ export const studies = pgTable(
     enableClickTracking: boolean('enable_click_tracking').default(true).notNull(),
     enableSessionReplay: boolean('enable_session_replay').default(true).notNull(),
     enableSus: boolean('enable_sus').default(true).notNull(),
+    consentEnabled: boolean('consent_enabled').default(false).notNull(),
+    consentText: text('consent_text').default(DEFAULT_CONSENT_TEXT).notNull(),
+    devicePolicy: varchar('device_policy', { length: 24 }).default('any').notNull(),
 
     verifiedAt: timestamp('verified_at', { withTimezone: true }),
     previewRunAt: timestamp('preview_run_at', { withTimezone: true }),
@@ -269,6 +273,7 @@ export const sessions = pgTable(
     startedAt: timestamp('started_at', { withTimezone: true }).defaultNow().notNull(),
     lastActivityAt: timestamp('last_activity_at', { withTimezone: true }).defaultNow().notNull(),
     completedAt: timestamp('completed_at', { withTimezone: true }),
+    consentAcceptedAt: timestamp('consent_accepted_at', { withTimezone: true }),
   },
   (table) => [
     uniqueIndex('sessions_token_uidx').on(table.sessionToken),
@@ -309,6 +314,7 @@ export const missionResults = pgTable(
 
     seqScore: smallint('seq_score'),
     feedbackText: text('feedback_text'),
+    feedbackTags: jsonb('feedback_tags').$type<string[]>().default([]).notNull(),
 
     usabilityIssue: varchar('usability_issue', { length: 255 }).default('').notNull(),
     researcherNote: text('researcher_note').default('').notNull(),
@@ -490,4 +496,50 @@ export const prototypeHotspots = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [index('prototype_hotspots_study_screen_idx').on(table.studyId, table.screenId)],
+);
+
+// ============================================================
+// 12. STUDY ISSUES & TIMESTAMPED REPLAY NOTES (Synthesis Board)
+// ============================================================
+
+export const studyIssues = pgTable(
+  'study_issues',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    studyId: uuid('study_id')
+      .notNull()
+      .references(() => studies.id, { onDelete: 'cascade' }),
+    missionId: uuid('mission_id').references(() => missions.id, { onDelete: 'set null' }),
+    title: varchar('title', { length: 200 }).notNull(),
+    description: text('description').default('').notNull(),
+    severity: smallint('severity').default(2).notNull(),
+    status: varchar('status', { length: 24 }).default('open').notNull(),
+    tag: varchar('tag', { length: 64 }).default('').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('study_issues_study_severity_idx').on(table.studyId, table.severity)],
+);
+
+export const replayNotes = pgTable(
+  'replay_notes',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    studyId: uuid('study_id')
+      .notNull()
+      .references(() => studies.id, { onDelete: 'cascade' }),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    missionId: uuid('mission_id').references(() => missions.id, { onDelete: 'set null' }),
+    issueId: uuid('issue_id').references(() => studyIssues.id, { onDelete: 'set null' }),
+    timestampMs: bigint('timestamp_ms', { mode: 'number' }).notNull(),
+    note: text('note').notNull(),
+    tag: varchar('tag', { length: 64 }).default('').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('replay_notes_session_ts_idx').on(table.sessionId, table.timestampMs),
+    index('replay_notes_study_issue_idx').on(table.studyId, table.issueId),
+  ],
 );

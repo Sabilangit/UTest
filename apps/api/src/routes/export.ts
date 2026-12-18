@@ -25,7 +25,8 @@ exportRoutes.get('/:studyId/export.csv', async (c) => {
     | 'quantitative'
     | 'qualitative'
     | 'sus_raw'
-    | 'sus_calc';
+    | 'sus_calc'
+    | 'issues';
   const missionId = c.req.query('missionId') || undefined;
 
   const csv = buildCsvExport(data, type, missionId);
