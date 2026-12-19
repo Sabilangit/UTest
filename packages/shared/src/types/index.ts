@@ -325,3 +325,16 @@ export interface UnclusteredFindingDto {
   usabilityIssue: string;
   researcherNote: string;
 }
+
+export interface ScreeningRule {
+  fieldId: string;
+  acceptedValues: string[];
+}
+
+export const INVITE_SOURCES = ['direct', 'whatsapp', 'qr'] as const;
+export type InviteSource = (typeof INVITE_SOURCES)[number];
+
+export interface SegmentQuota {
+  fieldId: string;
+  limits: Record<string, number>;
+}

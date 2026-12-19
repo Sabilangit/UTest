@@ -1,3 +1,4 @@
+import { inviteUrl } from '@utest/shared';
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { Copy, Download, Maximize2, MessageSquare } from 'lucide-react';
@@ -26,7 +27,7 @@ export function ShareKitModal({
 
   useEffect(() => {
     if (!open || !shareUrl) return;
-    QRCode.toDataURL(shareUrl, {
+    QRCode.toDataURL(inviteUrl(shareUrl, 'qr'), {
       width: enlarged ? 360 : 200,
       margin: 2,
       color: { dark: '#18181B', light: '#FFFFFF' },
@@ -36,13 +37,13 @@ export function ShareKitModal({
   }, [open, shareUrl, enlarged]);
 
   const copyLink = async () => {
-    await navigator.clipboard.writeText(shareUrl);
+    await navigator.clipboard.writeText(inviteUrl(shareUrl, 'direct'));
     toast('Link studi disalin');
   };
 
   const copyWhatsAppInvite = async () => {
     const estMinutes = Math.max(3, missionCount * 2);
-    const msg = `Halo! Mohon bantuannya untuk mengikuti uji coba usability "${studyTitle}" (~${estMinutes} menit).\n\nSilakan buka tautan berikut:\n${shareUrl}\n\nTerima kasih!`;
+    const msg = `Halo! Mohon bantuannya untuk mengikuti uji coba usability "${studyTitle}" (~${estMinutes} menit).\n\nSilakan buka tautan berikut:\n${inviteUrl(shareUrl, 'whatsapp')}\n\nTerima kasih!`;
     await navigator.clipboard.writeText(msg);
     toast('Undangan WhatsApp disalin');
   };

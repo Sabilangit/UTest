@@ -43,6 +43,7 @@ interface ReplayResponse {
     susScore: number | null;
   };
   events: unknown[];
+  replayRanges?: { start: number; end: number }[];
   missionMarkers: TimelineMarker[];
   missionResults: {
     id: string;
@@ -77,6 +78,11 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
   const { id: studyId = '', sessionId = '' } = useParams();
   const [searchParams] = useSearchParams();
   const requestedMissionId = searchParams.get('missionId');
+  const checkpoint = searchParams.get('checkpoint');
+  const returnParams = new URLSearchParams(searchParams);
+  for (const key of ['missionId', 't', 'checkpoint']) returnParams.delete(key);
+  returnParams.set('tab', checkpoint ? 'tasks' : 'replay');
+  const analyticsUrl = `/studies/${studyId}/analytics?${returnParams}`;
   const requestedTimestampRaw = searchParams.get('t');
   const requestedTimestampMs =
     requestedTimestampRaw && Number.isFinite(Number(requestedTimestampRaw))
@@ -236,13 +242,15 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
   const targetMission = requestedMissionId
     ? data.missionResults.find((r) => r.missionId === requestedMissionId)
     : null;
-  const initialSeekTimestampMs = requestedTimestampMs ?? targetMission?.startedAtMs ?? null;
+  const missingMoment = checkpoint && requestedTimestampMs !== null && data.replayRanges &&
+    !data.replayRanges.some(range => requestedTimestampMs >= range.start && requestedTimestampMs <= range.end);
+  const initialSeekTimestampMs = missingMoment ? null : requestedTimestampMs ?? targetMission?.startedAtMs ?? null;
   const prevSess = data.adjacentSessions?.prev ?? null;
   const nextSess = data.adjacentSessions?.next ?? null;
   const replayNotes = data.replayNotes ?? [];
   const studyIssues = data.studyIssues ?? [];
 
-  const activeCaptureTs = capturedTs?.timestampMs ?? (firstEventTs > 0 ? firstEventTs : Date.now());
+  const activeCaptureTs = capturedTs?.timestampMs ?? requestedTimestampMs ?? (firstEventTs > 0 ? firstEventTs : Date.now());
   const activeCaptureOffset =
     capturedTs?.offsetMs ??
     (firstEventTs > 0 ? Math.max(0, activeCaptureTs - firstEventTs) : 0);
@@ -264,7 +272,7 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
       timestampMs: activeCaptureTs,
       note: noteText.trim(),
       tag: noteTag.trim(),
-      missionId: noteMissionId || null,
+      missionId: noteMissionId || targetMission?.missionId || null,
       issueId: noteIssueSelect && noteIssueSelect !== '__new__' ? noteIssueSelect : null,
       ...(noteIssueSelect === '__new__'
         ? { newIssueTitle: newIssueTitle.trim(), newIssueSeverity }
@@ -290,7 +298,7 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
         <div className="max-w-6xl mx-auto px-4 min-h-14 py-2.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <Link
-              to={`/studies/${studyId}/analytics?tab=replay`}
+              to={analyticsUrl}
               aria-label="Kembali ke analitik"
               className="ios-touch-target p-1.5 rounded-xl border border-ios-sep text-ios-secondary hover:text-ios-ink hover:bg-ios-fill-secondary"
             >
@@ -358,6 +366,9 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Left 8 cols: Replay Player */}
           <div className="lg:col-span-8">
+            {missingMoment && <p className="mb-3 rounded-lg border border-ios-sep p-3 text-sm">
+              Momen checkpoint berada di luar rekaman yang tersedia.
+            </p>}
             <ErrorBoundary
               compact
               resetKey={sessionId}

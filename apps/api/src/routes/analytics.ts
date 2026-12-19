@@ -28,7 +28,9 @@ import {
   replayNotes,
   sessions,
   studyIssues,
+  studyRetests,
 } from '../db/schema.js';
+import { getCheckpointReport } from '../services/checkpoint-report.js';
 import { requireAuth, type AuthVariables } from '../middleware/auth.js';
 import { getOwnedStudy } from '../utils/study-access.js';
 import { apiError } from '../utils/api-error.js';
@@ -59,6 +61,23 @@ function parseSegmentationFilters(c: Context): AnalyticsSegmentationFilters {
   const profileValue = c.req.query('profileValue')?.trim() || undefined;
   return { viewport, profileFieldId, profileValue };
 }
+
+analyticsRoutes.get('/:studyId/missions/:missionId/checkpoints', async c => {
+  const { studyId, missionId } = c.req.param();
+  const { error, study } = await getOwnedStudy(c, studyId, c.get('user').sub);
+  if (error || !study) return error;
+  const [mission] = await db.select().from(missions)
+    .where(and(eq(missions.id, missionId), eq(missions.studyId, study.id)));
+  if (!mission || study.targetType !== 'web') return apiError(c, 404, 'NOT_FOUND', 'Tugas web tidak ditemukan.');
+  const checkpointId = c.req.query('checkpointId');
+  const page = Number(c.req.query('page') ?? 0);
+  if (!Number.isSafeInteger(page) || page < 0 || page > 100_000) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Halaman tidak valid.');
+  }
+  return c.json(await getCheckpointReport(
+    study.id, study.baseUrl, mission, parseSegmentationFilters(c), checkpointId ? { checkpointId, page } : null,
+  ));
+});
 
 analyticsRoutes.get('/:studyId/analytics', async (c) => {
   const user = c.get('user');
@@ -467,11 +486,15 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
     .orderBy(asc(replayChunks.chunkIndex));
 
   const events: unknown[] = [];
+  const replayRanges: { start: number; end: number }[] = [];
   for (const ch of chunks) {
     try {
       const jsonStr = zlib.gunzipSync(ch.payloadGzip).toString('utf-8');
       const parsed = JSON.parse(jsonStr);
-      if (Array.isArray(parsed)) events.push(...parsed);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        events.push(...parsed);
+        replayRanges.push({ start: ch.firstTimestampMs, end: ch.lastTimestampMs });
+      }
     } catch {
       // skip corrupt chunk
     }
@@ -610,6 +633,7 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
       startedAt: sess.startedAt,
     },
     events,
+    replayRanges,
     missionMarkers: markers,
     missionResults: enrichedResults,
     replayNotes: notesList,
@@ -757,8 +781,13 @@ analyticsRoutes.get('/:studyId/issues', async (c) => {
   const { error } = await getOwnedStudy(c, studyId, user.sub);
   if (error) return error;
 
-  const data = await getStudyIssuesWithEvidence(studyId);
-  return c.json(data);
+  const [data, retests] = await Promise.all([
+    getStudyIssuesWithEvidence(studyId),
+    db.select({ issueId: studyRetests.issueId, studyId: studyRetests.targetStudyId })
+      .from(studyRetests).where(eq(studyRetests.sourceStudyId, studyId))
+      .orderBy(desc(studyRetests.beforeCutoff)),
+  ]);
+  return c.json({ ...data, retests });
 });
 
 analyticsRoutes.post('/:studyId/issues', async (c) => {

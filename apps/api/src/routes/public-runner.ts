@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import {
   PARTICIPANT_PIN_TAG_PREFIX,
   calculateSusBreakdown,
@@ -8,10 +8,12 @@ import {
   missionHintSchema,
   missionStateSchema,
   normalizeGuardrailConfig,
+  normalizeInviteSource,
   participantPinNoteSchema,
   pickerSelectSchema,
   startSessionSchema,
   submitSurveySchema,
+  traceRequestSchema,
 } from '@utest/shared';
 import { db, ensureResearchUpgradeSchema } from '../db/index.js';
 import {
@@ -27,6 +29,10 @@ import {
 import { env } from '../config/env.js';
 import { dynamicCors, parseJsonOrTextBody } from '../middleware/dynamic-cors.js';
 import { completePickerSession } from '../services/picker-store.js';
+import { expireStudySessions } from '../services/dropoff-resolver.js';
+import { screenParticipant } from '../services/recruitment.js';
+import { missionConfigVersion, recordMissionTrace } from '../services/mission-trace.js';
+import { finishSessionTx, lockSession, needsStudySurvey } from '../services/session-management.js';
 import { apiError } from '../utils/api-error.js';
 
 export const publicRunnerRoutes = new Hono();
@@ -179,6 +185,10 @@ publicRunnerRoutes.get('/sessions/:sessionToken/status', async (c) => {
   if (session.status === 'completed') {
     return c.json({ resumable: false, reason: 'completed' });
   }
+  if (study.segmentQuota) {
+    const active = await db.transaction(tx => lockSession(tx, sessionToken));
+    if (active?.session.status !== 'in_progress') return c.json({ resumable: false, reason: 'inactive' });
+  }
 
   if (session.status !== 'in_progress' || study.status !== 'active') {
     return c.json({ resumable: false, reason: 'inactive' });
@@ -190,12 +200,7 @@ publicRunnerRoutes.get('/sessions/:sessionToken/status', async (c) => {
     .where(eq(missions.studyId, study.id))
     .orderBy(asc(missions.orderIndex));
 
-  const studyQuestions = await db
-    .select({ id: surveyQuestions.id })
-    .from(surveyQuestions)
-    .where(eq(surveyQuestions.studyId, study.id));
-
-  const needsSurvey = study.enableSus || studyQuestions.length > 0;
+  const needsSurvey = await needsStudySurvey(db, study);
   const appBase = env.APP_URL.replace(/\/$/, '');
   const idx = session.currentMissionIndex;
   const currentMission = studyMissions[idx];
@@ -240,6 +245,7 @@ publicRunnerRoutes.post('/sessions', async (c) => {
     shortCode,
     participantName,
     participantProfile,
+    inviteSource,
     viewportW,
     viewportH,
     previewToken,
@@ -338,9 +344,35 @@ publicRunnerRoutes.post('/sessions', async (c) => {
   const sessionToken = crypto.randomBytes(24).toString('hex');
   const userAgent = c.req.header('User-Agent') || '';
 
-  const createdSession = await db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT id FROM studies WHERE id = ${study.id} FOR UPDATE`);
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(studies).where(eq(studies.id, study.id)).for('update');
+    if (current?.status !== 'active') {
+      return apiError(c, 403, 'STUDY_NOT_ACTIVE', 'Studi ini sedang tidak aktif.');
+    }
+    const eligibility = screenParticipant(current.profileFields, current.screeningRules, participantProfile);
+    if (eligibility === 'invalid') {
+      return apiError(c, 400, 'VALIDATION_ERROR', 'Lengkapi jawaban penyaring peserta.');
+    }
+    if (eligibility === 'ineligible') {
+      return apiError(c, 403, 'SCREENED_OUT', 'Terima kasih. Studi ini memerlukan profil peserta yang berbeda.');
+    }
 
+    let quotaSegment: string | null = null;
+    if (current.segmentQuota) {
+      const { fieldId, limits } = current.segmentQuota;
+      quotaSegment = participantProfile[fieldId] ?? null;
+      if (!quotaSegment || !Object.hasOwn(limits, quotaSegment)) {
+        return apiError(c, 400, 'VALIDATION_ERROR', 'Pilih profil segmen yang valid.');
+      }
+      await expireStudySessions(tx, study.id);
+      const occupied = await tx.$count(sessions, and(
+        eq(sessions.studyId, study.id), eq(sessions.isPreview, false),
+        eq(sessions.quotaSegment, quotaSegment), inArray(sessions.status, ['in_progress', 'completed']),
+      ));
+      if (occupied >= limits[quotaSegment]) {
+        return apiError(c, 403, 'SEGMENT_FULL', 'Kuota segmen ini sedang penuh.');
+      }
+    }
     const [maxRow] = await tx
       .select({
         maxSeq: sql<number>`COALESCE(MAX(${sessions.participantSeq}), 0)`,
@@ -358,6 +390,8 @@ publicRunnerRoutes.post('/sessions', async (c) => {
         participantSeq: nextSeq,
         participantName: participantName.trim(),
         participantProfile,
+        inviteSource: normalizeInviteSource(inviteSource),
+        quotaSegment,
         sessionToken,
         status: 'in_progress',
         currentMissionIndex: 0,
@@ -375,17 +409,10 @@ publicRunnerRoutes.post('/sessions', async (c) => {
       status: 'in_progress',
     });
 
-    return inserted;
+    return c.json({
+      sessionToken: inserted.sessionToken, isPreview: false, redirectUrl: buildRedirect(inserted.sessionToken, false),
+    }, 201);
   });
-
-  return c.json(
-    {
-      sessionToken: createdSession.sessionToken,
-      isPreview: false,
-      redirectUrl: buildRedirect(createdSession.sessionToken, false),
-    },
-    201,
-  );
 });
 
 publicRunnerRoutes.get('/runner/config', async (c) => {
@@ -413,13 +440,8 @@ publicRunnerRoutes.get('/runner/config', async (c) => {
     .where(eq(missions.studyId, study.id))
     .orderBy(asc(missions.orderIndex));
 
-  const studyQuestions = await db
-    .select({ id: surveyQuestions.id })
-    .from(surveyQuestions)
-    .where(eq(surveyQuestions.studyId, study.id));
-
   const appBase = env.APP_URL.replace(/\/$/, '');
-  const needsSurvey = study.enableSus || studyQuestions.length > 0;
+  const needsSurvey = await needsStudySurvey(db, study);
   const returnPath = needsSurvey
     ? `/t/${study.shortCode}/survey?sessionToken=${encodeURIComponent(session.sessionToken)}${session.isPreview ? '&preview=1' : ''}`
     : `/t/${study.shortCode}/thanks`;
@@ -469,10 +491,40 @@ publicRunnerRoutes.get('/runner/config', async (c) => {
     missions: studyMissions.map((m) => ({
       ...m,
       guardrailConfig: normalizeGuardrailConfig(m.guardrailConfig),
+      configVersion: missionConfigVersion(study.baseUrl, m),
     })),
     usedHint,
     hintSource,
     returnUrl: `${appBase}${returnPath}`,
+  });
+});
+
+publicRunnerRoutes.post('/sessions/mission-trace', async c => {
+  const parsed = traceRequestSchema.safeParse(await parseJsonOrTextBody(c));
+  if (!parsed.success) return apiError(c, 400, 'VALIDATION_ERROR', 'Jejak tugas tidak valid.');
+  const { sessionToken, trace } = parsed.data;
+  return db.transaction(async tx => {
+    const locked = await lockSession(tx, sessionToken);
+    if (!locked || locked.study.targetType !== 'web') {
+      return apiError(c, 404, 'NOT_FOUND', 'Sesi web tidak ditemukan.');
+    }
+    const { session, study } = locked;
+    const [mission] = await tx.select().from(missions)
+      .where(and(eq(missions.id, trace.missionId), eq(missions.studyId, study.id)));
+    if (!mission || (session.isPreview && !session.previewMissionVersions?.[mission.id])) {
+      return apiError(c, 404, 'NOT_FOUND', 'Tugas tidak tersedia dalam sesi.');
+    }
+    if (!session.isPreview && trace.outcome) {
+      return apiError(c, 400, 'VALIDATION_ERROR', 'Simpan outcome bersama hasil tugas.');
+    }
+    const outcome = await recordMissionTrace(tx, session, study.baseUrl, mission, trace);
+    if (outcome === 'stale') return apiError(c, 409, 'CONFLICT', 'Pengaturan tugas sudah berubah.');
+    if (outcome === 'invalid') return apiError(c, 400, 'VALIDATION_ERROR', 'Langkah tugas tidak valid.');
+    if (outcome === 'unavailable') return apiError(c, 404, 'NOT_FOUND', 'Percobaan tugas tidak tersedia.');
+    if (!session.isPreview && session.status === 'in_progress') {
+      await tx.update(sessions).set({ lastActivityAt: new Date() }).where(eq(sessions.id, session.id));
+    }
+    return c.json({ ok: true });
   });
 });
 
@@ -484,39 +536,27 @@ publicRunnerRoutes.post('/sessions/mission-hint', async (c) => {
   }
 
   const { sessionToken, missionId, source, timestampMs } = parsed.data;
-  const [session] = await db
-    .select()
-    .from(sessions)
-    .where(eq(sessions.sessionToken, sessionToken));
-  if (!session) {
-    return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
-  }
+  return db.transaction(async tx => {
+    const locked = await lockSession(tx, sessionToken);
+    if (!locked) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+    const { session } = locked;
+    if (session.isPreview) return c.json({ ok: true });
 
-  if (session.isPreview) {
-    return c.json({ ok: true });
-  }
-
-  const hintDate = new Date(timestampMs || Date.now());
-  await db
-    .update(missionResults)
-    .set({
+    if (session.status === 'abandoned') return apiError(c, 409, 'CONFLICT', 'Sesi sudah berakhir.');
+    const hintDate = new Date(timestampMs ?? Date.now());
+    const [updated] = await tx.update(missionResults).set({
       usedHint: true,
-      hintUsedAt: sql`COALESCE(${missionResults.hintUsedAt}, ${hintDate})`,
-      hintSource: sql`CASE WHEN ${missionResults.hintSource} = 'none' THEN ${source}::hint_source ELSE ${missionResults.hintSource} END`,
-    })
-    .where(
-      and(
-        eq(missionResults.sessionId, session.id),
-        eq(missionResults.missionId, missionId),
-      ),
-    );
-
-  await db
-    .update(sessions)
-    .set({ lastActivityAt: new Date() })
-    .where(eq(sessions.id, session.id));
-
-  return c.json({ ok: true });
+      hintUsedAt: sql`LEAST(${missionResults.hintUsedAt}, ${hintDate.toISOString()}::timestamptz)`,
+      hintSource: sql`CASE WHEN ${missionResults.hintUsedAt} IS NULL
+        OR ${missionResults.hintUsedAt} > ${hintDate.toISOString()}::timestamptz
+        THEN ${source}::hint_source ELSE ${missionResults.hintSource} END`,
+    }).where(and(
+      eq(missionResults.sessionId, session.id), eq(missionResults.missionId, missionId),
+    )).returning({ id: missionResults.id });
+    if (!updated) return apiError(c, 404, 'NOT_FOUND', 'Percobaan tugas tidak ditemukan.');
+    await tx.update(sessions).set({ lastActivityAt: new Date() }).where(eq(sessions.id, session.id));
+    return c.json({ ok: true });
+  });
 });
 
 publicRunnerRoutes.post('/sessions/pin-note', async (c) => {
@@ -527,71 +567,66 @@ publicRunnerRoutes.post('/sessions/pin-note', async (c) => {
   }
 
   const { sessionToken, missionId, note, chip, pageUrl, timestampMs } = parsed.data;
-  const [session] = await db
-    .select()
-    .from(sessions)
-    .where(eq(sessions.sessionToken, sessionToken));
-  if (!session) {
-    return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
-  }
-
-  if (session.isPreview) {
-    return c.json({ ok: true, isPreview: true });
-  }
-
   await ensureResearchUpgradeSchema();
+  return db.transaction(async tx => {
+    const locked = await lockSession(tx, sessionToken);
+    if (!locked) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+    const { session } = locked;
+    if (session.isPreview) return c.json({ ok: true, isPreview: true });
+    if (session.status === 'abandoned') return apiError(c, 409, 'CONFLICT', 'Sesi sudah berakhir.');
 
-  const [countRow] = await db
-    .select({ count: sql<number>`COUNT(*)::int` })
-    .from(replayNotes)
-    .where(
-      and(
-        eq(replayNotes.sessionId, session.id),
-        sql`${replayNotes.tag} LIKE ${`${PARTICIPANT_PIN_TAG_PREFIX}%`}`,
-      ),
-    );
-  if (Number(countRow?.count ?? 0) >= 30) {
-    return apiError(c, 429, 'RATE_LIMITED', 'Batas penanda momen per sesi tercapai.');
-  }
+    const [countRow] = await tx
+      .select({ count: sql<number>`COUNT(*)::int` })
+      .from(replayNotes)
+      .where(
+        and(
+          eq(replayNotes.sessionId, session.id),
+          sql`${replayNotes.tag} LIKE ${`${PARTICIPANT_PIN_TAG_PREFIX}%`}`,
+        ),
+      );
+    if (Number(countRow?.count ?? 0) >= 30) {
+      return apiError(c, 429, 'RATE_LIMITED', 'Batas penanda momen per sesi tercapai.');
+    }
 
-  let validMissionId: string | null = null;
-  if (missionId) {
-    const [m] = await db
-      .select({ id: missions.id })
-      .from(missions)
-      .where(and(eq(missions.id, missionId), eq(missions.studyId, session.studyId)));
-    if (m) validMissionId = m.id;
-  }
+    let validMissionId: string | null = null;
+    if (missionId) {
+      const [m] = await tx
+        .select({ id: missions.id })
+        .from(missions)
+        .where(and(eq(missions.id, missionId), eq(missions.studyId, session.studyId)));
+      if (m) validMissionId = m.id;
+    }
 
-  const tag = chip
-    ? `${PARTICIPANT_PIN_TAG_PREFIX}: ${chip}`.slice(0, 64)
-    : PARTICIPANT_PIN_TAG_PREFIX;
+    const tag = chip
+      ? `${PARTICIPANT_PIN_TAG_PREFIX}: ${chip}`.slice(0, 64)
+      : PARTICIPANT_PIN_TAG_PREFIX;
 
-  const cleanPageUrl = pageUrl.trim();
-  const fullNote =
-    cleanPageUrl && !note.includes(cleanPageUrl)
-      ? `${note} (${cleanPageUrl})`.slice(0, 2000)
-      : note.slice(0, 2000);
+    const cleanPageUrl = pageUrl.trim();
+    const fullNote =
+      cleanPageUrl && !note.includes(cleanPageUrl)
+        ? `${note} (${cleanPageUrl})`.slice(0, 2000)
+        : note.slice(0, 2000);
 
-  const [inserted] = await db
-    .insert(replayNotes)
-    .values({
-      studyId: session.studyId,
-      sessionId: session.id,
-      missionId: validMissionId,
-      issueId: null,
-      timestampMs: timestampMs || Date.now(),
-      note: fullNote,
-      tag,
-    })
-    .returning({ id: replayNotes.id });
+    const [inserted] = await tx
+      .insert(replayNotes)
+      .values({
+        studyId: session.studyId,
+        sessionId: session.id,
+        missionId: validMissionId,
+        issueId: null,
+        timestampMs: timestampMs || Date.now(),
+        note: fullNote,
+        tag,
+      })
+      .returning({ id: replayNotes.id });
 
-  await db
-    .update(sessions)
-    .set({ lastActivityAt: new Date() })
-    .where(eq(sessions.id, session.id));
+    await tx
+      .update(sessions)
+      .set({ lastActivityAt: new Date() })
+      .where(eq(sessions.id, session.id));
 
-  return c.json({ ok: true, noteId: inserted.id }, 201);
+    return c.json({ ok: true, noteId: inserted.id }, 201);
+  });
 });
 
 publicRunnerRoutes.post('/sessions/mission-state', async (c) => {
@@ -601,137 +636,92 @@ publicRunnerRoutes.post('/sessions/mission-state', async (c) => {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Payload mission-state tidak valid.');
   }
 
-  const d = parsed.data;
-  const [session] = await db
-    .select()
-    .from(sessions)
-    .where(eq(sessions.sessionToken, d.sessionToken));
-  if (!session) {
-    return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
-  }
+  const { sessionToken, missionId, hintUsedAtMs, usedHint, hintSource, trace, ...fields } = parsed.data;
+  return db.transaction(async tx => {
+    const locked = await lockSession(tx, sessionToken);
+    if (!locked) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+    const { session, study } = locked;
+    if (session.isPreview) return c.json({ ok: true });
 
-  if (session.isPreview) {
-    return c.json({ ok: true });
-  }
+    const [result] = await tx.select().from(missionResults).where(and(
+      eq(missionResults.sessionId, session.id), eq(missionResults.missionId, missionId),
+    ));
+    if (!result) return apiError(c, 404, 'NOT_FOUND', 'Percobaan tugas tidak ditemukan.');
+    if (result.status !== 'in_progress') {
+      const matches = Object.entries(fields).every(([key, value]) =>
+        JSON.stringify(result[key as keyof typeof result]) === JSON.stringify(value),
+      );
+      return matches
+        ? c.json({ ok: true })
+        : apiError(c, 409, 'CONFLICT', 'Hasil tugas sudah tercatat.');
+    }
+    const studyMissions = await tx.select().from(missions)
+      .where(eq(missions.studyId, study.id)).orderBy(asc(missions.orderIndex));
+    if (session.status !== 'in_progress' || studyMissions[session.currentMissionIndex]?.id !== missionId) {
+      return apiError(c, 409, 'CONFLICT', 'Tugas ini sedang tidak aktif.');
+    }
 
-  const now = new Date();
-  await db
-    .update(missionResults)
-    .set({
-      status: d.status,
-      endedAt: now,
-      durationMs: d.durationMs,
-      clickCount: d.clickCount,
-      wrongClickCount: d.wrongClickCount,
-      offPathCount: d.offPathCount,
-      rageClickCount: d.rageClickCount,
-      deadClickCount: d.deadClickCount,
-      usedHint: d.usedHint,
-      hintSource: d.usedHint ? d.hintSource : 'none',
-      hintUsedAt: d.hintUsedAtMs ? new Date(d.hintUsedAtMs) : undefined,
-      seqScore: d.seqScore,
-      feedbackText: d.feedbackText,
-      feedbackTags: d.feedbackTags,
-    })
-    .where(
-      and(
-        eq(missionResults.sessionId, session.id),
-        eq(missionResults.missionId, d.missionId),
-      ),
+    const now = new Date();
+    const incomingHint = usedHint ? new Date(hintUsedAtMs ?? now.getTime()) : null;
+    const keepSavedHint = result.usedHint && (
+      !incomingHint || (result.hintUsedAt !== null && result.hintUsedAt <= incomingHint)
     );
+    await tx.update(missionResults).set({
+      ...fields,
+      endedAt: now,
+      usedHint: result.usedHint || usedHint,
+      hintSource: keepSavedHint ? result.hintSource : usedHint ? hintSource : 'none',
+      hintUsedAt: keepSavedHint ? result.hintUsedAt : incomingHint,
+    }).where(eq(missionResults.id, result.id));
 
-  const studyMissions = await db
-    .select()
-    .from(missions)
-    .where(eq(missions.studyId, session.studyId))
-    .orderBy(asc(missions.orderIndex));
+    if (trace?.outcome === fields.status && study.targetType === 'web') {
+      await recordMissionTrace(tx, session, study.baseUrl, studyMissions[session.currentMissionIndex], trace);
+    }
 
-  const nextIndex = session.currentMissionIndex + 1;
-  await db
-    .update(sessions)
-    .set({ currentMissionIndex: nextIndex, lastActivityAt: now })
-    .where(eq(sessions.id, session.id));
+    const nextIndex = session.currentMissionIndex + 1;
+    await tx.update(sessions).set({ currentMissionIndex: nextIndex, lastActivityAt: now })
+      .where(eq(sessions.id, session.id));
 
-  const nextMission = studyMissions[nextIndex];
-  if (nextMission) {
-    await db
-      .insert(missionResults)
-      .values({
-        sessionId: session.id,
-        missionId: nextMission.id,
-        status: 'in_progress',
-      })
-      .onConflictDoNothing();
-  }
-
-  return c.json({ ok: true });
+    const nextMission = studyMissions[nextIndex];
+    if (nextMission) {
+      await tx.insert(missionResults).values({ sessionId: session.id, missionId: nextMission.id })
+        .onConflictDoNothing();
+    } else if (!await needsStudySurvey(tx, study)) {
+      await finishSessionTx(tx, session.id, study, now);
+    }
+    return c.json({ ok: true });
+  });
 });
 
 publicRunnerRoutes.post('/sessions/:sessionToken/survey', async (c) => {
-  const { sessionToken } = c.req.param();
-  const body = await c.req.json().catch(() => null);
-  const parsed = submitSurveySchema.safeParse(body);
-  if (!parsed.success) {
-    return apiError(c, 400, 'VALIDATION_ERROR', 'Jawaban survei tidak valid.', {
-      issues: parsed.error.flatten(),
-    });
-  }
+  const parsed = submitSurveySchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return apiError(c, 400, 'VALIDATION_ERROR', 'Jawaban survei tidak valid.');
 
-  const [session] = await db
-    .select()
-    .from(sessions)
-    .where(eq(sessions.sessionToken, sessionToken));
-  if (!session) {
-    return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
-  }
+  return db.transaction(async tx => {
+    const locked = await lockSession(tx, c.req.param('sessionToken'));
+    if (!locked) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+    const { session, study } = locked;
+    if (session.isPreview) return c.json({ ok: true, isPreview: true });
+    if (session.status === 'completed') return c.json({ ok: true, susScore: session.susScore });
 
-  if (session.isPreview) {
-    return c.json({ ok: true, isPreview: true });
-  }
-
-  const [study] = await db.select().from(studies).where(eq(studies.id, session.studyId));
-  if (!study) {
-    return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
-  }
-
-  let susScore: number | null = null;
-  if (study.enableSus && parsed.data.susAnswers) {
-    const breakdown = calculateSusBreakdown(parsed.data.susAnswers);
-    susScore = breakdown.totalScore;
-  }
-
-  const now = new Date();
-  await db
-    .update(sessions)
-    .set({
-      susAnswers: parsed.data.susAnswers ?? null,
-      susScore,
-      status: 'completed',
-      completedAt: now,
-      lastActivityAt: now,
-    })
-    .where(eq(sessions.id, session.id));
-
-  for (const ans of parsed.data.customAnswers) {
-    await db
-      .insert(surveyAnswers)
-      .values({
-        sessionId: session.id,
-        questionId: ans.questionId,
-        answerValue: ans.answerValue,
-      })
-      .onConflictDoNothing();
-  }
-
-  if (study.maxRespondents !== null) {
-    const completedCount = await countCompletedNonPreview(study.id);
-    if (completedCount >= study.maxRespondents && study.status === 'active') {
-      await db
-        .update(studies)
-        .set({ status: 'closed', updatedAt: now })
-        .where(eq(studies.id, study.id));
+    const taskCount = await tx.$count(missions, eq(missions.studyId, study.id));
+    if (session.status !== 'in_progress' || session.currentMissionIndex < taskCount) {
+      return apiError(c, 409, 'CONFLICT', 'Survei ini sedang tidak aktif.');
     }
-  }
-
-  return c.json({ ok: true, susScore });
+    const questions = await tx.select({ id: surveyQuestions.id }).from(surveyQuestions)
+      .where(eq(surveyQuestions.studyId, study.id));
+    const questionIds = new Set(questions.map(q => q.id));
+    const { susAnswers, customAnswers } = parsed.data;
+    if (customAnswers.some(answer => !questionIds.has(answer.questionId))) {
+      return apiError(c, 400, 'VALIDATION_ERROR', 'Pertanyaan tidak tersedia dalam studi ini.');
+    }
+    const susScore = study.enableSus && susAnswers ? calculateSusBreakdown(susAnswers).totalScore : null;
+    await tx.update(sessions).set({ susAnswers: susAnswers ?? null, susScore }).where(eq(sessions.id, session.id));
+    if (customAnswers.length > 0) {
+      await tx.insert(surveyAnswers).values(customAnswers.map(answer => ({ ...answer, sessionId: session.id })))
+        .onConflictDoNothing();
+    }
+    await finishSessionTx(tx, session.id, study, new Date());
+    return c.json({ ok: true, susScore });
+  });
 });

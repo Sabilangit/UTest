@@ -522,3 +522,19 @@ export const surveyAnswers = pgTable(
 3. **Auto-Close Kuota Responden:** Saat sesi non-preview selesai (`status = 'completed'`), cek `studies.maxRespondents`. Jika tercapai, update `studies.status = 'closed'`.
 4. **Idempotensi Pencatatan Petunjuk (`usedHint` & `hintSource`):** Simpan sumber dan waktu **pertama kali** petunjuk terbuka (`used_hint = true`, `hint_used_at = COALESCE(hint_used_at, $ts)`, `hint_source = CASE WHEN hint_source = 'none' THEN $source ELSE hint_source END`).
 5. **Penomoran `participantSeq`:** Hanya diberikan untuk `isPreview === false` dengan `COALESCE(MAX(participant_seq), 0) + 1` dalam transaksi singkat dengan retry pada konflik unik.
+
+## Jejak checkpoint (0004)
+
+`sessions.preview_mission_versions` menyimpan versi konfigurasi tiap tugas yang ditargetkan saat preview dibuat. `mission_traces` menyimpan snapshot progres JSONB, berkunci `(session_id, mission_id)`. Kedua foreign key menghapus jejak saat sesi atau tugas dihapus.
+
+## Hubungan uji ulang (0005)
+
+`study_retests` menyimpan studi tujuan, referensi studi awal, isu, pasangan tugas, versi skenario dan cutoff putaran awal. Pasangan `(source_study_id, request_id)` unik. Relasi hilang bersama tujuan dan referensi sumber yang dihapus berubah menjadi null.
+
+## Penyaring dan undangan (0006)
+
+`studies.screening_rules` menyimpan aturan profil dalam JSONB. `sessions.invite_source` mencatat `direct`, `whatsapp` atau `qr`. Sesi sebelum migrasi dan preview memakai nilai null.
+
+## Reservasi segmen (0007)
+
+`studies.segment_quota` menyimpan field profil dan batas tiap opsi. `sessions.quota_segment` menyimpan opsi saat peserta diterima. Sesi aktif dan selesai memakai slot. Sesi yang ditinggalkan dan preview dikecualikan.

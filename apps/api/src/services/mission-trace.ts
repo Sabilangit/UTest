@@ -1,0 +1,97 @@
+import { createHash } from 'node:crypto';
+import { and, desc, eq, sql } from 'drizzle-orm';
+import { normalizeGuardrailConfig, type MissionTrace } from '@utest/shared';
+import { db } from '../db/index.js';
+import { missions, missionResults, missionTraces, sessions } from '../db/schema.js';
+
+export function missionConfigVersion(baseUrl: string, mission: typeof missions.$inferSelect): string {
+  const { startUrl, successType, successValue, instruction, contextText, hintText } = mission;
+  const guard = normalizeGuardrailConfig(mission.guardrailConfig);
+  const keys = new Set<string>();
+  const fields = { baseUrl, startUrl, successType, successValue, instruction, contextText, hintText, guard };
+  JSON.stringify(fields, (key, value) => { keys.add(key); return value; });
+  return createHash('sha256').update(JSON.stringify(fields, [...keys].sort())).digest('hex');
+}
+
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export async function writeMissionTrace(tx: Transaction, sessionId: string, trace: MissionTrace) {
+  await tx.insert(missionTraces).values({ sessionId, missionId: trace.missionId, trace }).onConflictDoUpdate({
+    target: [missionTraces.sessionId, missionTraces.missionId],
+    set: { trace },
+    setWhere: sql`(${missionTraces.trace}->>'revision')::int < ${trace.revision}
+      OR ${missionTraces.trace}->>'configVersion' <> ${trace.configVersion}`,
+  });
+}
+
+export async function recordMissionTrace(
+  tx: Transaction,
+  session: typeof sessions.$inferSelect,
+  baseUrl: string,
+  mission: typeof missions.$inferSelect,
+  trace: MissionTrace,
+): Promise<'written' | 'stale' | 'invalid' | 'unavailable'> {
+  const config = normalizeGuardrailConfig(mission.guardrailConfig);
+  if (trace.missionId !== mission.id) return 'invalid';
+  if (trace.configVersion !== missionConfigVersion(baseUrl, mission)) return 'stale';
+  if (session.isPreview) {
+    if (session.previewMissionVersions?.[mission.id] !== trace.configVersion) return 'stale';
+  } else {
+    if (trace.previewPath !== undefined || config.checkpoints.length === 0) return 'invalid';
+    const [result] = await tx.select({ id: missionResults.id }).from(missionResults).where(and(
+      eq(missionResults.sessionId, session.id), eq(missionResults.missionId, mission.id),
+    ));
+    if (!result || session.status === 'abandoned') return 'unavailable';
+  }
+  const ids = new Set(config.checkpoints.map(step => step.id));
+  if (trace.reached.some(step => !ids.has(step.checkpointId))) return 'invalid';
+
+  let snapshot = trace;
+  if (!session.isPreview) {
+    const [existing] = await tx.select({ trace: missionTraces.trace }).from(missionTraces)
+      .where(and(eq(missionTraces.missionId, mission.id), eq(missionTraces.sessionId, session.id)));
+    const prior = existing?.trace;
+    if (prior?.configVersion === trace.configVersion) {
+      if (prior.revision >= trace.revision || (prior.outcome && !trace.outcome)) return 'written';
+      const reached = new Map(trace.reached.map(step => [step.checkpointId, step]));
+      for (const step of prior.reached) {
+        const newer = reached.get(step.checkpointId);
+        if (!newer || step.timestampMs <= newer.timestampMs) reached.set(step.checkpointId, step);
+      }
+      snapshot = {
+        ...trace,
+        runnerReadyAtMs: Math.min(prior.runnerReadyAtMs, trace.runnerReadyAtMs),
+        reached: [...reached.values()].sort((a, b) => a.timestampMs - b.timestampMs),
+      };
+    }
+  }
+  await writeMissionTrace(tx, session.id, snapshot);
+  return 'written';
+}
+
+export async function getPreflight(studyId: string, baseUrl: string, studyMissions: (typeof missions.$inferSelect)[]) {
+  const previewRuns = await db.select({
+    id: sessions.id, versions: sessions.previewMissionVersions, startedAt: sessions.startedAt,
+  }).from(sessions).where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, true)))
+    .orderBy(desc(sessions.startedAt), desc(sessions.id));
+  return Promise.all(studyMissions.map(async mission => {
+    const run = previewRuns.find(item => item.versions?.[mission.id]);
+    const [record] = run ? await db.select({ trace: missionTraces.trace }).from(missionTraces)
+      .where(and(eq(missionTraces.sessionId, run.id), eq(missionTraces.missionId, mission.id))) : [];
+    const trace = record?.trace;
+    const version = missionConfigVersion(baseUrl, mission);
+    const reachedIds = trace?.reached.map(step => step.checkpointId) ?? [];
+    const config = normalizeGuardrailConfig(mission.guardrailConfig);
+    const requiredReached = !config.checkpointEnforce || config.checkpoints.every(
+      step => step.required === false || reachedIds.includes(step.id),
+    );
+    const state = run && run.versions?.[mission.id] !== version ? 'stale'
+      : !trace ? 'untested'
+      : trace.outcome === 'success' && requiredReached ? 'passed'
+      : trace.outcome || trace.reached.length > 0 ? 'incomplete' : 'ready';
+    return {
+      missionId: mission.id, state, reachedIds, manual: mission.successType === 'manual',
+      previewPath: trace?.previewPath, lastCheckedAt: trace?.endedAtMs ?? trace?.runnerReadyAtMs ?? null,
+    };
+  }));
+}

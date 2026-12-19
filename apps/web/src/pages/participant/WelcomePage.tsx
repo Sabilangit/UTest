@@ -1,3 +1,4 @@
+import { normalizeInviteSource } from '@utest/shared';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -68,6 +69,7 @@ export function WelcomePage() {
   const { shortCode = '' } = useParams();
   const [searchParams] = useSearchParams();
   const previewToken = searchParams.get('previewToken') || undefined;
+  const inviteSource = normalizeInviteSource(searchParams.get('src'));
 
   const [participantName, setParticipantName] = useState('');
   const [profile, setProfile] = useState<Record<string, string>>({});
@@ -196,6 +198,7 @@ export function WelcomePage() {
             shortCode,
             participantName,
             participantProfile: profile,
+            inviteSource,
             viewportW: window.innerWidth,
             viewportH: window.innerHeight,
             previewToken,

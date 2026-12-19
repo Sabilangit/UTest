@@ -1,3 +1,4 @@
+import { inviteUrl } from '@utest/shared';
 import { useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2, Copy, MessageSquare, Share2 } from 'lucide-react';
 import type { StudyStatus } from '@utest/shared';
@@ -114,7 +115,7 @@ export function SharePublishStepSection({
             variant="secondary"
             size="sm"
             onClick={async () => {
-              await navigator.clipboard.writeText(shareUrl);
+              await navigator.clipboard.writeText(inviteUrl(shareUrl, 'direct'));
               setCopied(true);
               window.setTimeout(() => setCopied(false), 1800);
               onToast('Link studi disalin');
@@ -140,7 +141,7 @@ export function SharePublishStepSection({
             className="py-2"
             onClick={async () => {
               const estMinutes = Math.max(3, missionCount * 2);
-              const msg = `Halo! Mohon bantuannya untuk mengikuti uji coba ${waTargetLabel} "${studyTitle}" (~${estMinutes} menit).\n\nSilakan buka tautan berikut:\n${shareUrl}\n\nTerima kasih!`;
+              const msg = `Halo! Mohon bantuannya untuk mengikuti uji coba ${waTargetLabel} "${studyTitle}" (~${estMinutes} menit).\n\nSilakan buka tautan berikut:\n${inviteUrl(shareUrl, 'whatsapp')}\n\nTerima kasih!`;
               await navigator.clipboard.writeText(msg);
               onToast('Undangan WhatsApp disalin');
             }}

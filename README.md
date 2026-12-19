@@ -112,6 +112,7 @@ Untuk deployment, [Dockerfile](Dockerfile) membangun web, API, dan SDK dalam sat
 
 ## Dokumentasi teknis
 
+- [Modul Praktik UTest](docs/panduan-pengguna/README.md) — panduan untuk peneliti dan peserta, dari rancangan studi sampai membaca hasil.
 - [Arsitektur dan deployment](docs/02-ARCHITECTURE.md)
 - [Skema database](docs/03-DATABASE-SCHEMA.md)
 - [Kontrak REST API](docs/04-API-CONTRACT.md)

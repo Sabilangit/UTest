@@ -76,3 +76,7 @@ Berjalan terkoordinasi dengan `ClickTracker`, `RouteWatcher`, dan `MissionBar` s
 * **Dead Click:** Klik di luar elemen interaktif (`a, button, input, select, textarea, label, summary, details, [role="button"], [role="link"], ...`, `cursor: pointer`, `html`/`body`) dan bukan klik yang dicegat *Strict Guard*.
 * **`rrweb`:** `blockSelector: '#utest-root'`, `maskInputOptions: { password: true }`, `maskTextSelector: '[data-utest-mask]'`, chunk gzip tiap 5 detik / 50 event, berhenti bila > 30 menit / 5 MB / `isPreview`.
 * **`sendBeacon`:** Flush sisa antrean klik pada `visibilitychange` (`hidden`) & `pagehide` (`Content-Type: text/plain`).
+
+## Bukti preview web
+
+Runner melaporkan kesiapan, path terakhir, pencapaian checkpoint dan outcome ke endpoint jejak. Snapshot mempunyai revisi per sesi dan tugas, disimpan saat reload dan dikirim kembali saat jaringan pulih atau dokumen ditutup. Path mengabaikan query dan fragmen. Matcher input hanya menghasilkan ID checkpoint dan waktu, sehingga isi input tidak masuk snapshot.

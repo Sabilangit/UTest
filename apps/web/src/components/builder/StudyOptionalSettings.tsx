@@ -24,6 +24,15 @@ export function StudyOptionalSettings({
 }: StudyOptionalSettingsProps) {
   const uid = useId();
   const parsedTy = parseThankYouMessage(studyDraft.thankYouMessage);
+  const rules = studyDraft.screeningRules ?? [];
+  const eligibleFields = studyDraft.profileFields.filter(field =>
+    field.required && field.fieldType === 'select' && field.options?.length,
+  );
+
+  const quota = studyDraft.segmentQuota;
+  const quotaField = eligibleFields.find(field => field.id === quota?.fieldId);
+  const quotaOptions = rules.find(rule => rule.fieldId === quotaField?.id)?.acceptedValues ?? quotaField?.options ?? [];
+  const quotaSum = quotaOptions.reduce((sum, value) => sum + (quota?.limits[value] ?? 0), 0);
 
   return (
     <>
@@ -102,6 +111,13 @@ export function StudyOptionalSettings({
               >
                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
+              <label className="flex items-center gap-2 text-xs sm:col-span-12">
+                <input type="checkbox" checked={field.required} onChange={event => onUpdateField(
+                  'profileFields', studyDraft.profileFields.map(item => item.id === field.id
+                    ? { ...item, required: event.target.checked } : item),
+                )} />
+                Wajib diisi
+              </label>
             </div>
           ))}
           {studyDraft.profileFields.length < 5 && (
@@ -111,6 +127,70 @@ export function StudyOptionalSettings({
             </Button>
           )}
         </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection title="Penyaring Peserta" badge={rules.length ? 'Aktif' : 'Opsional'}>
+        <div className="space-y-3 text-sm">
+          {eligibleFields.length === 0 && <p className="text-xs text-ios-secondary">Tambahkan profil pilihan yang wajib diisi.</p>}
+          {eligibleFields.map(field => {
+            const selected = rules.find(rule => rule.fieldId === field.id)?.acceptedValues ?? [];
+            return <fieldset key={field.id} className="space-y-2 rounded-lg border border-ios-sep p-3">
+              <legend className="px-1 font-medium">{field.label || 'Pilihan'}</legend>
+              {field.options?.map(option => <label key={option} className="flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={selected.includes(option)} onChange={event => {
+                  const acceptedValues = event.target.checked ? [...selected, option]
+                    : selected.filter(value => value !== option);
+                  const others = rules.filter(rule => rule.fieldId !== field.id);
+                  onUpdateField('screeningRules', acceptedValues.length
+                    ? [...others, { fieldId: field.id, acceptedValues }] : others);
+                }} />
+                Terima {option}
+              </label>)}
+            </fieldset>;
+          })}
+          {rules.filter(rule => !eligibleFields.find(field => field.id === rule.fieldId &&
+            rule.acceptedValues.every(option => field.options?.includes(option)))).map(rule => (
+            <div key={rule.fieldId} className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs">Opsi penyaring berubah.</p>
+              <Button size="sm" variant="secondary" onClick={() => onUpdateField('screeningRules',
+                rules.filter(item => item.fieldId !== rule.fieldId))}>Hapus aturan</Button>
+            </div>
+          ))}
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection title="Kuota Segmen" badge={quota ? 'Aktif' : 'Opsional'}>
+        <fieldset disabled={studyDraft.status !== 'draft'} className="space-y-2 text-sm">
+          <label className="block space-y-1">
+            Profil segmen
+            <Select value={quota?.fieldId ?? ''} onChange={event => {
+              const field = eligibleFields.find(item => item.id === event.target.value);
+              const options = rules.find(rule => rule.fieldId === field?.id)?.acceptedValues ?? field?.options ?? [];
+              onUpdateField('segmentQuota', field ? {
+                fieldId: field.id, limits: Object.fromEntries(options.map(option => [option, 1])),
+              } : null);
+            }}>
+              <option value="">Tanpa kuota</option>
+              {quota && !quotaField && <option value={quota.fieldId}>Profil perlu diperbaiki</option>}
+              {eligibleFields.map(field => <option key={field.id} value={field.id}>{field.label}</option>)}
+            </Select>
+          </label>
+          {quota && quotaOptions.map(option => (
+            <label key={option} className="flex items-center justify-between gap-3 text-xs">
+              <span>{option}</span>
+              <Input aria-label={`Kuota ${option}`} type="number" min={1} max={10000}
+                controlSize="sm" value={quota.limits[option] ?? ''} className="w-24 tabular-nums"
+                onChange={event => onUpdateField('segmentQuota', {
+                  ...quota, limits: Object.fromEntries(quotaOptions.map(value => [
+                    value, value === option ? Number(event.target.value) : quota.limits[value] ?? 1,
+                  ])),
+                })} />
+            </label>
+          ))}
+          {quota && <p className="text-xs text-ios-secondary tabular-nums">
+            Total kuota {quotaSum}{studyDraft.maxRespondents !== null ? ` · Batas studi ${studyDraft.maxRespondents}` : ''}
+          </p>}
+        </fieldset>
       </CollapsibleSection>
 
       <CollapsibleSection

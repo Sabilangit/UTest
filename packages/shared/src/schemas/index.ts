@@ -151,7 +151,19 @@ export const createStudySchema = z
     }
   });
 
+export const screeningRulesSchema = z.array(z.object({
+  fieldId: z.string().min(1).max(64),
+  acceptedValues: z.array(z.string().min(1).max(120)).min(1).max(100),
+})).max(5).refine(rules => new Set(rules.map(rule => rule.fieldId)).size === rules.length);
+
+export const segmentQuotaSchema = z.object({
+  fieldId: z.string().min(1).max(64),
+  limits: z.record(z.string().min(1).max(120), z.number().int().min(1).max(10000)),
+}).refine(quota => Object.keys(quota.limits).length > 0 && Object.keys(quota.limits).length <= 100);
+
 export const updateStudySchema = z.object({
+  screeningRules: screeningRulesSchema.optional(),
+  segmentQuota: segmentQuotaSchema.nullable().optional(),
   title: z.string().min(1).max(200).optional(),
   description: z.string().max(2000).optional(),
   baseUrl: z.string().url().optional(),
@@ -227,6 +239,7 @@ export const pickerSelectSchema = z.object({
 });
 
 export const startSessionSchema = z.object({
+  inviteSource: z.string().max(32).nullish(),
   shortCode: z.string().min(1).max(16),
   participantName: z.string().max(120).optional().default(''),
   participantProfile: z.record(z.string(), z.string()).optional().default({}),
@@ -259,7 +272,38 @@ export const missionHintSchema = z.object({
   triggerDetail: z.string().max(255).optional(),
 });
 
+const traceTimestampSchema = z.number().int().min(1).max(8_640_000_000_000_000);
+export const missionTraceFields = z.object({
+  missionId: z.string().uuid(),
+  configVersion: z.string().regex(/^[a-f0-9]{64}$/),
+  revision: z.number().int().min(1).max(2_147_483_647),
+  runnerReadyAtMs: traceTimestampSchema,
+  previewPath: z.string().max(512).regex(/^\/[^?#]*$/).optional(),
+  reached: z.array(z.object({
+    checkpointId: z.string().min(1).max(64),
+    timestampMs: traceTimestampSchema,
+  }).strict()).max(10),
+  outcome: z.enum(['success', 'give_up']).optional(),
+  endedAtMs: traceTimestampSchema.optional(),
+}).strict();
+
+export const missionTraceSchema = missionTraceFields.refine(
+  trace => Boolean(trace.outcome) === Boolean(trace.endedAtMs) &&
+    trace.reached.every(step => step.timestampMs >= trace.runnerReadyAtMs &&
+      (trace.endedAtMs === undefined || step.timestampMs <= trace.endedAtMs)) &&
+    (trace.endedAtMs === undefined || trace.endedAtMs >= trace.runnerReadyAtMs) &&
+    new Set(trace.reached.map(step => step.checkpointId)).size === trace.reached.length,
+  'Jejak langkah tidak valid.',
+);
+export type MissionTrace = z.infer<typeof missionTraceSchema>;
+
+export const traceRequestSchema = z.object({
+  sessionToken: z.string().min(1).max(64),
+  trace: missionTraceSchema,
+}).strict();
+
 export const missionStateSchema = z.object({
+  trace: missionTraceSchema.optional().catch(undefined),
   sessionToken: z.string().min(1).max(64),
   missionId: z.string().uuid(),
   status: z.enum(['success', 'give_up']),

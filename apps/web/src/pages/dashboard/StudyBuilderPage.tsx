@@ -45,7 +45,7 @@ import { CollapsibleSection } from '../../components/CollapsibleSection.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { GuardrailEditor } from '../../components/GuardrailEditor.js';
 import { MissionBarPreview } from '../../components/MissionBarPreview.js';
-import { PreFlightModal } from '../../components/PreFlightModal.js';
+import { PreFlightModal, TaskPreFlight } from '../../components/PreFlightModal.js';
 import { RichInstructionToolbar } from '../../components/RichInstructionToolbar.js';
 import { ShareKitModal } from '../../components/ShareKitModal.js';
 import { BuilderSkeleton } from '../../components/Skeletons.js';
@@ -344,6 +344,8 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
           welcomeMessage: draft.welcomeMessage,
           collectParticipantName: draft.collectParticipantName,
           profileFields: draft.profileFields,
+          screeningRules: draft.screeningRules,
+          segmentQuota: draft.segmentQuota,
           thankYouTitle: draft.thankYouTitle,
           thankYouMessage: draft.thankYouMessage,
           demoAccountEnabled: draft.demoAccountEnabled,
@@ -573,17 +575,18 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
     }
   };
 
-  const handleTestSingleMission = async () => {
-    if (!missionDraft) return;
+  const handleTestSingleMission = async (missionId = missionDraft?.id) => {
+    if (!missionId) return;
     try {
-      if (missionDirty) {
+      if (studyDirty && studyDraft) await saveStudyMutation.mutateAsync(studyDraft);
+      if (missionDirty && missionDraft) {
         await saveMissionMutation.mutateAsync(missionDraft);
       }
       const res = await apiFetch<{ welcomePreviewUrl: string; directTargetUrl?: string }>(
         `/api/studies/${studyId}/preview`,
         {
           method: 'POST',
-          body: JSON.stringify({ missionId: missionDraft.id }),
+          body: JSON.stringify({ missionId }),
         },
       );
       window.open(res.directTargetUrl || res.welcomePreviewUrl, '_blank', 'noopener');
@@ -1011,7 +1014,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={handleTestSingleMission}
+                            onClick={() => void handleTestSingleMission()}
                             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-xl border border-ios-sep bg-ios-surface text-violet-700 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-500/15 cursor-pointer"
                           >
                             <Play className="w-3 h-3" aria-hidden="true" />
@@ -1681,6 +1684,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
           );
 
           return (
+            <>
             <SharePublishStepSection
               heading="Kesiapan Studi"
               subtitle={`${studyDraft.missions.length} task • ${
@@ -1711,13 +1715,10 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                   actionLabel: 'Perbaiki',
                   onAction: () => setStep(1),
                 },
-                {
-                  label: 'Mode Preview sudah dicoba',
-                  ok: Boolean(studyDraft.previewRunAt),
-                  required: false,
-                },
               ]}
             />
+            <TaskPreFlight study={studyDraft} enabled onTestTask={id => void handleTestSingleMission(id)} />
+            </>
           );
         })()}
 
@@ -1752,6 +1753,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
         publishing={statusMutation.isPending}
         onClose={() => setPreFlightOpen(false)}
         onPublish={() => statusMutation.mutate('active')}
+        onTestTask={id => void handleTestSingleMission(id)}
       />
 
       <ShareKitModal

@@ -1,6 +1,8 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
+import { expireStudySessions, INACTIVITY_TIMEOUT_MS } from './dropoff-resolver.js';
+import { quotaTotal } from './recruitment.js';
 import { db } from '../db/index.js';
-import { sessions } from '../db/schema.js';
+import { sessions, studies, surveyQuestions } from '../db/schema.js';
 
 type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -104,4 +106,48 @@ export async function bulkDeleteSessionsAndRenumber(
 
     return { deletedCount: deleted.length };
   });
+}
+
+export async function lockSession(tx: DbTransaction, token: string) {
+  const [found] = await tx.select({ studyId: sessions.studyId }).from(sessions)
+    .where(eq(sessions.sessionToken, token));
+  if (!found) return null;
+  const [study] = await tx.select().from(studies).where(eq(studies.id, found.studyId)).for('update');
+  if (!study) return null;
+  const [session] = await tx.select().from(sessions).where(eq(sessions.sessionToken, token)).for('update');
+  if (!session) return null;
+  if (study.segmentQuota && !session.isPreview && session.status === 'in_progress' &&
+      session.lastActivityAt.getTime() < Date.now() - INACTIVITY_TIMEOUT_MS) {
+    await expireStudySessions(tx, study.id);
+    return { session: { ...session, status: 'abandoned' as const }, study };
+  }
+  return { session, study };
+}
+
+export async function needsStudySurvey(
+  connection: Pick<DbTransaction, '$count'>,
+  study: Pick<typeof studies.$inferSelect, 'id' | 'enableSus'>,
+): Promise<boolean> {
+  return study.enableSus || await connection.$count(surveyQuestions, eq(surveyQuestions.studyId, study.id)) > 0;
+}
+
+export async function finishSessionTx(
+  tx: DbTransaction,
+  sessionId: string,
+  study: typeof studies.$inferSelect,
+  now: Date,
+): Promise<void> {
+  const [finished] = await tx.update(sessions)
+    .set({ status: 'completed', completedAt: now, lastActivityAt: now })
+    .where(and(eq(sessions.id, sessionId), eq(sessions.status, 'in_progress'), eq(sessions.isPreview, false)))
+    .returning({ id: sessions.id });
+  const cap = study.segmentQuota ? quotaTotal(study.segmentQuota) : study.maxRespondents;
+  if (!finished || cap === null || study.status !== 'active') return;
+
+  const completed = await tx.$count(sessions, and(
+    eq(sessions.studyId, study.id), eq(sessions.status, 'completed'), eq(sessions.isPreview, false),
+  ));
+  if (completed >= cap) {
+    await tx.update(studies).set({ status: 'closed', updatedAt: now }).where(eq(studies.id, study.id));
+  }
 }

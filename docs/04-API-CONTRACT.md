@@ -128,3 +128,26 @@ Semua endpoint di bawah wajib `requireAuth` + cek kepemilikan + `resolveExpiredD
 | `GET` | `/api/studies/:studyId/sessions/:sessionId/replay` | Event `rrweb` lengkap + `missionMarkers` (`task_start`, `hint_opened`, `wrong_click`, `off_path`, `rage_click`, `task_end`) + `missionResults` |
 | `GET` | `/api/studies/:studyId/export.csv` | Unduh CSV (`?type=all\|profiles\|quantitative\|qualitative\|sus_raw\|sus_calc&missionId=optional`) |
 | `GET` | `/api/studies/:studyId/export.xlsx` | **Unduh Excel Multi-Sheet (`.xlsx`)** dengan rumus Excel aktif |
+
+## Verifikasi runtime tugas web
+
+- `GET /api/studies/:studyId/preflight` membutuhkan kepemilikan studi dan mengembalikan `{ missions: [{missionId, state, reachedIds, manual, previewPath?, lastCheckedAt}] }`. Status mengikuti percobaan preview terbaru yang menargetkan tugas.
+- `GET /api/public/runner/config` menyertakan `configVersion` pada setiap tugas web.
+- `POST /api/public/sessions/mission-trace` menerima `{ sessionToken, trace }`. Jejak memuat `missionId`, `configVersion`, `revision`, `runnerReadyAtMs`, `reached: [{checkpointId, timestampMs}]`, `outcome?`, `endedAtMs?`, dan `previewPath?`. Path hanya tersedia untuk preview. Waktu memakai epoch milidetik. Pengiriman ulang revisi yang sama aman.
+
+### Analisis checkpoint peserta
+
+- Endpoint jejak menerima progres sesi peserta web yang punya checkpoint. Outcome terminal ikut pada properti opsional `trace` di `POST /api/public/sessions/mission-state`.
+- `GET /api/studies/:studyId/missions/:missionId/checkpoints` mendukung segmentasi analitik yang sama, `checkpointId` untuk bukti dan `page` berbasis nol. Hasil menyertakan total terminal, jejak lengkap, parsial, tidak tersedia, dan aktif.
+
+### Uji ulang dari isu
+
+`POST /api/studies/:studyId/issues/:issueId/retests` menerima `{ missionId, requestId }`, keduanya UUID. Respons berisi `{ studyId, missionId }` dari draft turunan. Request ID yang sama mengembalikan draft sebelumnya. `GET /api/studies/:studyId/retest` memuat perbandingan pada studi turunan. `GET /api/studies/:studyId/issues` menyertakan tautan uji ulang.
+
+### Penyaring dan sumber undangan
+
+`PATCH /api/studies/:studyId` menerima `screeningRules: [{ fieldId, acceptedValues }]` untuk field pilihan wajib. Aturan bersifat privat. `POST /api/public/sessions` menerima `inviteSource` opsional dan mengembalikan `SCREENED_OUT` untuk profil yang tidak lolos. Analitik menyertakan jumlah mulai dan selesai per tautan.
+
+### Kuota segmen
+
+`PATCH /api/studies/:studyId` menerima `segmentQuota: { fieldId, limits } | null` untuk draft sebelum ada sesi peserta. Batas per opsi harus positif. Jika ada batas global, jumlah batas opsi harus sama dengannya. Saat reservasi segmen penuh, endpoint mulai sesi mengembalikan 403 `SEGMENT_FULL`. Reservasi aktif berakhir setelah 30 menit tanpa aktivitas. Ringkasan analitik menampilkan kapasitas seluruh studi.
