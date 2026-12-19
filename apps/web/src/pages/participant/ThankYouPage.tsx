@@ -43,7 +43,7 @@ export function ThankYouPage() {
         <ThemeToggleButton />
       </div>
 
-      <div className="w-full max-w-md bg-ios-surface border border-ios-sep rounded-2xl p-6 text-center space-y-4 shadow-[var(--ios-shadow-card)]">
+      <div className="w-full max-w-md bg-ios-surface border border-ios-sep rounded-lg p-6 text-center space-y-4 shadow-[var(--ios-shadow-card)]">
         <div className="flex justify-center">
           <UTestLogo />
         </div>

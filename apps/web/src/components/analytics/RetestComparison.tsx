@@ -44,7 +44,7 @@ export function RetestComparison({ studyId }: { studyId: string }) {
       `${round.devices.desktop} / ${round.devices.tablet} / ${round.devices.mobile}` },
   ];
   return (
-    <section className="space-y-3 rounded-xl border border-ios-sep bg-ios-surface p-4 text-sm">
+    <section className="space-y-3 rounded-lg border border-ios-sep bg-ios-surface shadow-[var(--ios-shadow-card)] p-5 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">Hasil uji ulang</h2>
         <Link to={`/studies/${report.sourceStudyId}/analytics?tab=issues`} className="text-xs underline">Studi awal</Link>

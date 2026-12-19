@@ -99,12 +99,12 @@ export function AppHeader({
             type="button"
             onClick={() => setPaletteOpen(true)}
             aria-label="Navigasi cepat"
-            className="ios-touch-target inline-flex items-center gap-2 px-2.5 py-1.5 text-xs text-ios-secondary rounded-xl bg-ios-fill hover:text-ios-ink transition-colors utest-pressable cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ios-primary"
+            className="ios-touch-target inline-flex items-center gap-2 px-2.5 py-1.5 text-xs text-ios-secondary rounded-md border border-ios-sep bg-ios-surface hover:border-ios-sep-strong hover:text-ios-ink transition-colors utest-pressable cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ios-primary"
           >
             <Search className="w-3.5 h-3.5 text-ios-secondary" aria-hidden="true" />
             <span className="hidden md:inline">Cari...</span>
-            <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[11px] font-mono bg-ios-surface border border-ios-sep rounded-md text-ios-secondary">
-              {isMac ? 'Cmd K' : 'Ctrl K'}
+            <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-ios-fill border border-ios-sep rounded text-ios-secondary">
+              {isMac ? '⌘K' : 'Ctrl K'}
             </kbd>
           </button>
 

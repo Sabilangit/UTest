@@ -21,7 +21,7 @@ export function CollapsibleSection({
   const panelId = useId();
 
   return (
-    <div className="bg-ios-surface border border-ios-sep rounded-2xl overflow-hidden shadow-[var(--ios-shadow-card)]">
+    <div className="bg-ios-surface border border-ios-sep rounded-lg overflow-hidden shadow-[var(--ios-shadow-card)]">
       <button
         id={triggerId}
         type="button"

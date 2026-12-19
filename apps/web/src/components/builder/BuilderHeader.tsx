@@ -49,7 +49,7 @@ export function BuilderHeader({
           <Link
             to="/studies"
             aria-label="Kembali ke daftar studi"
-            className="ios-touch-target p-1.5 rounded-xl border border-ios-sep text-ios-secondary hover:text-ios-ink hover:bg-ios-fill-secondary shrink-0"
+            className="ios-touch-target p-1.5 rounded-md border border-ios-sep text-ios-secondary hover:text-ios-ink hover:bg-ios-fill-secondary shrink-0 transition-colors"
             title="Kembali"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
@@ -102,7 +102,7 @@ export function BuilderHeader({
         aria-label={stepperAriaLabel}
         className="max-w-6xl mx-auto px-4 pb-3 pt-0.5 overflow-x-auto"
       >
-        <div className="inline-flex items-center gap-1 rounded-xl bg-ios-fill p-1">
+        <div className="inline-flex items-center gap-1 rounded-lg border border-ios-sep bg-ios-fill p-0.5">
           {steps.map((item, idx, arr) => {
             const active = step === item.num;
             return (
@@ -111,7 +111,7 @@ export function BuilderHeader({
                   type="button"
                   aria-current={active ? 'step' : undefined}
                   onClick={() => onSelectStep(item.num)}
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-[9px] text-xs font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 cursor-pointer utest-pressable ${
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 cursor-pointer utest-pressable ${
                     active
                       ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
                       : 'text-ios-secondary hover:text-ios-ink'

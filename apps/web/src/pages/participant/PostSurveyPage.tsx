@@ -246,7 +246,7 @@ export function PostSurveyPage() {
                     cardRefs.current[idx] = el;
                   }}
                   onClick={() => setActiveIndex(idx)}
-                  className={`bg-ios-surface rounded-2xl p-4.5 border transition-colors ${
+                  className={`bg-ios-surface rounded-lg p-4.5 border transition-colors ${
                     isMissing
                       ? 'border-rose-400 bg-rose-50/40 dark:border-rose-500/50 dark:bg-rose-500/10'
                       : isActive
@@ -283,7 +283,7 @@ export function PostSurveyPage() {
                           ev.stopPropagation();
                           selectSusScore(idx, num);
                         }}
-                        className={`min-h-[44px] rounded-xl border text-sm font-semibold tabular-nums transition-[background-color,border-color,color,transform] duration-150 utest-pressable cursor-pointer ${
+                        className={`min-h-[44px] rounded-md border text-sm font-semibold tabular-nums transition-[background-color,border-color,color,transform] duration-150 utest-pressable cursor-pointer ${
                           val === num
                             ? 'bg-ios-primary text-ios-primary-fg border-transparent'
                             : 'bg-ios-fill-secondary text-ios-ink border-ios-sep hover:bg-ios-fill'
@@ -311,7 +311,7 @@ export function PostSurveyPage() {
                 ref={(el) => {
                   customCardRefs.current[cIdx] = el;
                 }}
-                className={`bg-ios-surface border rounded-2xl p-4.5 space-y-2.5 transition-colors ${
+                className={`bg-ios-surface border rounded-lg p-4.5 space-y-2.5 transition-colors ${
                   isMissingCustom
                     ? 'border-rose-400 bg-rose-50/40 dark:border-rose-500/50 dark:bg-rose-500/10'
                     : 'border-ios-sep'

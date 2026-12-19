@@ -113,11 +113,11 @@ export function AnalyticsKpiGrid({
             <button
               type="button"
               onClick={() => onOpenTaskTab(bottleneck.idx)}
-              className="w-full text-left bg-ios-surface border border-ios-sep utest-card-hover rounded-2xl shadow-[var(--ios-shadow-card)] p-4 flex items-center justify-between gap-3 cursor-pointer group"
+              className="w-full text-left bg-ios-surface border border-ios-sep utest-card-hover rounded-lg shadow-[var(--ios-shadow-card)] p-4 flex items-center justify-between gap-3 cursor-pointer group"
             >
               <div className="flex items-start gap-3 min-w-0">
                 <div
-                  className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                  className={`w-9 h-9 rounded-md border flex items-center justify-center shrink-0 ${
                     bottleneck.failPct > 0
                       ? 'bg-rose-50 border-rose-200 text-rose-700 dark:bg-rose-500/15 dark:border-rose-500/30 dark:text-rose-300'
                       : 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-500/15 dark:border-amber-500/30 dark:text-amber-300'

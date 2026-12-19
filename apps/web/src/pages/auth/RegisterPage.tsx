@@ -44,27 +44,27 @@ export function RegisterPage() {
   return (
     <main
       id="main-content"
-      className="min-h-dvh bg-ios-bg flex flex-col items-center justify-center p-4 relative"
+      className="min-h-dvh bg-ios-bg utest-dot-grid flex flex-col items-center justify-center p-4 relative"
     >
       <div className="fixed top-4 right-4 z-20">
         <ThemeToggleButton />
       </div>
 
-      <div className="w-full max-w-sm space-y-5">
+      <div className="w-full max-w-[380px] space-y-5">
         <div className="flex justify-center">
           <UTestLogo size={22} />
         </div>
 
-        <div className="bg-ios-surface border border-ios-sep rounded-2xl p-6 space-y-5 shadow-[var(--ios-shadow-card)]">
+        <div className="bg-ios-surface border border-ios-sep rounded-xl p-6 sm:p-7 space-y-5 shadow-[var(--ios-shadow-card)]">
           <div className="space-y-1">
-            <h1 className="text-xl font-bold text-ios-ink tracking-[-0.022em]">Buat Akun Baru</h1>
+            <h1 className="text-lg font-semibold text-ios-ink tracking-[-0.02em]">Buat Akun Baru</h1>
             <p className="text-xs text-ios-secondary">Platform unmoderated usability testing.</p>
           </div>
 
           {error && (
             <div
               role="alert"
-              className="px-3 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 dark:bg-rose-500/15 dark:border-rose-500/30 dark:text-rose-300"
+              className="px-3 py-2.5 rounded-md bg-rose-50 border border-rose-200 text-xs text-rose-700 dark:bg-rose-500/15 dark:border-rose-500/30 dark:text-rose-300"
             >
               {error}
             </div>

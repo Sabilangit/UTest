@@ -252,7 +252,7 @@ export function WelcomePage() {
           </div>
 
           {!blocked && (
-            <ul className="bg-ios-fill-secondary border border-ios-sep rounded-2xl p-3.5 space-y-2 text-xs text-ios-ink">
+            <ul className="bg-ios-fill-secondary border border-ios-sep rounded-lg p-3.5 space-y-2 text-xs text-ios-ink">
               <li className="flex items-center gap-2.5">
                 <Compass className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
                 <span>Panel panduan bisa digeser dan diringkas kapan saja</span>

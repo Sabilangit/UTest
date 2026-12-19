@@ -17,10 +17,10 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  xs: 'px-2.5 py-1 text-xs rounded-lg',
-  sm: 'px-3 py-1.5 text-xs rounded-xl',
-  md: 'px-3.5 py-2 text-xs sm:text-sm rounded-xl',
-  icon: 'p-1.5 rounded-xl ios-touch-target',
+  xs: 'px-2.5 py-1 text-xs rounded-md',
+  sm: 'px-3 py-1.5 text-xs rounded-md',
+  md: 'px-3.5 py-2 text-xs sm:text-sm rounded-md',
+  icon: 'p-1.5 rounded-md ios-touch-target',
 };
 
 export function buttonClasses({

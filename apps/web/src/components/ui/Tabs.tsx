@@ -47,7 +47,7 @@ export function TabList<T extends string>({
       <div
         role="tablist"
         aria-label={ariaLabel}
-        className={`inline-flex flex-wrap items-center gap-0.5 rounded-xl bg-ios-fill p-1 ${className}`}
+        className={`inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-ios-sep bg-ios-fill p-0.5 ${className}`}
       >
         {items.map((item, idx) => {
           const active = item.id === value;
@@ -65,7 +65,7 @@ export function TabList<T extends string>({
               tabIndex={active ? 0 : -1}
               onKeyDown={(e) => handleKeyDown(e, idx)}
               onClick={() => onChange(item.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-[9px] whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 cursor-pointer utest-pressable ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-[background-color,color,box-shadow] duration-150 cursor-pointer utest-pressable ${
                 active
                   ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
                   : 'text-ios-secondary hover:text-ios-ink'

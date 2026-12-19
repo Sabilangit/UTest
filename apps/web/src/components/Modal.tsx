@@ -157,7 +157,7 @@ export function Modal({
   return (
     <div
       data-state={animState}
-      className={`ios-backdrop fixed inset-0 z-50 bg-black/40 dark:bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4 ${
+      className={`ios-backdrop fixed inset-0 z-50 bg-zinc-950/40 dark:bg-black/65 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 ${
         animState === 'open' ? 'opacity-100' : 'opacity-0 pointer-events-none'
       }`}
       onMouseDown={(e) => {
@@ -177,7 +177,7 @@ export function Modal({
           transform: isDraggingSheet ? `translateY(${dragOffsetY}px)` : undefined,
           transition: isDraggingSheet ? 'none' : undefined,
         }}
-        className={`ios-dialog-panel bg-ios-elevated border border-ios-sep rounded-t-[24px] sm:rounded-[22px] w-full ${maxWidthClass} max-h-[92dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden shadow-[var(--ios-shadow-sheet)] focus:outline-none`}
+        className={`ios-dialog-panel bg-ios-elevated border border-ios-sep rounded-t-xl sm:rounded-xl w-full ${maxWidthClass} max-h-[92dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden shadow-[var(--ios-shadow-sheet)] focus:outline-none`}
       >
         <div
           onPointerDown={handleHeaderPointerDown}

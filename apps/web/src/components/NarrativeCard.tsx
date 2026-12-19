@@ -15,7 +15,7 @@ export function NarrativeCard({ summary }: { summary: string }) {
   };
 
   return (
-    <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-5 space-y-3">
+    <div className="bg-ios-surface border border-ios-sep rounded-lg shadow-[var(--ios-shadow-card)] p-5 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <FileText className="w-4 h-4 text-ios-secondary" aria-hidden="true" />

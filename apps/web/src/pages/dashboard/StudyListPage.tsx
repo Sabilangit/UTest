@@ -287,7 +287,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Cari judul atau URL..."
                   aria-label="Cari studi"
-                  className="w-full pl-8 pr-8 py-2.5 text-sm bg-ios-fill text-ios-ink placeholder:text-ios-secondary border border-transparent focus:bg-ios-surface focus:border-ios-sep-strong rounded-xl focus:outline-none transition-[background-color,border-color] duration-150"
+                  className="w-full pl-8 pr-8 py-1.5 text-xs sm:text-sm bg-ios-surface text-ios-ink placeholder:text-ios-secondary border border-ios-sep focus:border-ios-ink rounded-md focus:outline-none transition-[background-color,border-color] duration-150"
                 />
                 {searchQuery && (
                   <button
@@ -312,7 +312,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
               <div
                 role="group"
                 aria-label="Filter status studi"
-                className="inline-flex flex-wrap items-center gap-0.5 rounded-xl bg-ios-fill p-1"
+                className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-ios-sep bg-ios-fill p-0.5"
               >
                 {(
                   [
@@ -329,7 +329,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                       type="button"
                       aria-pressed={active}
                       onClick={() => setStatusFilter(item.id)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-[9px] cursor-pointer transition-[background-color,color,box-shadow] duration-150 utest-pressable ${
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md cursor-pointer transition-[background-color,color,box-shadow] duration-150 utest-pressable ${
                         active
                           ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
                           : 'text-ios-secondary hover:text-ios-ink'
@@ -371,7 +371,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
               <div
                 role="group"
                 aria-label="Mode tampilan daftar studi"
-                className="inline-flex items-center rounded-xl bg-ios-fill p-1"
+                className="inline-flex items-center rounded-lg border border-ios-sep bg-ios-fill p-0.5"
               >
                 <button
                   type="button"
@@ -379,7 +379,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                   aria-label="Tampilan grid"
                   title="Tampilan Grid"
                   onClick={() => changeViewMode('grid')}
-                  className={`p-1.5 rounded-[9px] cursor-pointer transition-[background-color,color] duration-150 ${
+                  className={`p-1.5 rounded-md cursor-pointer transition-[background-color,color] duration-150 ${
                     viewMode === 'grid'
                       ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
                       : 'text-ios-secondary hover:text-ios-ink'
@@ -393,7 +393,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                   aria-label="Tampilan tabel ringkas"
                   title="Tampilan Tabel"
                   onClick={() => changeViewMode('table')}
-                  className={`p-1.5 rounded-[9px] cursor-pointer transition-[background-color,color] duration-150 ${
+                  className={`p-1.5 rounded-md cursor-pointer transition-[background-color,color] duration-150 ${
                     viewMode === 'table'
                       ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
                       : 'text-ios-secondary hover:text-ios-ink'
@@ -422,7 +422,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
             onCta={() => setCreateOpen(true)}
           />
         ) : filteredStudies.length === 0 ? (
-          <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-8 text-center space-y-3">
+          <div className="bg-ios-surface border border-ios-sep rounded-lg shadow-[var(--ios-shadow-card)] p-8 text-center space-y-3">
             <p className="text-sm text-ios-secondary">
               Tidak ada studi yang cocok dengan pencarian atau filter ini.
             </p>
@@ -439,7 +439,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
             </Button>
           </div>
         ) : viewMode === 'table' ? (
-                  <div className="bg-ios-surface border border-ios-sep rounded-xl shadow-[var(--ios-shadow-card)] overflow-hidden">
+          <div className="bg-ios-surface border border-ios-sep rounded-lg shadow-[var(--ios-shadow-card)] overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left border-collapse">
                 <thead className="bg-ios-fill-secondary border-b border-ios-sep text-ios-secondary">
@@ -568,7 +568,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
               return (
                 <div
                   key={study.id}
-                  className="bg-ios-surface border border-ios-sep utest-card-hover rounded-2xl shadow-[var(--ios-shadow-card)] p-5 flex flex-col justify-between gap-4"
+                  className="bg-ios-surface border border-ios-sep utest-card-hover rounded-lg shadow-[var(--ios-shadow-card)] p-5 flex flex-col justify-between gap-4"
                 >
                   {/* Zone 1: Header & Target Identity */}
                   <div className="space-y-2.5">
@@ -631,8 +631,8 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                     </div>
                   </div>
 
-                  {/* Zone 2: Telemetry Band (Apple Health-inspired summary) */}
-                  <div className="bg-ios-fill-secondary rounded-xl p-3 space-y-2.5">
+                  {/* Zone 2: Telemetry Band */}
+                  <div className="bg-ios-fill-secondary border border-ios-sep/70 rounded-md p-3 space-y-2.5">
                     <div className="grid grid-cols-2 gap-3 items-start">
                       <div>
                         <div className="text-[11px] text-ios-secondary">Responden</div>

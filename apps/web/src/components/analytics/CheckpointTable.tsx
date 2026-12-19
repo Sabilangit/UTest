@@ -42,7 +42,7 @@ export function CheckpointTable({
   if (!data?.steps.length) return null;
 
   return (
-    <section aria-label="Analisis langkah" className="space-y-3 rounded-xl border border-ios-sep bg-ios-surface p-4 text-sm">
+    <section aria-label="Analisis langkah" className="space-y-3 rounded-lg border border-ios-sep bg-ios-surface shadow-[var(--ios-shadow-card)] p-5 text-sm">
       <h2 className="font-semibold">Analisis langkah</h2>
       <p className="text-xs text-ios-secondary tabular-nums">
         {data.tracked}/{data.ended} jejak lengkap · {data.partial} parsial · {data.missing} tanpa data · {data.active} aktif
