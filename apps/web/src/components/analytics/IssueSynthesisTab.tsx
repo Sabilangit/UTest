@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpRight,
@@ -31,6 +31,7 @@ import { Button, ErrorState, Input, Select, Textarea } from '../ui/index.js';
 
 interface IssuesResponse {
   issues: StudyIssueDto[];
+  retests?: { issueId: string | null; studyId: string }[];
   unclusteredFindings: UnclusteredFindingDto[];
 }
 
@@ -54,12 +55,28 @@ interface IssueFormState {
 export function IssueSynthesisTab({
   studyId,
   missions,
+  allowRetest = false,
 }: {
   studyId: string;
   missions: MissionOption[];
+  allowRetest?: boolean;
 }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const navigate = useNavigate();
+  const [retest, setRetest] = useState<{ issueId: string; missionId: string; requestId: string } | null>(null);
+  const createRetest = useMutation({
+    mutationFn: (request: NonNullable<typeof retest>) =>
+      apiFetch<{ studyId: string; missionId: string }>(`/api/studies/${studyId}/issues/${request.issueId}/retests`, {
+        method: 'POST', body: JSON.stringify({ missionId: request.missionId, requestId: request.requestId }),
+      }),
+    onSuccess: result => {
+      void queryClient.invalidateQueries({ queryKey: ['studies'] });
+      void queryClient.invalidateQueries({ queryKey: ['study-issues', studyId] });
+      navigate(`/studies/${result.studyId}/edit`);
+    },
+    onError: () => toast('Gagal membuat uji ulang', 'error'),
+  });
 
   const [severityFilter, setSeverityFilter] = useState<'all' | NielsenSeverity>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | StudyIssueStatus>('all');
@@ -443,6 +460,15 @@ export function IssueSynthesisTab({
                 </div>
               </div>
 
+              {allowRetest && missions.length > 0 && <div className="flex flex-wrap items-center gap-2">
+                <Button variant="secondary" size="sm" onClick={() => setRetest({
+                  issueId: iss.id, missionId: iss.missionId ?? '', requestId: crypto.randomUUID(),
+                })}>Uji ulang</Button>
+                {data?.retests?.filter(link => link.issueId === iss.id).map((link, index) => (
+                  <Link key={link.studyId} className="text-xs underline underline-offset-2"
+                    to={`/studies/${link.studyId}/analytics`}>Hasil uji ulang {index + 1}</Link>
+                ))}
+              </div>}
               {/* Evidence Timestamp Replay Chips */}
               <div className="pt-2 border-t border-ios-sep flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] font-medium text-ios-secondary mr-1 tabular-nums">
@@ -616,6 +642,24 @@ export function IssueSynthesisTab({
             </div>
           </form>
         )}
+      </Modal>
+
+      <Modal open={Boolean(retest)} title="Uji ulang tugas" onClose={() => setRetest(null)}>
+        {retest && <form className="space-y-3" onSubmit={event => {
+          event.preventDefault();
+          if (retest.missionId) createRetest.mutate(retest);
+        }}>
+          <label className="block text-sm">
+            Tugas fokus
+            <Select value={retest.missionId}
+              disabled={Boolean(data?.issues.find(issue => issue.id === retest.issueId)?.missionId)}
+              onChange={event => setRetest({ ...retest, missionId: event.target.value, requestId: crypto.randomUUID() })}>
+              <option value="">Pilih tugas</option>
+              {missions.map(mission => <option key={mission.id} value={mission.id}>{mission.title}</option>)}
+            </Select>
+          </label>
+          <Button type="submit" disabled={!retest.missionId} loading={createRetest.isPending}>Buat draft</Button>
+        </form>}
       </Modal>
 
       <ConfirmDialog

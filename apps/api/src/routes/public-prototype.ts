@@ -17,7 +17,6 @@ import {
   replayChunks,
   sessions,
   studies,
-  surveyQuestions,
 } from '../db/schema.js';
 import {
   PROTOTYPE_SCREEN_META_COLUMNS,
@@ -25,6 +24,7 @@ import {
   serializeScreenRow,
   verifyPrototypeSyncToken,
 } from '../services/prototype-sync.js';
+import { needsStudySurvey } from '../services/session-management.js';
 import { apiError } from '../utils/api-error.js';
 
 export const publicPrototypeRoutes = new Hono();
@@ -101,10 +101,6 @@ publicPrototypeRoutes.get('/config', async (c) => {
     .where(eq(missions.studyId, study.id))
     .orderBy(asc(missions.orderIndex));
 
-  const studyQuestions = await db
-    .select({ id: surveyQuestions.id })
-    .from(surveyQuestions)
-    .where(eq(surveyQuestions.studyId, study.id));
 
   const screens = await db
     .select(PROTOTYPE_SCREEN_META_COLUMNS)
@@ -118,7 +114,7 @@ publicPrototypeRoutes.get('/config', async (c) => {
     .where(eq(prototypeHotspots.studyId, study.id));
 
   const appBase = env.APP_URL.replace(/\/$/, '');
-  const needsSurvey = study.enableSus || studyQuestions.length > 0;
+  const needsSurvey = await needsStudySurvey(db, study);
   const returnPath = needsSurvey
     ? `/t/${study.shortCode}/survey?sessionToken=${encodeURIComponent(session.sessionToken)}${session.isPreview ? '&preview=1' : ''}`
     : `/t/${study.shortCode}/thanks`;

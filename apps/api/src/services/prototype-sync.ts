@@ -104,18 +104,19 @@ export function serializeHotspotRow(row: typeof prototypeHotspots.$inferSelect) 
 export async function clonePrototypeForStudy(
   sourceStudyId: string,
   targetStudyId: string,
+  connection: Pick<typeof db, 'select' | 'insert'> = db,
 ): Promise<{ screenIdMap: Map<string, string>; hotspotIdMap: Map<string, string> }> {
   const screenIdMap = new Map<string, string>();
   const hotspotIdMap = new Map<string, string>();
 
-  const screens = await db
+  const screens = await connection
     .select()
     .from(prototypeScreens)
     .where(eq(prototypeScreens.studyId, sourceStudyId))
     .orderBy(asc(prototypeScreens.orderIndex));
 
   for (const s of screens) {
-    const [inserted] = await db
+    const [inserted] = await connection
       .insert(prototypeScreens)
       .values({
         studyId: targetStudyId,
@@ -134,7 +135,7 @@ export async function clonePrototypeForStudy(
     screenIdMap.set(s.id, inserted.id);
   }
 
-  const hotspots = await db
+  const hotspots = await connection
     .select()
     .from(prototypeHotspots)
     .where(eq(prototypeHotspots.studyId, sourceStudyId));
@@ -143,7 +144,7 @@ export async function clonePrototypeForStudy(
     const newScreenId = screenIdMap.get(h.screenId);
     if (!newScreenId) continue;
     const newTargetId = h.targetScreenId ? (screenIdMap.get(h.targetScreenId) ?? null) : null;
-    const [inserted] = await db
+    const [inserted] = await connection
       .insert(prototypeHotspots)
       .values({
         studyId: targetStudyId,

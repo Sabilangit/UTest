@@ -183,6 +183,8 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
           welcomeMessage: draft.welcomeMessage,
           collectParticipantName: draft.collectParticipantName,
           profileFields: draft.profileFields,
+          screeningRules: draft.screeningRules,
+          segmentQuota: draft.segmentQuota,
           thankYouTitle: draft.thankYouTitle,
           thankYouMessage: draft.thankYouMessage,
           demoAccountEnabled: draft.demoAccountEnabled,

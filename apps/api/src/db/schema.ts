@@ -1,5 +1,6 @@
 import {
   pgTable,
+  primaryKey,
   pgEnum,
   uuid,
   varchar,
@@ -20,6 +21,10 @@ import {
   DEFAULT_CONSENT_TEXT,
   DEFAULT_GUARDRAIL_CONFIG,
   type MissionGuardrailConfig,
+  type MissionTrace,
+  type InviteSource,
+  type ScreeningRule,
+  type SegmentQuota,
   type ProfileFieldDef,
   type PrototypeConfig,
 } from '@utest/shared';
@@ -141,6 +146,8 @@ export const studies = pgTable(
       .default('Selesaikan beberapa tugas singkat lalu isi kuesioner SUS di akhir.')
       .notNull(),
     collectParticipantName: boolean('collect_participant_name').default(true).notNull(),
+    segmentQuota: jsonb('segment_quota').$type<SegmentQuota>(),
+    screeningRules: jsonb('screening_rules').$type<ScreeningRule[]>().default([]).notNull(),
     profileFields: jsonb('profile_fields').$type<ProfileFieldDef[]>().default([]).notNull(),
     thankYouTitle: varchar('thank_you_title', { length: 200 })
       .default('Terima kasih!')
@@ -251,7 +258,10 @@ export const sessions = pgTable(
       .references(() => studies.id, { onDelete: 'cascade' }),
 
     isPreview: boolean('is_preview').default(false).notNull(),
+    previewMissionVersions: jsonb('preview_mission_versions').$type<Record<string, string>>(),
 
+    inviteSource: varchar('invite_source', { length: 16 }).$type<InviteSource>(),
+    quotaSegment: varchar('quota_segment', { length: 120 }),
     participantSeq: integer('participant_seq'),
     participantName: varchar('participant_name', { length: 120 }).default('').notNull(),
     participantProfile: jsonb('participant_profile').$type<Record<string, string>>().default({}).notNull(),
@@ -543,3 +553,26 @@ export const replayNotes = pgTable(
     index('replay_notes_study_issue_idx').on(table.studyId, table.issueId),
   ],
 );
+
+export const missionTraces = pgTable('mission_traces', {
+  sessionId: uuid('session_id').notNull().references(() => sessions.id, { onDelete: 'cascade' }),
+  missionId: uuid('mission_id').notNull().references(() => missions.id, { onDelete: 'cascade' }),
+  trace: jsonb('trace').$type<MissionTrace>().notNull(),
+}, table => [
+  primaryKey({ columns: [table.sessionId, table.missionId] }),
+  index('mission_traces_mission_idx').on(table.missionId),
+]);
+
+export const studyRetests = pgTable('study_retests', {
+  targetStudyId: uuid('target_study_id').primaryKey().references(() => studies.id, { onDelete: 'cascade' }),
+  sourceStudyId: uuid('source_study_id').references(() => studies.id, { onDelete: 'set null' }),
+  issueId: uuid('issue_id').references(() => studyIssues.id, { onDelete: 'set null' }),
+  sourceMissionId: uuid('source_mission_id').references(() => missions.id, { onDelete: 'set null' }),
+  targetMissionId: uuid('target_mission_id').references(() => missions.id, { onDelete: 'set null' }),
+  requestId: uuid('request_id').notNull(),
+  sourceConfigVersion: varchar('source_config_version', { length: 64 }).notNull(),
+  beforeCutoff: timestamp('before_cutoff', { withTimezone: true }).notNull(),
+}, table => [
+  uniqueIndex('study_retests_source_study_id_request_id_key').on(table.sourceStudyId, table.requestId),
+  index('study_retests_issue_idx').on(table.issueId),
+]);

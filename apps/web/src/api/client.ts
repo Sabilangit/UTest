@@ -2,6 +2,8 @@ import type {
   MissionGuardrailConfig,
   MissionSuccessType,
   ProfileFieldDef,
+  ScreeningRule,
+  SegmentQuota,
   PrototypeConfig,
   StudyDevicePolicy,
   StudyStatus,
@@ -113,6 +115,8 @@ export interface StudyDetail {
   welcomeMessage: string;
   collectParticipantName: boolean;
   profileFields: ProfileFieldDef[];
+  screeningRules?: ScreeningRule[];
+  segmentQuota?: SegmentQuota | null;
   thankYouTitle: string;
   thankYouMessage: string;
   demoAccountEnabled: boolean;

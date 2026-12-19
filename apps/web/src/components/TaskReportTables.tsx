@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Download, Play, Trash2 } from 'lucide-react';
 import { apiFetch } from '../api/client.js';
@@ -84,10 +84,14 @@ export function TaskReportTables({
   initialTaskIdx = 0,
   onQualitativeUpdated,
   onRequestDeleteSession,
+  renderCheckpointReport,
+  onSelectTask,
 }: {
   studyId: string;
   tasks: TaskTableData[];
   initialTaskIdx?: number;
+  renderCheckpointReport?: (missionId: string, index: number) => ReactNode;
+  onSelectTask?: (index: number) => void;
   onQualitativeUpdated: () => void;
   onRequestDeleteSession?: (target: DeleteSessionRequest) => void;
 }) {
@@ -190,7 +194,7 @@ export function TaskReportTables({
               key={t.missionId}
               type="button"
               aria-pressed={active}
-              onClick={() => setSelectedIdx(idx)}
+              onClick={() => { setSelectedIdx(idx); onSelectTask?.(idx); }}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border cursor-pointer transition-colors utest-pressable ${
                 active
                   ? 'bg-ios-primary text-ios-primary-fg border-transparent'
@@ -213,6 +217,8 @@ export function TaskReportTables({
           );
         })}
       </div>
+
+      {renderCheckpointReport?.(task.missionId, tasks.indexOf(task))}
 
       {/* Hairline 6-stat Issue Summary Bar */}
       <div className="bg-ios-surface border border-ios-sep rounded-xl shadow-[var(--ios-shadow-card)] overflow-hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-ios-sep">

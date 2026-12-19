@@ -35,6 +35,8 @@ import {
   AnalyticsKpiGrid,
   type FunnelItem,
 } from '../../components/analytics/AnalyticsKpiGrid.js';
+import { RetestComparison } from '../../components/analytics/RetestComparison.js';
+import { CheckpointTable } from '../../components/analytics/CheckpointTable.js';
 import { IssueSynthesisTab } from '../../components/analytics/IssueSynthesisTab.js';
 import {
   SessionsReplayTab,
@@ -61,6 +63,7 @@ interface AnalyticsOverviewResponse {
     shortCode: string;
     title: string;
     baseUrl: string;
+    targetType?: 'web' | 'prototype';
     maxRespondents: number | null;
     profileFields: SusAndProfileProps['profileFields'];
   };
@@ -75,6 +78,8 @@ interface AnalyticsOverviewResponse {
     narrativeSummary: string;
     filterOptions?: FilterOptionsDto;
     funnel: FunnelItem[];
+    segmentQuotas?: { segment: string; limit: number; completed: number; active: number; remaining: number }[] | null;
+    inviteSources?: { source: 'direct' | 'whatsapp' | 'qr' | 'unknown'; started: number; completed: number }[];
   };
 }
 
@@ -135,9 +140,12 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
   const [shareOpen, setShareOpen] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState<DeleteDialogState>(null);
   const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
-  const [viewportFilter, setViewportFilter] = useState<'all' | ViewportBucket>('all');
-  const [profileFieldFilter, setProfileFieldFilter] = useState('');
-  const [profileValueFilter, setProfileValueFilter] = useState('');
+  const [viewportFilter, setViewportFilter] = useState<'all' | ViewportBucket>(() => {
+    const value = searchParams.get('viewport');
+    return value === 'desktop' || value === 'mobile' || value === 'tablet' ? value : 'all';
+  });
+  const [profileFieldFilter, setProfileFieldFilter] = useState(searchParams.get('profileField') ?? '');
+  const [profileValueFilter, setProfileValueFilter] = useState(searchParams.get('profileValue') ?? '');
 
   const segParams = new URLSearchParams();
   if (viewportFilter !== 'all') segParams.set('viewport', viewportFilter);
@@ -168,6 +176,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
   });
 
   const invalidateSessionQueries = () => {
+    void queryClient.invalidateQueries({ queryKey: ['checkpoints', studyId] });
     queryClient.invalidateQueries({ queryKey: ['analytics', studyId] });
     queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
     queryClient.invalidateQueries({ queryKey: ['study-sessions', studyId] });
@@ -478,6 +487,41 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               />
             )}
 
+            {study.targetType === 'web' && <RetestComparison studyId={studyId} />}
+            {analytics.inviteSources?.some(item => item.started > 0) && (
+              <section className="space-y-2 rounded-xl border border-ios-sep bg-ios-surface p-4 text-sm">
+                <h2 className="font-semibold">Sumber undangan</h2>
+                <p className="text-xs text-ios-secondary">Sumber mengikuti tautan yang dipakai peserta.</p>
+                <table className="w-full text-left tabular-nums">
+                  <thead><tr><th>Sumber</th><th>Mulai</th><th>Selesai</th><th>Rasio</th></tr></thead>
+                  <tbody>{analytics.inviteSources.map(item => (
+                    <tr key={item.source} className="border-t border-ios-sep">
+                      <th scope="row" className="py-2 font-normal">{{
+                        direct: 'Tautan langsung', whatsapp: 'WhatsApp', qr: 'QR', unknown: 'Tidak diketahui',
+                      }[item.source]}</th>
+                      <td>{item.started}</td><td>{item.completed}</td>
+                      <td>{item.started ? `${Math.round(100 * item.completed / item.started)}%` : '—'}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </section>
+            )}
+            {analytics.segmentQuotas && (
+              <section className="space-y-2 rounded-xl border border-ios-sep bg-ios-surface p-4 text-sm">
+                <h2 className="font-semibold">Kuota segmen</h2>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left tabular-nums">
+                    <thead><tr><th>Segmen</th><th>Selesai</th><th>Aktif</th><th>Tersisa</th><th>Batas</th></tr></thead>
+                    <tbody>{analytics.segmentQuotas.map(row => (
+                      <tr key={row.segment} className="border-t border-ios-sep">
+                        <th scope="row" className="py-2 font-normal">{row.segment}</th>
+                        <td>{row.completed}</td><td>{row.active}</td><td>{row.remaining}</td><td>{row.limit}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              </section>
+            )}
             <AnalyticsKpiGrid
               narrativeSummary={analytics.narrativeSummary}
               totalSessions={analytics.totalSessions}
@@ -504,6 +548,11 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               studyId={studyId}
               tasks={tables.tasks}
               initialTaskIdx={selectedTaskIdx}
+              onSelectTask={idx => setTab('tasks', idx)}
+              renderCheckpointReport={study.targetType === 'web' ? (missionId, index) => (
+                <CheckpointTable key={missionId + segSuffix} studyId={studyId}
+                  missionId={missionId} filters={segSuffix} taskIndex={index} />
+              ) : undefined}
               onQualitativeUpdated={() => {
                 queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
               }}
@@ -520,6 +569,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
           >
             <IssueSynthesisTab
               studyId={studyId}
+              allowRetest={study.targetType === 'web'}
               missions={tables.tasks.map((t) => ({
                 id: t.missionId,
                 orderIndex: t.orderIndex,

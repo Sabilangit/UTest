@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import {
+  INVITE_SOURCES,
   buildAutoIssueFlags,
   calculateSusBreakdown,
   generateNarrativeSummary,
@@ -19,6 +20,7 @@ import {
   surveyAnswers,
   surveyQuestions,
 } from '../db/schema.js';
+import { summarizeSegmentCapacity } from './recruitment.js';
 import { resolveExpiredDropOffs } from './dropoff-resolver.js';
 import { getStudyIssuesWithEvidence } from './issue-synthesis.js';
 
@@ -26,6 +28,15 @@ export interface AnalyticsSegmentationFilters {
   viewport?: ViewportBucket;
   profileFieldId?: string;
   profileValue?: string;
+}
+
+export function matchesAnalyticsSegment(
+  session: Pick<typeof sessions.$inferSelect, 'viewportBucket' | 'participantProfile'>,
+  filters?: AnalyticsSegmentationFilters,
+): boolean {
+  if (filters?.viewport && session.viewportBucket !== filters.viewport) return false;
+  if (!filters?.profileFieldId || !filters?.profileValue) return true;
+  return (session.participantProfile[filters.profileFieldId] ?? '').trim() === filters.profileValue;
 }
 
 export async function getStudyAnalyticsAndTables(
@@ -81,14 +92,7 @@ export async function getStudyAnalyticsAndTables(
     profileValues,
   };
 
-  const studySessions = allStudySessions.filter((s) => {
-    if (filters?.viewport && s.viewportBucket !== filters.viewport) return false;
-    if (filters?.profileFieldId && filters?.profileValue) {
-      const val = (s.participantProfile?.[filters.profileFieldId] ?? '').trim();
-      if (val !== filters.profileValue) return false;
-    }
-    return true;
-  });
+  const studySessions = allStudySessions.filter(session => matchesAnalyticsSegment(session, filters));
 
   const sessionIds = studySessions.map((s) => s.id);
   const allResults =
@@ -102,6 +106,11 @@ export async function getStudyAnalyticsAndTables(
   const sessionMap = new Map(studySessions.map((s) => [s.id, s]));
 
   const completedSessions = studySessions.filter((s) => s.status === 'completed');
+  const inviteSources = [...INVITE_SOURCES, 'unknown' as const].map(source => ({
+    source,
+    started: studySessions.filter(session => (session.inviteSource ?? 'unknown') === source).length,
+    completed: completedSessions.filter(session => (session.inviteSource ?? 'unknown') === source).length,
+  }));
   const totalSessions = studySessions.length;
   const completedCount = completedSessions.length;
   const overallCompletionRate =
@@ -452,6 +461,8 @@ export async function getStudyAnalyticsAndTables(
     },
     analytics: {
       totalSessions,
+      inviteSources,
+      segmentQuotas: study.segmentQuota ? summarizeSegmentCapacity(study.segmentQuota, allStudySessions) : null,
       completedCount,
       maxRespondents: study.maxRespondents,
       overallCompletionRate,

@@ -2,6 +2,7 @@ import type { HintSource, MissionGuardrailConfig, MissionSuccessType } from '@ut
 
 export interface RunnerMission {
   id: string;
+  configVersion?: string;
   orderIndex: number;
   title: string;
   contextText: string;

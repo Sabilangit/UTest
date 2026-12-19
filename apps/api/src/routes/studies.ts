@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { z } from 'zod';
 import {
   STUDY_TEMPLATES,
   buildAutoIssueFlags,
@@ -19,6 +20,8 @@ import {
   prototypeScreens,
   sessions,
   studies,
+  studyIssues,
+  studyRetests,
   surveyQuestions,
 } from '../db/schema.js';
 import { env } from '../config/env.js';
@@ -27,7 +30,9 @@ import { apiError } from '../utils/api-error.js';
 import { getOwnedStudy } from '../utils/study-access.js';
 import { buildSnippets } from '../services/snippets.js';
 import { createPickerSession, getPickerSession } from '../services/picker-store.js';
-import { clonePrototypeForStudy } from '../services/prototype-sync.js';
+import { validateScreening, validateSegmentQuota } from '../services/recruitment.js';
+import { getPreflight, missionConfigVersion } from '../services/mission-trace.js';
+import { duplicateStudy, getRetestReport, retestConfigVersion } from '../services/study-retest.js';
 
 export const studyRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -304,21 +309,33 @@ studyRoutes.patch('/:studyId', async (c) => {
   }
 
   const data = parsed.data;
-  const updatePayload: Record<string, unknown> = {
-    ...data,
-    updatedAt: new Date(),
-  };
-  if (data.baseUrl) {
-    updatePayload.targetOrigin = extractOrigin(data.baseUrl);
-  }
-
-  const [updated] = await db
-    .update(studies)
-    .set(updatePayload)
-    .where(eq(studies.id, study.id))
-    .returning();
-
-  return c.json({ study: updated });
+  return db.transaction(async tx => {
+    const [current] = await tx.select().from(studies).where(eq(studies.id, study.id)).for('update');
+    if (!current) return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
+    const fields = data.profileFields ?? current.profileFields;
+    const rules = data.screeningRules ?? current.screeningRules;
+    const quota = data.segmentQuota === undefined ? current.segmentQuota : data.segmentQuota;
+    const maximum = data.maxRespondents === undefined ? current.maxRespondents : data.maxRespondents;
+    if (!validateScreening(fields, rules)) {
+      return apiError(c, 400, 'VALIDATION_ERROR', 'Periksa field wajib dan opsi pada penyaring peserta.');
+    }
+    if (!validateSegmentQuota(fields, rules, quota, maximum)) {
+      return apiError(c, 400, 'VALIDATION_ERROR', 'Periksa opsi segmen dan jumlah kuota.');
+    }
+    const previous = current.segmentQuota;
+    const quotaChanged = quota?.fieldId !== previous?.fieldId ||
+      Object.keys(quota?.limits ?? {}).length !== Object.keys(previous?.limits ?? {}).length ||
+      Object.entries(quota?.limits ?? {}).some(([key, value]) => previous?.limits[key] !== value);
+    if (quotaChanged && (current.status !== 'draft' || await tx.$count(
+      sessions, and(eq(sessions.studyId, study.id), eq(sessions.isPreview, false)),
+    ) > 0)) {
+      return apiError(c, 409, 'CONFLICT', 'Kuota segmen hanya bisa diatur sebelum menerima peserta.');
+    }
+    const [updated] = await tx.update(studies).set({
+      ...data, updatedAt: new Date(), ...(data.baseUrl ? { targetOrigin: extractOrigin(data.baseUrl) } : {}),
+    }).where(eq(studies.id, study.id)).returning();
+    return c.json({ study: updated });
+  });
 });
 
 studyRoutes.patch('/:studyId/status', async (c) => {
@@ -363,121 +380,62 @@ studyRoutes.post('/:studyId/duplicate', async (c) => {
   const { error, study } = await getOwnedStudy(c, studyId, user.sub);
   if (error || !study) return error;
 
-  const [cloned] = await db
-    .insert(studies)
-    .values({
-      userId: user.sub,
-      shortCode: generateShortCode(),
-      title: `${study.title} (Salinan)`,
-      description: study.description,
-      baseUrl: study.baseUrl,
-      targetOrigin: study.targetOrigin,
-      targetType: study.targetType,
-      prototypeConfig: study.prototypeConfig,
-      status: 'draft',
-      maxRespondents: study.maxRespondents,
-      welcomeTitle: study.welcomeTitle,
-      welcomeMessage: study.welcomeMessage,
-      collectParticipantName: study.collectParticipantName,
-      profileFields: study.profileFields,
-      thankYouTitle: study.thankYouTitle,
-      thankYouMessage: study.thankYouMessage,
-      demoAccountEnabled: study.demoAccountEnabled,
-      demoAccountLabel: study.demoAccountLabel,
-      demoAccountEmail: study.demoAccountEmail,
-      demoAccountPassword: study.demoAccountPassword,
-      demoAccountNote: study.demoAccountNote,
-      enableClickTracking: study.enableClickTracking,
-      enableSessionReplay: study.enableSessionReplay,
-      enableSus: study.enableSus,
-      consentEnabled: study.consentEnabled,
-      consentText: study.consentText,
-      devicePolicy: study.devicePolicy,
-    })
-    .returning();
+  const cloned = await db.transaction(tx => duplicateStudy(tx, study));
+  return c.json({ study: cloned.study }, 201);
+});
 
-  const clonedIds =
-    study.targetType === 'prototype'
-      ? await clonePrototypeForStudy(study.id, cloned.id)
-      : null;
+const createRetestSchema = z.object({ missionId: z.string().uuid(), requestId: z.string().uuid() });
 
-  const origMissions = await db
-    .select()
-    .from(missions)
-    .where(eq(missions.studyId, study.id))
+studyRoutes.post('/:studyId/issues/:issueId/retests', async c => {
+  const { studyId, issueId } = c.req.param();
+  const { error, study } = await getOwnedStudy(c, studyId, c.get('user').sub);
+  if (error || !study) return error;
+  const parsed = createRetestSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success || !z.string().uuid().safeParse(issueId).success || study.targetType !== 'web') {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Studi atau tugas uji ulang tidak valid.');
+  }
+  const { requestId, missionId } = parsed.data;
+  return db.transaction(async tx => {
+    const [source] = await tx.select().from(studies).where(eq(studies.id, studyId)).for('update');
+    if (!source) return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
+    const [existing] = await tx.select().from(studyRetests)
+      .where(and(eq(studyRetests.sourceStudyId, studyId), eq(studyRetests.requestId, requestId)));
+    if (existing) {
+      if (existing.issueId !== issueId || existing.sourceMissionId !== missionId || !existing.targetMissionId) {
+        return apiError(c, 409, 'CONFLICT', 'Permintaan uji ulang sudah digunakan.');
+      }
+      return c.json({ studyId: existing.targetStudyId, missionId: existing.targetMissionId });
+    }
+    const [issue] = await tx.select().from(studyIssues)
+      .where(and(eq(studyIssues.id, issueId), eq(studyIssues.studyId, studyId))).for('share');
+    const [task] = await tx.select().from(missions)
+      .where(and(eq(missions.id, missionId), eq(missions.studyId, studyId))).for('share');
+    if (!issue || !task || (issue.missionId && issue.missionId !== task.id)) {
+      return apiError(c, 404, 'NOT_FOUND', 'Isu atau tugas tidak ditemukan.');
+    }
+    const cloned = await duplicateStudy(tx, source, ' (Uji ulang)');
+    const targetMissionId = cloned.missionMap.get(task.id)!;
+    await tx.insert(studyRetests).values({
+      sourceStudyId: studyId, targetStudyId: cloned.study.id, issueId,
+      sourceMissionId: missionId, targetMissionId, requestId, beforeCutoff: new Date(),
+      sourceConfigVersion: retestConfigVersion(source, task),
+    });
+    return c.json({ studyId: cloned.study.id, missionId: targetMissionId }, 201);
+  });
+});
+
+studyRoutes.get('/:studyId/retest', async c => {
+  const { error, study } = await getOwnedStudy(c, c.req.param('studyId'), c.get('user').sub);
+  if (error || !study) return error;
+  return c.json(await getRetestReport(study));
+});
+
+studyRoutes.get('/:studyId/preflight', async c => {
+  const { error, study } = await getOwnedStudy(c, c.req.param('studyId'), c.get('user').sub);
+  if (error || !study) return error;
+  const tasks = await db.select().from(missions).where(eq(missions.studyId, study.id))
     .orderBy(asc(missions.orderIndex));
-
-  if (origMissions.length > 0) {
-    await db.insert(missions).values(
-      origMissions.map((m) => {
-        let nextStartUrl = m.startUrl;
-        let nextSuccessValue = m.successValue;
-        let nextGuardrail = m.guardrailConfig;
-
-        if (clonedIds) {
-          nextStartUrl = clonedIds.screenIdMap.get(m.startUrl) ?? m.startUrl;
-          if (m.successType === 'screen_reached') {
-            nextSuccessValue = clonedIds.screenIdMap.get(m.successValue) ?? m.successValue;
-          } else if (m.successType === 'hotspot_click') {
-            nextSuccessValue = clonedIds.hotspotIdMap.get(m.successValue) ?? m.successValue;
-          }
-          const cfg = normalizeGuardrailConfig(m.guardrailConfig);
-          nextGuardrail = {
-            ...cfg,
-            blockedSelectors: cfg.blockedSelectors.map(
-              (id) => clonedIds.hotspotIdMap.get(id) ?? id,
-            ),
-            allowedSelectors: cfg.allowedSelectors.map(
-              (id) => clonedIds.hotspotIdMap.get(id) ?? id,
-            ),
-            allowedUrlPatterns: cfg.allowedUrlPatterns.map(
-              (id) => clonedIds.screenIdMap.get(id) ?? id,
-            ),
-            visualHintSelector:
-              clonedIds.hotspotIdMap.get(cfg.visualHintSelector) ?? cfg.visualHintSelector,
-          };
-        }
-
-        return {
-          studyId: cloned.id,
-          orderIndex: m.orderIndex,
-          title: m.title,
-          contextText: m.contextText,
-          instruction: m.instruction,
-          hintText: m.hintText,
-          guardrailConfig: nextGuardrail,
-          startUrl: nextStartUrl,
-          successType: m.successType,
-          successValue: nextSuccessValue,
-          postSeqEnabled: m.postSeqEnabled,
-          postSeqPrompt: m.postSeqPrompt,
-          postTextEnabled: m.postTextEnabled,
-          postTextPrompt: m.postTextPrompt,
-        };
-      }),
-    );
-  }
-
-  const origQuestions = await db
-    .select()
-    .from(surveyQuestions)
-    .where(eq(surveyQuestions.studyId, study.id))
-    .orderBy(asc(surveyQuestions.orderIndex));
-
-  if (origQuestions.length > 0) {
-    await db.insert(surveyQuestions).values(
-      origQuestions.map((q) => ({
-        studyId: cloned.id,
-        orderIndex: q.orderIndex,
-        questionType: q.questionType,
-        prompt: q.prompt,
-        options: q.options,
-        isRequired: q.isRequired,
-      })),
-    );
-  }
-
-  return c.json({ study: cloned }, 201);
+  return c.json({ missions: study.targetType === 'web' ? await getPreflight(study.id, study.baseUrl, tasks) : [] });
 });
 
 studyRoutes.post('/:studyId/preview', async (c) => {
@@ -498,7 +456,12 @@ studyRoutes.post('/:studyId/preview', async (c) => {
   const foundIdx = requestedMissionId
     ? studyMissions.findIndex((m) => m.id === requestedMissionId)
     : 0;
-  const missionIdx = foundIdx >= 0 ? foundIdx : 0;
+  if (foundIdx < 0) return apiError(c, 404, 'NOT_FOUND', 'Tugas tidak ditemukan.');
+  const missionIdx = foundIdx;
+  const previewMissionVersions = study.targetType === 'web' ? Object.fromEntries(
+    (requestedMissionId ? [studyMissions[missionIdx]] : studyMissions)
+      .map(mission => [mission.id, missionConfigVersion(study.baseUrl, mission)]),
+  ) : null;
 
   const previewToken = `prev_${crypto.randomBytes(16).toString('hex')}`;
   await db
@@ -510,6 +473,7 @@ studyRoutes.post('/:studyId/preview', async (c) => {
     studyId: study.id,
     isPreview: true,
     participantSeq: null,
+    previewMissionVersions,
     participantName: 'Preview Peneliti',
     participantProfile: {},
     sessionToken: previewToken,

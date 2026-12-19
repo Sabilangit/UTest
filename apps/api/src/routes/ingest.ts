@@ -1,13 +1,22 @@
 import { Hono } from 'hono';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, gte, isNull, or, sql } from 'drizzle-orm';
 import { ingestClicksSchema, ingestReplaySchema } from '@utest/shared';
 import { db } from '../db/index.js';
 import { clickEvents, replayChunks, sessions } from '../db/schema.js';
 import { env } from '../config/env.js';
 import { dynamicCors, parseJsonOrTextBody } from '../middleware/dynamic-cors.js';
+import { INACTIVITY_TIMEOUT_MS } from '../services/dropoff-resolver.js';
 import { apiError } from '../utils/api-error.js';
 
 export const ingestRoutes = new Hono();
+
+async function refreshActivity(sessionId: string) {
+  const now = new Date();
+  await db.update(sessions).set({ lastActivityAt: now }).where(and(
+    eq(sessions.id, sessionId), eq(sessions.status, 'in_progress'),
+    or(isNull(sessions.quotaSegment), gte(sessions.lastActivityAt, new Date(now.getTime() - INACTIVITY_TIMEOUT_MS))),
+  ));
+}
 
 ingestRoutes.use('*', dynamicCors);
 
@@ -28,10 +37,7 @@ ingestRoutes.post('/clicks', async (c) => {
     return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
   }
 
-  await db
-    .update(sessions)
-    .set({ lastActivityAt: new Date() })
-    .where(eq(sessions.id, session.id));
+  await refreshActivity(session.id);
 
   if (session.isPreview) {
     return c.json({ ok: true });
@@ -80,10 +86,7 @@ ingestRoutes.post('/replay', async (c) => {
     return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
   }
 
-  await db
-    .update(sessions)
-    .set({ lastActivityAt: new Date() })
-    .where(eq(sessions.id, session.id));
+  await refreshActivity(session.id);
 
   if (session.isPreview) {
     return c.json({ ok: true });

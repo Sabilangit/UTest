@@ -29,6 +29,34 @@
       "when": 1797686919399,
       "tag": "0003_research_ux_upgrades",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797773319399,
+      "tag": "0004_mission_traces",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797859719399,
+      "tag": "0005_study_retests",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797946119399,
+      "tag": "0006_recruitment",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798032519399,
+      "tag": "0007_segment_quotas",
+      "breakpoints": true
     }
   ]
 }

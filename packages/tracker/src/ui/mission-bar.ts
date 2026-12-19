@@ -135,6 +135,7 @@ export class MissionBarUI {
   private modalVisible = false;
   private modalSubmitting = false;
   private modalError = '';
+  private retryOnly = false;
   private feedbackDraft = '';
   private selectedFeedbackTags = new Set<string>();
   private selectedSeq: number | null = null;
@@ -1694,7 +1695,8 @@ export class MissionBarUI {
     this.animateMorphFromCapture(fromRect);
   }
 
-  showPostMissionModal() {
+  showPostMissionModal(retryOnly = false) {
+    this.retryOnly = retryOnly;
     this.successFeedbackVisible = false;
     this.modalVisible = true;
     this.modalSubmitting = false;
@@ -2077,9 +2079,9 @@ export class MissionBarUI {
       const m = this.mission;
       backdrop.innerHTML = `
         <div class="modal-card">
-          <div class="modal-title">Task ${m.orderIndex} Selesai</div>
+          <div class="modal-title">${this.retryOnly ? 'Simpan hasil' : `Task ${m.orderIndex} Selesai`}</div>
           ${
-            m.postSeqEnabled
+            !this.retryOnly && m.postSeqEnabled
               ? `
             <div class="modal-prompt">${this.escapeHtml(m.postSeqPrompt)}</div>
             <div class="seq-grid">
@@ -2095,7 +2097,7 @@ export class MissionBarUI {
               : ''
           }
           ${
-            m.postTextEnabled
+            !this.retryOnly && m.postTextEnabled
               ? `
             <div class="modal-prompt-text">${this.escapeHtml(m.postTextPrompt)}</div>
             <div class="feedback-chips" role="group" aria-label="Pilih kendala atau kesan cepat">
@@ -2115,7 +2117,7 @@ export class MissionBarUI {
           ${this.modalError ? `<div class="modal-err">${this.escapeHtml(this.modalError)}</div>` : ''}
           <div class="modal-actions">
             <button type="button" class="btn-primary" id="utest-modal-submit" ${this.modalSubmitting ? 'disabled' : ''}>${
-              this.modalSubmitting ? 'Menyimpan...' : 'Lanjut'
+              this.modalSubmitting ? 'Menyimpan...' : this.retryOnly ? 'Coba lagi' : 'Lanjut'
             }</button>
           </div>
         </div>

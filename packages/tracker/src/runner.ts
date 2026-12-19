@@ -5,6 +5,7 @@ import {
   type HintSource,
   type MissionCheckpoint,
 } from '@utest/shared';
+import { MissionTraceReporter } from './modules/mission-trace.js';
 import { BeaconQueue } from './modules/beacon-queue.js';
 import { ClickTracker } from './modules/click-tracker.js';
 import {
@@ -249,6 +250,11 @@ async function fetchWithRetry(
   };
 
   let lastCheckpointToastAt = 0;
+
+  let traceReporter: MissionTraceReporter | undefined;
+  let traceMissionId: string | undefined;
+  nativeAddListener(window, 'pagehide', () => void traceReporter?.flush(true));
+  nativeAddListener(window, 'online', () => void traceReporter?.flush());
 
   const beacon = new BeaconQueue(apiOrigin, sessionToken, config.isPreview);
   const visibilityWatcher = new ElementVisibilityWatcher();
@@ -527,6 +533,7 @@ async function fetchWithRetry(
     }
 
     if (newlyCompleted.length > 0) {
+      traceReporter?.reached(newlyCompleted.map(step => step.id));
       saveMissionState();
       ui.setCompletedCheckpoints(mState.completedCheckpoints);
       const doneCount = cfg.checkpoints.filter((cp) =>
@@ -611,6 +618,7 @@ async function fetchWithRetry(
     stopWatchers();
     const durationMs = getActiveDurationMs();
     mState.resumedAtMs = 0;
+    const trace = traceReporter?.complete(status);
 
     const hasPostModal =
       status === 'success' && (activeMission.postSeqEnabled || activeMission.postTextEnabled);
@@ -625,6 +633,7 @@ async function fetchWithRetry(
         const payloadBody = JSON.stringify({
           sessionToken,
           missionId: activeMission.id,
+          trace,
           status,
           durationMs,
           clickCount: mState.clickCount,
@@ -653,27 +662,14 @@ async function fetchWithRetry(
         }
 
         if (!savedOk) {
-          if (hasPostModal) {
-            pendingFinalize = finalize;
-            ui.setModalSubmitting(
-              false,
-              'Gagal menyimpan hasil (koneksi terganggu). Klik Lanjut untuk coba lagi.',
-            );
-            return;
-          }
-          if (typeof navigator.sendBeacon === 'function') {
-            navigator.sendBeacon(
-              `${apiOrigin}/api/public/sessions/mission-state`,
-              new Blob([payloadBody], { type: 'text/plain' }),
-            );
-          }
-          ui.showToast('Koneksi sempat terganggu saat menyimpan hasil.', 'warning');
+          pendingFinalize = finalize;
+          if (!hasPostModal) ui.showPostMissionModal(true);
+          ui.setModalSubmitting(false, 'Hasil belum tersimpan. Coba lagi saat koneksi tersedia.');
+          return;
         }
       }
 
-      if (hasPostModal) {
-        ui.setModalSubmitting(false);
-      }
+      ui.setModalSubmitting(false);
       clearMissionState(activeMission.id);
 
       if (isSingleTaskPreview) {
@@ -912,6 +908,7 @@ async function fetchWithRetry(
       return false;
     },
     onRestartSinglePreview: () => {
+      traceReporter?.reset();
       clearMissionState(activeMission.id);
       mState = loadMissionState(activeMission);
       navigateOrSetup(activeMission.startUrl || '/');
@@ -929,6 +926,7 @@ async function fetchWithRetry(
     },
     onResetCheckpoints: () => {
       mState.completedCheckpoints = [];
+      traceReporter?.reset();
       saveMissionState();
       ui.setCompletedCheckpoints([]);
       evaluateCheckpoints();
@@ -1039,6 +1037,14 @@ async function fetchWithRetry(
   };
 
   const setupMission = () => {
+    if (traceMissionId !== activeMission.id) {
+      traceMissionId = activeMission.id;
+      traceReporter = activeMission.configVersion && (config.isPreview ||
+        normalizeGuardrailConfig(activeMission.guardrailConfig).checkpoints.length > 0)
+        ? new MissionTraceReporter(sessionToken, apiOrigin, activeMission, fetchWithRetry, config.isPreview)
+        : undefined;
+      traceReporter?.ready();
+    }
     saveMissionState();
     ui.setMission(activeMission, config.missions.length, {
       hintOpen: mState.usedHint,
@@ -1057,6 +1063,7 @@ async function fetchWithRetry(
   };
 
   const routeWatcher = new RouteWatcher((nextUrl) => {
+    if (!stateLocked) traceReporter?.ready();
     if (stateLocked || !mState.briefingStarted) return;
     clickTracker.ensureStarted();
     const cpAdvanced = evaluateCheckpoints();
