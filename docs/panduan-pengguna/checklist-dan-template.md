@@ -125,3 +125,25 @@ Sebelum mengirim undangan, pastikan durasi, jenis data, privasi, dan pernyataan 
 - **Usulan:** uji label dan posisi kontrol keranjang.
 
 Bedakan bukti yang tercatat dengan interpretasi tim. Jika replay tersedia, simpan rujukan sesi dan titik waktu agar temuan dapat ditinjau lagi.
+# Memulihkan sesi selesai yang belum terhitung
+
+Gunakan prosedur ini setelah pembaruan runner ketika sesi lama mungkin sudah menyelesaikan semua tugas, tetapi statusnya masih terbuka. Pemulihan hanya berlaku untuk studi tanpa SUS dan tanpa pertanyaan akhir kustom.
+
+1. Pastikan pemilik studi mengonfirmasi bahwa studi tidak memakai SUS atau pertanyaan akhir ketika sesi kandidat berlangsung.
+2. Buat snapshot database dan catat status studi serta kuotanya.
+3. Jalankan dry run. Ganti UUID studi dan cutoff UTC dengan nilai yang sudah disepakati.
+
+   ```bash
+   pnpm --filter @utest/api exec tsx src/db/recover-legacy-sessions.ts --study-id UUID-STUDI --before 2026-12-19T00:00:00Z
+   ```
+
+4. Periksa ID kandidat dan waktu tugas terakhir. Pastikan tidak ada drop-off, tugas yang hilang, sesi preview, atau tugas yang selesai setelah cutoff. Tinjau `closesStudy` karena apply dapat menutup studi yang sudah memenuhi kuota.
+5. Setelah hasil dry run disetujui, terapkan hanya ID yang telah diperiksa.
+
+   ```bash
+   pnpm --filter @utest/api exec tsx src/db/recover-legacy-sessions.ts --study-id UUID-STUDI --before 2026-12-19T00:00:00Z --apply --session-ids UUID-SESI-1,UUID-SESI-2
+   ```
+
+6. Jalankan dry run lagi. Kandidat terpulihkan harus hilang dari daftar. Cocokkan angka selesai pada dashboard dan ekspor CSV/XLSX dengan snapshot.
+
+Jika hasil tidak cocok, hentikan batch berikutnya dan gunakan snapshot untuk menyelidiki sesi terkait.

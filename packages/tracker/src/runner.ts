@@ -6,6 +6,7 @@ import {
   type MissionCheckpoint,
 } from '@utest/shared';
 import { MissionTraceReporter } from './modules/mission-trace.js';
+import { clearPendingMissionResult, readPendingMissionResult, storePendingMissionResult } from './modules/pending-mission-result.js';
 import { BeaconQueue } from './modules/beacon-queue.js';
 import { ClickTracker } from './modules/click-tracker.js';
 import {
@@ -77,6 +78,31 @@ async function fetchWithRetry(
     if (!res.ok) return;
     config = (await res.json()) as RunnerConfigResponse;
   } catch {
+    return;
+  }
+
+  const pendingKey = `__utest_pending_result_${sessionToken}`;
+  const pending = readPendingMissionResult(sessionStorage, pendingKey);
+  if (pending && (config.status !== 'in_progress' || config.currentMissionIndex > pending.missionIndex)) {
+    clearPendingMissionResult(sessionStorage, pendingKey);
+  } else if (pending && config.currentMissionIndex === pending.missionIndex &&
+      config.missions[pending.missionIndex]?.id === pending.missionId) {
+    try {
+      const response = await fetchWithRetry(`${apiOrigin}/api/public/sessions/mission-state`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: pending.body, keepalive: true,
+      });
+      if (response.ok) {
+        clearPendingMissionResult(sessionStorage, pendingKey);
+        window.location.reload();
+      }
+    } catch {
+      // Keep the payload for the next page load.
+    }
+    return;
+  }
+
+  if (config.status === 'completed') {
+    window.location.href = config.returnUrl;
     return;
   }
 
@@ -648,6 +674,9 @@ async function fetchWithRetry(
           feedbackText,
           feedbackTags,
         });
+        const canRetryAfterReload = storePendingMissionResult(sessionStorage, pendingKey, {
+          missionId: activeMission.id, missionIndex: currentIdx, body: payloadBody,
+        });
         let savedOk = false;
         try {
           const res = await fetchWithRetry(`${apiOrigin}/api/public/sessions/mission-state`, {
@@ -657,6 +686,7 @@ async function fetchWithRetry(
             keepalive: true,
           });
           savedOk = res.ok;
+          if (savedOk && canRetryAfterReload) clearPendingMissionResult(sessionStorage, pendingKey);
         } catch {
           savedOk = false;
         }
