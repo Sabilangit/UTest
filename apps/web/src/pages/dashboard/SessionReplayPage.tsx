@@ -120,6 +120,7 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
     queryFn: () =>
       apiFetch<ReplayResponse>(`/api/studies/${studyId}/sessions/${sessionId}/replay`),
     enabled: Boolean(studyId && sessionId),
+    staleTime: 2 * 60_000,
   });
 
   const deleteMutation = useMutation({
@@ -147,35 +148,104 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
       newIssueTitle?: string;
       newIssueSeverity?: NielsenSeverity;
     }) =>
-      apiFetch(`/api/studies/${studyId}/sessions/${sessionId}/notes`, {
+      apiFetch<{ note: ReplayNoteDto | null }>(`/api/studies/${studyId}/sessions/${sessionId}/notes`, {
         method: 'POST',
         body: JSON.stringify(payload),
       }),
-    onSuccess: () => {
+    onMutate: async (payload) => {
+      await queryClient.cancelQueries({ queryKey: ['session-replay', studyId, sessionId] });
+      const prev = queryClient.getQueryData<ReplayResponse>(['session-replay', studyId, sessionId]);
+      const prevDraft = { noteText, noteTag, newIssueTitle, noteIssueSelect };
+      if (prev) {
+        const firstTs =
+          (prev.events[0] as { timestamp?: number } | undefined)?.timestamp ?? payload.timestampMs;
+        const mission = payload.missionId
+          ? prev.missionResults.find((mr) => mr.missionId === payload.missionId)
+          : undefined;
+        const issue = payload.issueId
+          ? prev.studyIssues?.find((iss) => iss.id === payload.issueId)
+          : undefined;
+        const tempNote: ReplayNoteDto = {
+          id: `temp-${Date.now()}`,
+          studyId,
+          sessionId,
+          participantCode: prev.session.participantCode,
+          missionId: payload.missionId,
+          missionOrderIndex: mission?.orderIndex ?? null,
+          missionTitle: mission?.missionTitle ?? null,
+          issueId: payload.issueId,
+          issueTitle: payload.newIssueTitle || issue?.title || null,
+          issueSeverity: (payload.newIssueSeverity ?? issue?.severity ?? null) as NielsenSeverity | null,
+          timestampMs: payload.timestampMs,
+          offsetMs: Math.max(0, payload.timestampMs - firstTs),
+          note: payload.note,
+          tag: payload.tag,
+          createdAt: new Date().toISOString(),
+        };
+        const nextNotes = [...(prev.replayNotes ?? []), tempNote].sort(
+          (a, b) => a.timestampMs - b.timestampMs,
+        );
+        queryClient.setQueryData<ReplayResponse>(['session-replay', studyId, sessionId], {
+          ...prev,
+          replayNotes: nextNotes,
+        });
+      }
       setNoteText('');
       setNoteTag('');
       setNewIssueTitle('');
       if (noteIssueSelect === '__new__') setNoteIssueSelect('');
+      return { prev, prevDraft };
+    },
+    onSuccess: () => {
+      toast('Momen replay disimpan');
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) {
+        queryClient.setQueryData(['session-replay', studyId, sessionId], ctx.prev);
+      }
+      if (ctx?.prevDraft) {
+        setNoteText(ctx.prevDraft.noteText);
+        setNoteTag(ctx.prevDraft.noteTag);
+        setNewIssueTitle(ctx.prevDraft.newIssueTitle);
+        setNoteIssueSelect(ctx.prevDraft.noteIssueSelect);
+      }
+      toast(err instanceof ApiError ? err.message : 'Gagal menyimpan momen', 'error');
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['session-replay', studyId, sessionId] });
       queryClient.invalidateQueries({ queryKey: ['study-issues', studyId] });
       queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
-      toast('Momen replay disimpan');
-    },
-    onError: (err) => {
-      toast(err instanceof ApiError ? err.message : 'Gagal menyimpan momen', 'error');
     },
   });
 
   const deleteNoteMutation = useMutation({
     mutationFn: (noteId: string) =>
       apiFetch(`/api/studies/${studyId}/notes/${noteId}`, { method: 'DELETE' }),
+    onMutate: async (noteId) => {
+      await queryClient.cancelQueries({ queryKey: ['session-replay', studyId, sessionId] });
+      const prev = queryClient.getQueryData<ReplayResponse>(['session-replay', studyId, sessionId]);
+      if (prev) {
+        queryClient.setQueryData<ReplayResponse>(['session-replay', studyId, sessionId], {
+          ...prev,
+          replayNotes: (prev.replayNotes ?? []).filter((n) => n.id !== noteId),
+        });
+      }
+      return { prev };
+    },
     onSuccess: () => {
+      toast('Momen dihapus');
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) {
+        queryClient.setQueryData(['session-replay', studyId, sessionId], ctx.prev);
+      }
+      toast('Gagal menghapus momen', 'error');
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['session-replay', studyId, sessionId] });
       queryClient.invalidateQueries({ queryKey: ['study-issues', studyId] });
       queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
-      toast('Momen dihapus');
     },
-    onError: () => toast('Gagal menghapus momen', 'error'),
   });
 
   const saveQualitative = async (

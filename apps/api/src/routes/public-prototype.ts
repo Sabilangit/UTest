@@ -19,7 +19,13 @@ import {
   studies,
 } from '../db/schema.js';
 import {
-  PROTOTYPE_SCREEN_META_COLUMNS,
+  getCachedPrototypeMeta,
+  getCachedStudyMissions,
+  getCachedSurveyQuestions,
+  invalidatePrototypeMetaCache,
+  invalidateStudyCache,
+} from '../services/cache.js';
+import {
   serializeHotspotRow,
   serializeScreenRow,
   verifyPrototypeSyncToken,
@@ -90,31 +96,23 @@ publicPrototypeRoutes.get('/config', async (c) => {
     return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
   }
 
-  const [study] = await db.select().from(studies).where(eq(studies.id, session.studyId));
+  const [study, studyMissions, protoMeta, studyQuestions, chunkMaxRows] = await Promise.all([
+    db.select().from(studies).where(eq(studies.id, session.studyId)).then((rows) => rows[0]),
+    getCachedStudyMissions(session.studyId),
+    getCachedPrototypeMeta(session.studyId),
+    getCachedSurveyQuestions(session.studyId),
+    db
+      .select({ maxIdx: sql<number>`COALESCE(MAX(${replayChunks.chunkIndex}), -1)` })
+      .from(replayChunks)
+      .where(eq(replayChunks.sessionId, session.id)),
+  ]);
   if (!study) {
     return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
   }
 
-  const studyMissions = await db
-    .select()
-    .from(missions)
-    .where(eq(missions.studyId, study.id))
-    .orderBy(asc(missions.orderIndex));
-
-
-  const screens = await db
-    .select(PROTOTYPE_SCREEN_META_COLUMNS)
-    .from(prototypeScreens)
-    .where(eq(prototypeScreens.studyId, study.id))
-    .orderBy(asc(prototypeScreens.orderIndex));
-
-  const hotspots = await db
-    .select()
-    .from(prototypeHotspots)
-    .where(eq(prototypeHotspots.studyId, study.id));
-
+  const { screens, hotspots } = protoMeta;
   const appBase = env.APP_URL.replace(/\/$/, '');
-  const needsSurvey = await needsStudySurvey(db, study);
+  const needsSurvey = study.enableSus || studyQuestions.length > 0;
   const returnPath = needsSurvey
     ? `/t/${study.shortCode}/survey?sessionToken=${encodeURIComponent(session.sessionToken)}${session.isPreview ? '&preview=1' : ''}`
     : `/t/${study.shortCode}/thanks`;
@@ -124,7 +122,7 @@ publicPrototypeRoutes.get('/config', async (c) => {
   const currentMission = studyMissions[session.currentMissionIndex];
   if (!session.isPreview && currentMission) {
     const [mr] = await db
-      .select()
+      .select({ usedHint: missionResults.usedHint, hintSource: missionResults.hintSource })
       .from(missionResults)
       .where(
         and(
@@ -138,10 +136,7 @@ publicPrototypeRoutes.get('/config', async (c) => {
     }
   }
 
-  const [chunkMaxRow] = await db
-    .select({ maxIdx: sql<number>`COALESCE(MAX(${replayChunks.chunkIndex}), -1)` })
-    .from(replayChunks)
-    .where(eq(replayChunks.sessionId, session.id));
+  const chunkMaxRow = chunkMaxRows[0];
   const nextReplayChunkIndex = Number(chunkMaxRow?.maxIdx ?? -1) + 1;
 
   return c.json({
@@ -213,6 +208,8 @@ publicPrototypeRoutes.post('/sync/init', async (c) => {
       updatedAt: new Date(),
     })
     .where(eq(studies.id, study.id));
+  invalidateStudyCache(study.id, study.shortCode);
+  invalidatePrototypeMetaCache(study.id);
 
   return c.json({ ok: true, studyId: study.id });
 });
@@ -252,6 +249,7 @@ publicPrototypeRoutes.post('/sync/screen', async (c) => {
       mimeType: parsed.data.mimeType,
     })
     .returning({ id: prototypeScreens.id, figmaNodeId: prototypeScreens.figmaNodeId });
+  invalidatePrototypeMetaCache(claims.studyId);
 
   return c.json({ screenId: created.id, figmaNodeId: created.figmaNodeId }, 201);
 });
@@ -325,6 +323,8 @@ publicPrototypeRoutes.post('/sync/hotspots', async (c) => {
       },
     })
     .where(eq(studies.id, claims.studyId));
+  invalidateStudyCache(claims.studyId);
+  invalidatePrototypeMetaCache(claims.studyId);
 
   return c.json({ ok: true, hotspotCount: values.length });
 });

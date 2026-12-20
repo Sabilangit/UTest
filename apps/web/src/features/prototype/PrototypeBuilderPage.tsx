@@ -326,7 +326,30 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
         method: 'PUT',
         body: JSON.stringify({ orderedIds: vars.orderedIds }),
       }),
-    onError: (err, vars) => {
+    onMutate: async (vars) => {
+      await queryClient.cancelQueries({ queryKey: ['study', studyId] });
+      const prevStudy = queryClient.getQueryData<{ study: StudyDetail }>(['study', studyId]);
+      if (prevStudy) {
+        const map = new Map(prevStudy.study.missions.map((m) => [m.id, m]));
+        const nextMissions = vars.orderedIds
+          .map((id, idx) => {
+            const m = map.get(id);
+            return m ? { ...m, orderIndex: idx + 1 } : null;
+          })
+          .filter((m): m is MissionItem => m !== null);
+        if (nextMissions.length === prevStudy.study.missions.length) {
+          queryClient.setQueryData<{ study: StudyDetail }>(['study', studyId], {
+            ...prevStudy,
+            study: { ...prevStudy.study, missions: nextMissions },
+          });
+        }
+      }
+      return { prevStudy };
+    },
+    onError: (err, vars, ctx) => {
+      if (ctx?.prevStudy) {
+        queryClient.setQueryData(['study', studyId], ctx.prevStudy);
+      }
       setStudyDraft((prev) => (prev ? { ...prev, missions: vars.previousMissions } : prev));
       toast(err instanceof ApiError ? err.message : 'Gagal mengubah urutan task', 'error');
     },
@@ -472,6 +495,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
   const moveScreen = async (idx: number, dir: -1 | 1) => {
     const targetIdx = idx + dir;
     if (targetIdx < 0 || targetIdx >= screens.length) return;
+    await queryClient.cancelQueries({ queryKey: ['prototype-data', studyId] });
     const prevProto = queryClient.getQueryData<PrototypeStudyResponse>(['prototype-data', studyId]);
     const next = [...screens];
     [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
@@ -643,16 +667,35 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                     className="w-full"
                     value={prototypeConfig.viewportPreset}
                     onChange={async (e) => {
+                      const nextPreset = e.target.value as PrototypeViewportPreset;
+                      await queryClient.cancelQueries({ queryKey: ['prototype-data', studyId] });
+                      const prevProto = queryClient.getQueryData<PrototypeStudyResponse>([
+                        'prototype-data',
+                        studyId,
+                      ]);
+                      if (prevProto) {
+                        queryClient.setQueryData<PrototypeStudyResponse>(
+                          ['prototype-data', studyId],
+                          {
+                            ...prevProto,
+                            prototypeConfig: {
+                              ...prevProto.prototypeConfig,
+                              viewportPreset: nextPreset,
+                            },
+                          },
+                        );
+                      }
                       try {
                         await apiFetch(`/api/studies/${studyId}/prototype/config`, {
                           method: 'PATCH',
-                          body: JSON.stringify({
-                            viewportPreset: e.target.value as PrototypeViewportPreset,
-                          }),
+                          body: JSON.stringify({ viewportPreset: nextPreset }),
                         });
                         refreshPrototype();
                         toast('Preset layar diperbarui');
                       } catch (err) {
+                        if (prevProto) {
+                          queryClient.setQueryData(['prototype-data', studyId], prevProto);
+                        }
                         toast(
                           err instanceof ApiError ? err.message : 'Gagal memperbarui preset layar',
                           'error',
@@ -750,6 +793,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                             type="button"
                             onClick={async () => {
                               const nextScroll = scr.scrollDirection === 'vertical' ? 'none' : 'vertical';
+                              await queryClient.cancelQueries({ queryKey: ['prototype-data', studyId] });
                               const prevProto = queryClient.getQueryData<PrototypeStudyResponse>([
                                 'prototype-data',
                                 studyId,
@@ -1389,14 +1433,64 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                   highlightedHotspotIds={highlightedHotspotIds}
                   flowHealth={analyzePrototypeFlow(screens, hotspots, studyDraft.missions)}
                   onCreateHotspot={async (input) => {
+                    await queryClient.cancelQueries({ queryKey: ['prototype-data', studyId] });
+                    const prevProto = queryClient.getQueryData<PrototypeStudyResponse>([
+                      'prototype-data',
+                      studyId,
+                    ]);
+                    const tempId = `temp-${Date.now()}`;
+                    if (prevProto) {
+                      queryClient.setQueryData<PrototypeStudyResponse>(
+                        ['prototype-data', studyId],
+                        {
+                          ...prevProto,
+                          hotspots: [
+                            ...prevProto.hotspots,
+                            {
+                              id: tempId,
+                              studyId,
+                              screenId: input.screenId,
+                              figmaNodeId: '',
+                              label: input.label ?? '',
+                              xPct: input.xPct,
+                              yPct: input.yPct,
+                              wPct: input.wPct,
+                              hPct: input.hPct,
+                              actionType: input.actionType ?? 'navigate',
+                              targetScreenId: input.targetScreenId ?? null,
+                              transitionType: 'instant',
+                              overlayPosition: 'center',
+                            },
+                          ],
+                        },
+                      );
+                    }
                     try {
-                      await apiFetch(`/api/studies/${studyId}/prototype/hotspots`, {
-                        method: 'POST',
-                        body: JSON.stringify(input),
-                      });
+                      const res = await apiFetch<{ hotspot: PrototypeHotspotDto }>(
+                        `/api/studies/${studyId}/prototype/hotspots`,
+                        {
+                          method: 'POST',
+                          body: JSON.stringify(input),
+                        },
+                      );
+                      queryClient.setQueryData<PrototypeStudyResponse>(
+                        ['prototype-data', studyId],
+                        (cur) =>
+                          cur
+                            ? {
+                                ...cur,
+                                hotspots: cur.hotspots.map((h) =>
+                                  h.id === tempId ? res.hotspot : h,
+                                ),
+                              }
+                            : cur,
+                      );
                       refreshPrototype();
                       toast('Hotspot ditambahkan');
                     } catch (err) {
+                      if (prevProto) {
+                        queryClient.setQueryData(['prototype-data', studyId], prevProto);
+                      }
                       toast(
                         err instanceof ApiError ? err.message : 'Gagal menambahkan hotspot',
                         'error',
@@ -1404,6 +1498,22 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                     }
                   }}
                   onUpdateHotspot={async (hotspotId, patch) => {
+                    await queryClient.cancelQueries({ queryKey: ['prototype-data', studyId] });
+                    const prevProto = queryClient.getQueryData<PrototypeStudyResponse>([
+                      'prototype-data',
+                      studyId,
+                    ]);
+                    if (prevProto) {
+                      queryClient.setQueryData<PrototypeStudyResponse>(
+                        ['prototype-data', studyId],
+                        {
+                          ...prevProto,
+                          hotspots: prevProto.hotspots.map((h) =>
+                            h.id === hotspotId ? { ...h, ...patch } : h,
+                          ),
+                        },
+                      );
+                    }
                     try {
                       await apiFetch(`/api/studies/${studyId}/prototype/hotspots/${hotspotId}`, {
                         method: 'PATCH',
@@ -1411,6 +1521,9 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                       });
                       refreshPrototype();
                     } catch (err) {
+                      if (prevProto) {
+                        queryClient.setQueryData(['prototype-data', studyId], prevProto);
+                      }
                       toast(
                         err instanceof ApiError ? err.message : 'Gagal memperbarui hotspot',
                         'error',
@@ -1418,6 +1531,20 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                     }
                   }}
                   onDeleteHotspot={async (hotspotId) => {
+                    await queryClient.cancelQueries({ queryKey: ['prototype-data', studyId] });
+                    const prevProto = queryClient.getQueryData<PrototypeStudyResponse>([
+                      'prototype-data',
+                      studyId,
+                    ]);
+                    if (prevProto) {
+                      queryClient.setQueryData<PrototypeStudyResponse>(
+                        ['prototype-data', studyId],
+                        {
+                          ...prevProto,
+                          hotspots: prevProto.hotspots.filter((h) => h.id !== hotspotId),
+                        },
+                      );
+                    }
                     try {
                       await apiFetch(`/api/studies/${studyId}/prototype/hotspots/${hotspotId}`, {
                         method: 'DELETE',
@@ -1425,6 +1552,9 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                       refreshPrototype();
                       toast('Hotspot dihapus');
                     } catch (err) {
+                      if (prevProto) {
+                        queryClient.setQueryData(['prototype-data', studyId], prevProto);
+                      }
                       toast(
                         err instanceof ApiError ? err.message : 'Gagal menghapus hotspot',
                         'error',
@@ -1536,15 +1666,33 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
         onCancel={() => setDeleteScreenTarget(null)}
         onConfirm={async () => {
           if (!deleteScreenTarget) return;
+          const target = deleteScreenTarget;
           setDeletingScreen(true);
+          setDeleteScreenTarget(null);
+          await queryClient.cancelQueries({ queryKey: ['prototype-data', studyId] });
+          const prevProto = queryClient.getQueryData<PrototypeStudyResponse>([
+            'prototype-data',
+            studyId,
+          ]);
+          if (prevProto) {
+            queryClient.setQueryData<PrototypeStudyResponse>(['prototype-data', studyId], {
+              ...prevProto,
+              screens: prevProto.screens
+                .filter((s) => s.id !== target.id)
+                .map((s, i) => ({ ...s, orderIndex: i + 1 })),
+              hotspots: prevProto.hotspots.filter((h) => h.screenId !== target.id),
+            });
+          }
           try {
-            await apiFetch(`/api/studies/${studyId}/prototype/screens/${deleteScreenTarget.id}`, {
+            await apiFetch(`/api/studies/${studyId}/prototype/screens/${target.id}`, {
               method: 'DELETE',
             });
             refreshPrototype();
-            setDeleteScreenTarget(null);
             toast('Screen dihapus');
           } catch (err) {
+            if (prevProto) {
+              queryClient.setQueryData(['prototype-data', studyId], prevProto);
+            }
             toast(
               err instanceof ApiError ? err.message : 'Gagal menghapus screen',
               'error',

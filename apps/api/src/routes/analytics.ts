@@ -1,6 +1,6 @@
 import zlib from 'node:zlib';
 import { Hono, type Context } from 'hono';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, lt, or } from 'drizzle-orm';
 import {
   buildAutoIssueFlags,
   bulkDeleteSessionsSchema,
@@ -82,10 +82,10 @@ analyticsRoutes.get('/:studyId/missions/:missionId/checkpoints', async c => {
 analyticsRoutes.get('/:studyId/analytics', async (c) => {
   const user = c.get('user');
   const { studyId } = c.req.param();
-  const { error } = await getOwnedStudy(c, studyId, user.sub);
-  if (error) return error;
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
 
-  const data = await getStudyAnalyticsAndTables(studyId, parseSegmentationFilters(c));
+  const data = await getStudyAnalyticsAndTables(studyId, parseSegmentationFilters(c), study);
   if (!data) return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
 
   return c.json({
@@ -97,10 +97,10 @@ analyticsRoutes.get('/:studyId/analytics', async (c) => {
 analyticsRoutes.get('/:studyId/reports/tables', async (c) => {
   const user = c.get('user');
   const { studyId } = c.req.param();
-  const { error } = await getOwnedStudy(c, studyId, user.sub);
-  if (error) return error;
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
 
-  const data = await getStudyAnalyticsAndTables(studyId, parseSegmentationFilters(c));
+  const data = await getStudyAnalyticsAndTables(studyId, parseSegmentationFilters(c), study);
   if (!data) return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
 
   return c.json({
@@ -156,48 +156,36 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
   const viewportBucket = (c.req.query('viewportBucket') || 'desktop') as ViewportBucket;
   const missionId = c.req.query('missionId');
 
-  const nonPreviewSessions = await db
-    .select({ id: sessions.id })
-    .from(sessions)
-    .where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, false)));
-  const nonPreviewIds = new Set(nonPreviewSessions.map((s) => s.id));
+  const [distinctUrlRows, screens] = await Promise.all([
+    db
+      .selectDistinct({ pageUrl: clickEvents.pageUrl })
+      .from(clickEvents)
+      .innerJoin(sessions, eq(sessions.id, clickEvents.sessionId))
+      .where(and(eq(clickEvents.studyId, studyId), eq(sessions.isPreview, false)))
+      .orderBy(asc(clickEvents.pageUrl)),
+    study.targetType === 'prototype'
+      ? db
+          .select({
+            id: prototypeScreens.id,
+            name: prototypeScreens.name,
+            width: prototypeScreens.width,
+            height: prototypeScreens.height,
+            orderIndex: prototypeScreens.orderIndex,
+          })
+          .from(prototypeScreens)
+          .where(eq(prototypeScreens.studyId, studyId))
+          .orderBy(asc(prototypeScreens.orderIndex))
+      : Promise.resolve([]),
+  ]);
 
-  const allClicks = await db
-    .select()
-    .from(clickEvents)
-    .where(eq(clickEvents.studyId, studyId))
-    .orderBy(asc(clickEvents.timestampMs));
-
-  const validClicks = allClicks.filter((cl) => nonPreviewIds.has(cl.sessionId));
-  let pageUrls = Array.from(new Set(validClicks.map((cl) => cl.pageUrl))).sort();
+  let pageUrls = distinctUrlRows.map((r) => r.pageUrl);
 
   let screenNames: Record<string, string> | undefined;
   let prototypeScreenImageUrl: string | null = null;
   let prototypeScreenDims: { w: number; h: number } | null = null;
-  let screenHotspots: {
-    id: string;
-    label: string;
-    xPct: number;
-    yPct: number;
-    wPct: number;
-    hPct: number;
-    actionType: string;
-    targetScreenId: string | null;
-  }[] = [];
+  let matchedScreenIdForHotspots: string | null = null;
 
   if (study.targetType === 'prototype') {
-    const screens = await db
-      .select({
-        id: prototypeScreens.id,
-        name: prototypeScreens.name,
-        width: prototypeScreens.width,
-        height: prototypeScreens.height,
-        orderIndex: prototypeScreens.orderIndex,
-      })
-      .from(prototypeScreens)
-      .where(eq(prototypeScreens.studyId, studyId))
-      .orderBy(asc(prototypeScreens.orderIndex));
-
     screenNames = {};
     const orderedKeys: string[] = [];
     for (const s of screens) {
@@ -214,54 +202,89 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
     if (matchedScreen) {
       prototypeScreenImageUrl = `/api/public/prototype/screens/${matchedScreen.id}/image`;
       prototypeScreenDims = { w: matchedScreen.width, h: matchedScreen.height };
-      const hsRows = await db
-        .select({
-          id: prototypeHotspots.id,
-          label: prototypeHotspots.label,
-          xPct: prototypeHotspots.xPct,
-          yPct: prototypeHotspots.yPct,
-          wPct: prototypeHotspots.wPct,
-          hPct: prototypeHotspots.hPct,
-          actionType: prototypeHotspots.actionType,
-          targetScreenId: prototypeHotspots.targetScreenId,
-        })
-        .from(prototypeHotspots)
-        .where(
-          and(
-            eq(prototypeHotspots.studyId, studyId),
-            eq(prototypeHotspots.screenId, matchedScreen.id),
-          ),
-        );
-      screenHotspots = hsRows;
+      matchedScreenIdForHotspots = matchedScreen.id;
     }
   }
 
   const activeUrl = pageUrlQuery || pageUrls[0] || '/';
-
-  const filtered = validClicks.filter(
-    (cl) =>
-      cl.pageUrl === activeUrl &&
-      cl.viewportBucket === viewportBucket &&
-      (!missionId || cl.missionId === missionId),
-  );
-
   const normalized = normalizeUrl(activeUrl);
-  const [snapshot] = await db
-    .select({
-      id: pageSnapshots.id,
-      source: pageSnapshots.source,
-      mimeType: pageSnapshots.mimeType,
-      docW: pageSnapshots.docW,
-      docH: pageSnapshots.docH,
-    })
-    .from(pageSnapshots)
-    .where(
-      and(
-        eq(pageSnapshots.studyId, studyId),
-        eq(pageSnapshots.normalizedUrl, normalized),
-        eq(pageSnapshots.viewportBucket, viewportBucket),
+
+  const clickFilters = [
+    eq(clickEvents.studyId, studyId),
+    eq(clickEvents.pageUrl, activeUrl),
+    eq(clickEvents.viewportBucket, viewportBucket),
+    eq(sessions.isPreview, false),
+  ];
+  if (missionId) {
+    clickFilters.push(eq(clickEvents.missionId, missionId));
+  }
+
+  const [filtered, snapshotRows, screenHotspots] = await Promise.all([
+    db
+      .select({
+        id: clickEvents.id,
+        studyId: clickEvents.studyId,
+        sessionId: clickEvents.sessionId,
+        missionId: clickEvents.missionId,
+        pageUrl: clickEvents.pageUrl,
+        viewportBucket: clickEvents.viewportBucket,
+        xPct: clickEvents.xPct,
+        yPct: clickEvents.yPct,
+        pageX: clickEvents.pageX,
+        pageY: clickEvents.pageY,
+        docW: clickEvents.docW,
+        docH: clickEvents.docH,
+        isWrongClick: clickEvents.isWrongClick,
+        isRageClick: clickEvents.isRageClick,
+        isDeadClick: clickEvents.isDeadClick,
+        cssSelector: clickEvents.cssSelector,
+        elementTag: clickEvents.elementTag,
+        elementText: clickEvents.elementText,
+        timestampMs: clickEvents.timestampMs,
+      })
+      .from(clickEvents)
+      .innerJoin(sessions, eq(sessions.id, clickEvents.sessionId))
+      .where(and(...clickFilters))
+      .orderBy(asc(clickEvents.timestampMs)),
+    db
+      .select({
+        id: pageSnapshots.id,
+        source: pageSnapshots.source,
+        mimeType: pageSnapshots.mimeType,
+        docW: pageSnapshots.docW,
+        docH: pageSnapshots.docH,
+      })
+      .from(pageSnapshots)
+      .where(
+        and(
+          eq(pageSnapshots.studyId, studyId),
+          eq(pageSnapshots.normalizedUrl, normalized),
+          eq(pageSnapshots.viewportBucket, viewportBucket),
+        ),
       ),
-    );
+    matchedScreenIdForHotspots
+      ? db
+          .select({
+            id: prototypeHotspots.id,
+            label: prototypeHotspots.label,
+            xPct: prototypeHotspots.xPct,
+            yPct: prototypeHotspots.yPct,
+            wPct: prototypeHotspots.wPct,
+            hPct: prototypeHotspots.hPct,
+            actionType: prototypeHotspots.actionType,
+            targetScreenId: prototypeHotspots.targetScreenId,
+          })
+          .from(prototypeHotspots)
+          .where(
+            and(
+              eq(prototypeHotspots.studyId, studyId),
+              eq(prototypeHotspots.screenId, matchedScreenIdForHotspots),
+            ),
+          )
+      : Promise.resolve([]),
+  ]);
+
+  const snapshot = snapshotRows[0];
 
   return c.json({
     pageUrls,
@@ -345,14 +368,34 @@ analyticsRoutes.get('/:studyId/snapshots/:snapshotId/asset', async (c) => {
   const { error } = await getOwnedStudy(c, studyId, user.sub);
   if (error) return error;
 
+  const [meta] = await db
+    .select({
+      id: pageSnapshots.id,
+      mimeType: pageSnapshots.mimeType,
+      updatedAt: pageSnapshots.updatedAt,
+    })
+    .from(pageSnapshots)
+    .where(and(eq(pageSnapshots.id, snapshotId), eq(pageSnapshots.studyId, studyId)));
+  if (!meta) return apiError(c, 404, 'NOT_FOUND', 'Snapshot tidak ditemukan.');
+
+  const etag = `"${meta.id}-${meta.updatedAt.getTime()}"`;
+  if (c.req.header('If-None-Match') === etag) {
+    return c.body(null, 304, {
+      ETag: etag,
+      'Cache-Control': 'private, no-cache',
+    });
+  }
+
   const [snap] = await db
-    .select()
+    .select({ payloadBytes: pageSnapshots.payloadBytes, mimeType: pageSnapshots.mimeType })
     .from(pageSnapshots)
     .where(and(eq(pageSnapshots.id, snapshotId), eq(pageSnapshots.studyId, studyId)));
   if (!snap) return apiError(c, 404, 'NOT_FOUND', 'Snapshot tidak ditemukan.');
 
   return c.body(new Uint8Array(snap.payloadBytes), 200, {
     'Content-Type': snap.mimeType,
+    ETag: etag,
+    'Cache-Control': 'private, no-cache',
   });
 });
 
@@ -461,15 +504,86 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
     .where(and(eq(sessions.id, sessionId), eq(sessions.studyId, studyId)));
   if (!sess) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
 
-  const orderedSessions = await db
-    .select({ id: sessions.id, participantSeq: sessions.participantSeq })
-    .from(sessions)
-    .where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, false)))
-    .orderBy(asc(sessions.participantSeq));
-  const curIdx = orderedSessions.findIndex((s) => s.id === sessionId);
-  const prevRow = curIdx > 0 ? orderedSessions[curIdx - 1] : null;
-  const nextRow =
-    curIdx >= 0 && curIdx < orderedSessions.length - 1 ? orderedSessions[curIdx + 1] : null;
+  const [prevRows, nextRows, chunks, results, studyMissions, clicks, issueList] = await Promise.all([
+    sess.participantSeq !== null
+      ? db
+          .select({ id: sessions.id, participantSeq: sessions.participantSeq })
+          .from(sessions)
+          .where(
+            and(
+              eq(sessions.studyId, studyId),
+              eq(sessions.isPreview, false),
+              lt(sessions.participantSeq, sess.participantSeq),
+            ),
+          )
+          .orderBy(desc(sessions.participantSeq))
+          .limit(1)
+      : Promise.resolve([]),
+    sess.participantSeq !== null
+      ? db
+          .select({ id: sessions.id, participantSeq: sessions.participantSeq })
+          .from(sessions)
+          .where(
+            and(
+              eq(sessions.studyId, studyId),
+              eq(sessions.isPreview, false),
+              gt(sessions.participantSeq, sess.participantSeq),
+            ),
+          )
+          .orderBy(asc(sessions.participantSeq))
+          .limit(1)
+      : Promise.resolve([]),
+    db
+      .select({
+        payloadGzip: replayChunks.payloadGzip,
+        firstTimestampMs: replayChunks.firstTimestampMs,
+        lastTimestampMs: replayChunks.lastTimestampMs,
+      })
+      .from(replayChunks)
+      .where(eq(replayChunks.sessionId, sessionId))
+      .orderBy(asc(replayChunks.chunkIndex)),
+    db
+      .select()
+      .from(missionResults)
+      .where(eq(missionResults.sessionId, sessionId)),
+    db
+      .select({
+        id: missions.id,
+        orderIndex: missions.orderIndex,
+        title: missions.title,
+      })
+      .from(missions)
+      .where(eq(missions.studyId, studyId))
+      .orderBy(asc(missions.orderIndex)),
+    db
+      .select({
+        isWrongClick: clickEvents.isWrongClick,
+        isRageClick: clickEvents.isRageClick,
+        timestampMs: clickEvents.timestampMs,
+      })
+      .from(clickEvents)
+      .where(
+        and(
+          eq(clickEvents.sessionId, sessionId),
+          or(eq(clickEvents.isWrongClick, true), eq(clickEvents.isRageClick, true)),
+        ),
+      )
+      .orderBy(asc(clickEvents.timestampMs)),
+    db
+      .select({
+        id: studyIssues.id,
+        title: studyIssues.title,
+        severity: studyIssues.severity,
+        tag: studyIssues.tag,
+        status: studyIssues.status,
+      })
+      .from(studyIssues)
+      .where(eq(studyIssues.studyId, studyId))
+      .orderBy(desc(studyIssues.severity), desc(studyIssues.createdAt)),
+  ]);
+
+  const prevRow = prevRows[0] ?? null;
+  const nextRow = nextRows[0] ?? null;
   const adjacentSessions = {
     prev: prevRow
       ? { id: prevRow.id, participantCode: `R${prevRow.participantSeq ?? '?'}` }
@@ -478,12 +592,6 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
       ? { id: nextRow.id, participantCode: `R${nextRow.participantSeq ?? '?'}` }
       : null,
   };
-
-  const chunks = await db
-    .select()
-    .from(replayChunks)
-    .where(eq(replayChunks.sessionId, sessionId))
-    .orderBy(asc(replayChunks.chunkIndex));
 
   const events: unknown[] = [];
   const replayRanges: { start: number; end: number }[] = [];
@@ -500,22 +608,7 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
     }
   }
 
-  const results = await db
-    .select()
-    .from(missionResults)
-    .where(eq(missionResults.sessionId, sessionId));
-  const studyMissions = await db
-    .select()
-    .from(missions)
-    .where(eq(missions.studyId, studyId))
-    .orderBy(asc(missions.orderIndex));
   const missionMap = new Map(studyMissions.map((m) => [m.id, m]));
-
-  const clicks = await db
-    .select()
-    .from(clickEvents)
-    .where(eq(clickEvents.sessionId, sessionId))
-    .orderBy(asc(clickEvents.timestampMs));
 
   const markers: {
     type:
@@ -574,20 +667,10 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
   const firstEventTs =
     (events[0] as { timestamp?: number } | undefined)?.timestamp ?? 0;
   const participantCode = `R${sess.participantSeq ?? '?'}`;
-  const [notesList, issueList] = await Promise.all([
-    getSessionReplayNotes(studyId, sessionId, participantCode, firstEventTs),
-    db
-      .select({
-        id: studyIssues.id,
-        title: studyIssues.title,
-        severity: studyIssues.severity,
-        tag: studyIssues.tag,
-        status: studyIssues.status,
-      })
-      .from(studyIssues)
-      .where(eq(studyIssues.studyId, studyId))
-      .orderBy(desc(studyIssues.severity), desc(studyIssues.createdAt)),
-  ]);
+  const notesList = await getSessionReplayNotes(studyId, sessionId, participantCode, firstEventTs, {
+    missions: studyMissions,
+    issues: issueList,
+  });
 
   for (const n of notesList) {
     const snippet = n.note.length > 36 ? `${n.note.slice(0, 35)}…` : n.note;
@@ -708,20 +791,50 @@ analyticsRoutes.post('/:studyId/sessions/:sessionId/notes', async (c) => {
     })
     .returning();
 
-  const [firstChunk] = await db
-    .select({ firstTimestampMs: replayChunks.firstTimestampMs })
-    .from(replayChunks)
-    .where(eq(replayChunks.sessionId, sessionId))
-    .orderBy(asc(replayChunks.chunkIndex))
-    .limit(1);
+  const [firstChunkRows, missionRows, issueRows] = await Promise.all([
+    db
+      .select({ firstTimestampMs: replayChunks.firstTimestampMs })
+      .from(replayChunks)
+      .where(eq(replayChunks.sessionId, sessionId))
+      .orderBy(asc(replayChunks.chunkIndex))
+      .limit(1),
+    d.missionId
+      ? db
+          .select({ id: missions.id, orderIndex: missions.orderIndex, title: missions.title })
+          .from(missions)
+          .where(and(eq(missions.id, d.missionId), eq(missions.studyId, studyId)))
+      : Promise.resolve([]),
+    createdIssue
+      ? Promise.resolve([{ id: createdIssue.id, title: createdIssue.title, severity: createdIssue.severity }])
+      : resolvedIssueId
+        ? db
+            .select({ id: studyIssues.id, title: studyIssues.title, severity: studyIssues.severity })
+            .from(studyIssues)
+            .where(and(eq(studyIssues.id, resolvedIssueId), eq(studyIssues.studyId, studyId)))
+        : Promise.resolve([]),
+  ]);
 
-  const notes = await getSessionReplayNotes(
-    studyId,
-    sessionId,
-    `R${sess.participantSeq ?? '?'}`,
-    firstChunk?.firstTimestampMs ?? d.timestampMs,
-  );
-  const enrichedNote = notes.find((n) => n.id === createdNote.id) ?? null;
+  const firstEventTs = firstChunkRows[0]?.firstTimestampMs ?? d.timestampMs;
+  const baseTs = firstEventTs > 0 ? firstEventTs : createdNote.timestampMs;
+  const m = missionRows[0];
+  const iss = issueRows[0];
+  const enrichedNote = {
+    id: createdNote.id,
+    studyId: createdNote.studyId,
+    sessionId: createdNote.sessionId,
+    participantCode: `R${sess.participantSeq ?? '?'}`,
+    missionId: createdNote.missionId,
+    missionOrderIndex: m?.orderIndex ?? null,
+    missionTitle: m?.title ?? null,
+    issueId: createdNote.issueId,
+    issueTitle: iss?.title ?? null,
+    issueSeverity: iss ? Math.max(0, Math.min(4, iss.severity)) : null,
+    timestampMs: createdNote.timestampMs,
+    offsetMs: Math.max(0, createdNote.timestampMs - baseTs),
+    note: createdNote.note,
+    tag: createdNote.tag,
+    createdAt: createdNote.createdAt.toISOString(),
+  };
 
   return c.json({ note: enrichedNote, createdIssue }, 201);
 });

@@ -290,6 +290,9 @@ export function HeatmapCanvas({
         ctx.drawImage(img, 0, 0, w, h);
         drawOverlay();
       };
+      img.onerror = () => {
+        drawOverlay();
+      };
       img.src = bgUrl;
     } else {
       ctx.strokeStyle = '#E4E4E7';

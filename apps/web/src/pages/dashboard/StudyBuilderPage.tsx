@@ -489,7 +489,30 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
         method: 'PUT',
         body: JSON.stringify({ orderedIds: vars.orderedIds }),
       }),
-    onError: (_err, vars) => {
+    onMutate: async (vars) => {
+      await queryClient.cancelQueries({ queryKey: ['study', studyId] });
+      const prevStudy = queryClient.getQueryData<{ study: StudyDetail }>(['study', studyId]);
+      if (prevStudy) {
+        const map = new Map(prevStudy.study.missions.map((m) => [m.id, m]));
+        const nextMissions = vars.orderedIds
+          .map((id, idx) => {
+            const m = map.get(id);
+            return m ? { ...m, orderIndex: idx + 1 } : null;
+          })
+          .filter((m): m is MissionItem => m !== null);
+        if (nextMissions.length === prevStudy.study.missions.length) {
+          queryClient.setQueryData<{ study: StudyDetail }>(['study', studyId], {
+            ...prevStudy,
+            study: { ...prevStudy.study, missions: nextMissions },
+          });
+        }
+      }
+      return { prevStudy };
+    },
+    onError: (_err, vars, ctx) => {
+      if (ctx?.prevStudy) {
+        queryClient.setQueryData(['study', studyId], ctx.prevStudy);
+      }
       setStudyDraft((prev) => (prev ? { ...prev, missions: vars.previousMissions } : prev));
       toast('Gagal mengubah urutan task', 'error');
     },

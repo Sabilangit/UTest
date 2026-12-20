@@ -248,6 +248,7 @@ export function PrototypePlayerPage() {
         `/api/public/prototype/config?sessionToken=${encodeURIComponent(sessionToken)}`,
       ),
     enabled: Boolean(sessionToken),
+    staleTime: 5 * 60_000,
   });
 
   const [missionIdx, setMissionIdx] = useState(0);
@@ -1483,6 +1484,10 @@ export function PrototypePlayerPage() {
                   : activeScreen.imageUrl
               }
               alt={activeScreen.name}
+              width={activeScreen.width}
+              height={activeScreen.height}
+              fetchPriority="high"
+              decoding="async"
               draggable={false}
               onError={() => {
                 if (screenImgRetry < 1) {
@@ -1588,6 +1593,10 @@ export function PrototypePlayerPage() {
                       : overlayScreen.imageUrl
                   }
                   alt={overlayScreen.name}
+                  width={overlayScreen.width}
+                  height={overlayScreen.height}
+                  loading="lazy"
+                  decoding="async"
                   draggable={false}
                   onError={() => {
                     if (overlayImgRetry < 1) {

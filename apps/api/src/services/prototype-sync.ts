@@ -1,4 +1,5 @@
 import { asc, eq } from 'drizzle-orm';
+import crypto from 'node:crypto';
 import { SignJWT, jwtVerify } from 'jose';
 import type {
   PrototypeActionType,
@@ -115,24 +116,28 @@ export async function clonePrototypeForStudy(
     .where(eq(prototypeScreens.studyId, sourceStudyId))
     .orderBy(asc(prototypeScreens.orderIndex));
 
-  for (const s of screens) {
-    const [inserted] = await connection
-      .insert(prototypeScreens)
-      .values({
-        studyId: targetStudyId,
-        figmaNodeId: s.figmaNodeId,
-        name: s.name,
-        orderIndex: s.orderIndex,
-        width: s.width,
-        height: s.height,
-        scrollDirection: s.scrollDirection,
-        fixedTopPx: s.fixedTopPx,
-        fixedBottomPx: s.fixedBottomPx,
-        imageBytes: s.imageBytes,
-        mimeType: s.mimeType,
-      })
-      .returning({ id: prototypeScreens.id });
-    screenIdMap.set(s.id, inserted.id);
+  const SCREEN_INSERT_CHUNK = 5;
+  const screenValues = screens.map((s) => {
+    const newId = crypto.randomUUID();
+    screenIdMap.set(s.id, newId);
+    return {
+      id: newId,
+      studyId: targetStudyId,
+      figmaNodeId: s.figmaNodeId,
+      name: s.name,
+      orderIndex: s.orderIndex,
+      width: s.width,
+      height: s.height,
+      scrollDirection: s.scrollDirection,
+      fixedTopPx: s.fixedTopPx,
+      fixedBottomPx: s.fixedBottomPx,
+      imageBytes: s.imageBytes,
+      mimeType: s.mimeType,
+    };
+  });
+
+  for (let i = 0; i < screenValues.length; i += SCREEN_INSERT_CHUNK) {
+    await connection.insert(prototypeScreens).values(screenValues.slice(i, i + SCREEN_INSERT_CHUNK));
   }
 
   const hotspots = await connection
@@ -140,28 +145,32 @@ export async function clonePrototypeForStudy(
     .from(prototypeHotspots)
     .where(eq(prototypeHotspots.studyId, sourceStudyId));
 
-  for (const h of hotspots) {
+  const HOTSPOT_INSERT_CHUNK = 250;
+  const hotspotValues = hotspots.flatMap((h) => {
     const newScreenId = screenIdMap.get(h.screenId);
-    if (!newScreenId) continue;
+    if (!newScreenId) return [];
+    const newId = crypto.randomUUID();
+    hotspotIdMap.set(h.id, newId);
     const newTargetId = h.targetScreenId ? (screenIdMap.get(h.targetScreenId) ?? null) : null;
-    const [inserted] = await connection
-      .insert(prototypeHotspots)
-      .values({
-        studyId: targetStudyId,
-        screenId: newScreenId,
-        figmaNodeId: h.figmaNodeId,
-        label: h.label,
-        xPct: h.xPct,
-        yPct: h.yPct,
-        wPct: h.wPct,
-        hPct: h.hPct,
-        actionType: h.actionType,
-        targetScreenId: newTargetId,
-        transitionType: h.transitionType,
-        overlayPosition: h.overlayPosition,
-      })
-      .returning({ id: prototypeHotspots.id });
-    hotspotIdMap.set(h.id, inserted.id);
+    return [{
+      id: newId,
+      studyId: targetStudyId,
+      screenId: newScreenId,
+      figmaNodeId: h.figmaNodeId,
+      label: h.label,
+      xPct: h.xPct,
+      yPct: h.yPct,
+      wPct: h.wPct,
+      hPct: h.hPct,
+      actionType: h.actionType,
+      targetScreenId: newTargetId,
+      transitionType: h.transitionType,
+      overlayPosition: h.overlayPosition,
+    }];
+  });
+
+  for (let i = 0; i < hotspotValues.length; i += HOTSPOT_INSERT_CHUNK) {
+    await connection.insert(prototypeHotspots).values(hotspotValues.slice(i, i + HOTSPOT_INSERT_CHUNK));
   }
 
   return { screenIdMap, hotspotIdMap };

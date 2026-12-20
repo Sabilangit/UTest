@@ -16,7 +16,7 @@ exportRoutes.get('/:studyId/export.csv', async (c) => {
   const { error, study } = await getOwnedStudy(c, studyId, user.sub);
   if (error || !study) return error;
 
-  const data = await getStudyAnalyticsAndTables(studyId);
+  const data = await getStudyAnalyticsAndTables(studyId, undefined, study);
   if (!data) return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
 
   const type = (c.req.query('type') || 'all') as
@@ -44,7 +44,7 @@ exportRoutes.get('/:studyId/export.xlsx', async (c) => {
   const { error, study } = await getOwnedStudy(c, studyId, user.sub);
   if (error || !study) return error;
 
-  const data = await getStudyAnalyticsAndTables(studyId);
+  const data = await getStudyAnalyticsAndTables(studyId, undefined, study);
   if (!data) return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
 
   const buffer = await buildXlsxExport(data);

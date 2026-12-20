@@ -26,6 +26,7 @@ export function ThankYouPage() {
         };
       }>(`/api/public/studies/${shortCode}`),
     enabled: Boolean(shortCode),
+    staleTime: 5 * 60_000,
   });
 
   const parsed = parseThankYouMessage(

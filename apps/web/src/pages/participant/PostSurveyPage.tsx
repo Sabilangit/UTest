@@ -56,6 +56,7 @@ export function PostSurveyPage() {
     queryFn: () =>
       apiFetch<{ study: PublicStudySurveyInfo }>(`/api/public/studies/${shortCode}`),
     enabled: Boolean(shortCode),
+    staleTime: 5 * 60_000,
   });
 
   const study = data?.study;

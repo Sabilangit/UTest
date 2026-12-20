@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, or, sql } from 'drizzle-orm';
 import { normalizeGuardrailConfig, type MissionTrace } from '@utest/shared';
 import { db } from '../db/index.js';
 import { missions, missionResults, missionTraces, sessions } from '../db/schema.js';
@@ -74,11 +74,31 @@ export async function getPreflight(studyId: string, baseUrl: string, studyMissio
     id: sessions.id, versions: sessions.previewMissionVersions, startedAt: sessions.startedAt,
   }).from(sessions).where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, true)))
     .orderBy(desc(sessions.startedAt), desc(sessions.id));
-  return Promise.all(studyMissions.map(async mission => {
-    const run = previewRuns.find(item => item.versions?.[mission.id]);
-    const [record] = run ? await db.select({ trace: missionTraces.trace }).from(missionTraces)
-      .where(and(eq(missionTraces.sessionId, run.id), eq(missionTraces.missionId, mission.id))) : [];
-    const trace = record?.trace;
+
+  const matchedRuns = studyMissions.map((mission) => ({
+    mission,
+    run: previewRuns.find((item) => item.versions?.[mission.id]),
+  }));
+
+  const lookupPairs = matchedRuns
+    .filter((entry): entry is { mission: typeof missions.$inferSelect; run: (typeof previewRuns)[number] } => Boolean(entry.run))
+    .map((entry) => and(eq(missionTraces.sessionId, entry.run.id), eq(missionTraces.missionId, entry.mission.id)));
+
+  const traceRows = lookupPairs.length > 0
+    ? await db
+        .select({
+          sessionId: missionTraces.sessionId,
+          missionId: missionTraces.missionId,
+          trace: missionTraces.trace,
+        })
+        .from(missionTraces)
+        .where(lookupPairs.length === 1 ? lookupPairs[0] : or(...lookupPairs))
+    : [];
+
+  const traceMap = new Map(traceRows.map((row) => [`${row.sessionId}:${row.missionId}`, row.trace]));
+
+  return matchedRuns.map(({ mission, run }) => {
+    const trace = run ? traceMap.get(`${run.id}:${mission.id}`) : undefined;
     const version = missionConfigVersion(baseUrl, mission);
     const reachedIds = trace?.reached.map(step => step.checkpointId) ?? [];
     const config = normalizeGuardrailConfig(mission.guardrailConfig);
@@ -93,5 +113,5 @@ export async function getPreflight(studyId: string, baseUrl: string, studyMissio
       missionId: mission.id, state, reachedIds, manual: mission.successType === 'manual',
       previewPath: trace?.previewPath, lastCheckedAt: trace?.endedAtMs ?? trace?.runnerReadyAtMs ?? null,
     };
-  }));
+  });
 }

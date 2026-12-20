@@ -430,6 +430,10 @@ export function PrototypeCanvasEditor({
           <img
             src={imgRetry > 0 ? `${activeScreen.imageUrl}?r=${imgRetry}` : activeScreen.imageUrl}
             alt={activeScreen.name}
+            width={activeScreen.width}
+            height={activeScreen.height}
+            fetchPriority="high"
+            decoding="async"
             draggable={false}
             onError={() => {
               if (imgRetry < 1) {

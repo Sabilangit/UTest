@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import {
   DEFAULT_GUARDRAIL_CONFIG,
   createMissionSchema,
@@ -13,6 +13,10 @@ import { missions, surveyQuestions } from '../db/schema.js';
 import { requireAuth, type AuthVariables } from '../middleware/auth.js';
 import { apiError } from '../utils/api-error.js';
 import { getOwnedStudy } from '../utils/study-access.js';
+import {
+  invalidateStudyMissionsCache,
+  invalidateStudySurveyQuestionsCache,
+} from '../services/cache.js';
 
 export const missionRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -33,8 +37,8 @@ missionRoutes.post('/:studyId/missions', async (c) => {
   }
 
   await ensureMissionEnumValues();
-  const existing = await db
-    .select({ id: missions.id })
+  const [maxRow] = await db
+    .select({ maxOrder: sql<number>`COALESCE(MAX(${missions.orderIndex}), 0)::int` })
     .from(missions)
     .where(eq(missions.studyId, study.id));
 
@@ -43,7 +47,7 @@ missionRoutes.post('/:studyId/missions', async (c) => {
     .insert(missions)
     .values({
       studyId: study.id,
-      orderIndex: existing.length + 1,
+      orderIndex: Number(maxRow?.maxOrder ?? 0) + 1,
       title: data.title,
       contextText: data.contextText ?? '',
       instruction: data.instruction,
@@ -58,6 +62,7 @@ missionRoutes.post('/:studyId/missions', async (c) => {
       postTextPrompt: data.postTextPrompt ?? 'Ada kendala atau saran?',
     })
     .returning();
+  invalidateStudyMissionsCache(study.id);
 
   return c.json(
     {
@@ -83,12 +88,20 @@ missionRoutes.put('/:studyId/missions/reorder', async (c) => {
   }
 
   const { orderedIds } = parsed.data;
-  for (let i = 0; i < orderedIds.length; i++) {
+  if (orderedIds.length > 0) {
+    const cases = sql.join(
+      orderedIds.map((id, idx) => sql`WHEN ${id}::uuid THEN ${idx + 1}::int`),
+      sql` `,
+    );
     await db
       .update(missions)
-      .set({ orderIndex: i + 1, updatedAt: new Date() })
-      .where(and(eq(missions.id, orderedIds[i]), eq(missions.studyId, study.id)));
+      .set({
+        orderIndex: sql`CASE ${missions.id} ${cases} END`,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(missions.studyId, study.id), inArray(missions.id, orderedIds)));
   }
+  invalidateStudyMissionsCache(study.id);
 
   const updated = await db
     .select()
@@ -131,6 +144,7 @@ missionRoutes.patch('/:studyId/missions/:missionId', async (c) => {
   if (!updated) {
     return apiError(c, 404, 'NOT_FOUND', 'Task tidak ditemukan.');
   }
+  invalidateStudyMissionsCache(study.id);
 
   return c.json({
     mission: {
@@ -186,15 +200,24 @@ missionRoutes.post('/:studyId/missions/:missionId/duplicate', async (c) => {
     ...existing.slice(origIdx + 1),
   ];
 
+  const updates: { id: string; orderIndex: number }[] = [];
   for (let i = 0; i < reordered.length; i++) {
     if (reordered[i].orderIndex !== i + 1) {
-      await db
-        .update(missions)
-        .set({ orderIndex: i + 1 })
-        .where(eq(missions.id, reordered[i].id));
+      updates.push({ id: reordered[i].id, orderIndex: i + 1 });
       reordered[i] = { ...reordered[i], orderIndex: i + 1 };
     }
   }
+  if (updates.length > 0) {
+    const cases = sql.join(
+      updates.map((u) => sql`WHEN ${u.id}::uuid THEN ${u.orderIndex}::int`),
+      sql` `,
+    );
+    await db
+      .update(missions)
+      .set({ orderIndex: sql`CASE ${missions.id} ${cases} END` })
+      .where(and(eq(missions.studyId, study.id), inArray(missions.id, updates.map((u) => u.id))));
+  }
+  invalidateStudyMissionsCache(study.id);
 
   return c.json(
     {
@@ -233,14 +256,23 @@ missionRoutes.delete('/:studyId/missions/:missionId', async (c) => {
     .where(eq(missions.studyId, study.id))
     .orderBy(asc(missions.orderIndex));
 
+  const updates: { id: string; orderIndex: number }[] = [];
   for (let i = 0; i < remaining.length; i++) {
     if (remaining[i].orderIndex !== i + 1) {
-      await db
-        .update(missions)
-        .set({ orderIndex: i + 1 })
-        .where(eq(missions.id, remaining[i].id));
+      updates.push({ id: remaining[i].id, orderIndex: i + 1 });
     }
   }
+  if (updates.length > 0) {
+    const cases = sql.join(
+      updates.map((u) => sql`WHEN ${u.id}::uuid THEN ${u.orderIndex}::int`),
+      sql` `,
+    );
+    await db
+      .update(missions)
+      .set({ orderIndex: sql`CASE ${missions.id} ${cases} END` })
+      .where(and(eq(missions.studyId, study.id), inArray(missions.id, updates.map((u) => u.id))));
+  }
+  invalidateStudyMissionsCache(study.id);
 
   return c.json({ ok: true });
 });
@@ -277,6 +309,7 @@ missionRoutes.put('/:studyId/survey-questions', async (c) => {
       )
       .returning();
   }
+  invalidateStudySurveyQuestionsCache(study.id);
 
   return c.json({ surveyQuestions: inserted });
 });

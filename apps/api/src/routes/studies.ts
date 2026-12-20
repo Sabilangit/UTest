@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   STUDY_TEMPLATES,
@@ -28,6 +28,7 @@ import { env } from '../config/env.js';
 import { requireAuth, type AuthVariables } from '../middleware/auth.js';
 import { apiError } from '../utils/api-error.js';
 import { getOwnedStudy } from '../utils/study-access.js';
+import { invalidateAllStudyCaches, invalidateStudyCache } from '../services/cache.js';
 import { buildSnippets } from '../services/snippets.js';
 import { createPickerSession, getPickerSession } from '../services/picker-store.js';
 import { validateScreening, validateSegmentQuota } from '../services/recruitment.js';
@@ -55,117 +56,123 @@ studyRoutes.get('/', async (c) => {
     .where(eq(studies.userId, user.sub))
     .orderBy(desc(studies.updatedAt));
 
-  const items = await Promise.all(
-    userStudies.map(async (study) => {
-      const nonPreviewSessions = await db
-        .select({
-          id: sessions.id,
-          status: sessions.status,
-          susScore: sessions.susScore,
-          startedAt: sessions.startedAt,
-          completedAt: sessions.completedAt,
-        })
-        .from(sessions)
-        .where(and(eq(sessions.studyId, study.id), eq(sessions.isPreview, false)));
+  if (userStudies.length === 0) {
+    return c.json({ studies: [] });
+  }
 
-      const studyMissions = await db
-        .select({ id: missions.id })
-        .from(missions)
-        .where(eq(missions.studyId, study.id));
+  const studyIds = userStudies.map((s) => s.id);
+  const prototypeStudyIds = userStudies
+    .filter((s) => s.targetType === 'prototype')
+    .map((s) => s.id);
 
-      const nonPreviewIds = nonPreviewSessions.map((s) => s.id);
-      const studyResults =
-        nonPreviewIds.length > 0
-          ? await db
-              .select({
-                status: missionResults.status,
-                usedHint: missionResults.usedHint,
-                hintSource: missionResults.hintSource,
-                wrongClickCount: missionResults.wrongClickCount,
-                offPathCount: missionResults.offPathCount,
-                rageClickCount: missionResults.rageClickCount,
-                deadClickCount: missionResults.deadClickCount,
-                seqScore: missionResults.seqScore,
-                usabilityIssue: missionResults.usabilityIssue,
-              })
-              .from(missionResults)
-              .where(inArray(missionResults.sessionId, nonPreviewIds))
-          : [];
-
-      let openIssueCount = 0;
-      for (const r of studyResults) {
-        const flags = buildAutoIssueFlags({
-          status: r.status as MissionResultStatus,
-          usedHint: r.usedHint,
-          hintSource: r.hintSource as HintSource,
-          wrongClickCount: r.wrongClickCount,
-          offPathCount: r.offPathCount,
-          rageClickCount: r.rageClickCount,
-          deadClickCount: r.deadClickCount,
-          seqScore: r.seqScore,
-        });
-        if (flags.length > 0 || r.usabilityIssue.trim() !== '') {
-          openIssueCount += 1;
-        }
-      }
-
-      let firstScreenImageUrl: string | null = null;
-      if (study.targetType === 'prototype') {
-        const [firstScreen] = await db
-          .select({ id: prototypeScreens.id })
+  const [sessionStatsRows, missionCountRows, resultRows, firstScreenRows] = await Promise.all([
+    db
+      .select({
+        studyId: sessions.studyId,
+        sessionCount: sql<number>`COUNT(*)::int`,
+        completedCount: sql<number>`COUNT(*) FILTER (WHERE ${sessions.status} = 'completed')::int`,
+        avgSusScore: sql<number | null>`AVG(${sessions.susScore})`,
+        lastResponseAt: sql<Date | null>`MAX(COALESCE(${sessions.completedAt}, ${sessions.startedAt}))`,
+      })
+      .from(sessions)
+      .where(and(inArray(sessions.studyId, studyIds), eq(sessions.isPreview, false)))
+      .groupBy(sessions.studyId),
+    db
+      .select({
+        studyId: missions.studyId,
+        missionCount: sql<number>`COUNT(*)::int`,
+      })
+      .from(missions)
+      .where(inArray(missions.studyId, studyIds))
+      .groupBy(missions.studyId),
+    db
+      .select({
+        studyId: sessions.studyId,
+        status: missionResults.status,
+        usedHint: missionResults.usedHint,
+        hintSource: missionResults.hintSource,
+        wrongClickCount: missionResults.wrongClickCount,
+        offPathCount: missionResults.offPathCount,
+        rageClickCount: missionResults.rageClickCount,
+        deadClickCount: missionResults.deadClickCount,
+        seqScore: missionResults.seqScore,
+        usabilityIssue: missionResults.usabilityIssue,
+      })
+      .from(missionResults)
+      .innerJoin(sessions, eq(sessions.id, missionResults.sessionId))
+      .where(and(inArray(sessions.studyId, studyIds), eq(sessions.isPreview, false))),
+    prototypeStudyIds.length > 0
+      ? db
+          .selectDistinctOn([prototypeScreens.studyId], {
+            studyId: prototypeScreens.studyId,
+            id: prototypeScreens.id,
+          })
           .from(prototypeScreens)
-          .where(eq(prototypeScreens.studyId, study.id))
-          .orderBy(asc(prototypeScreens.orderIndex))
-          .limit(1);
-        if (firstScreen) {
-          firstScreenImageUrl = `/api/public/prototype/screens/${firstScreen.id}/image`;
-        }
-      }
+          .where(inArray(prototypeScreens.studyId, prototypeStudyIds))
+          .orderBy(prototypeScreens.studyId, asc(prototypeScreens.orderIndex))
+      : Promise.resolve([]),
+  ]);
 
-      let lastResponseMs = 0;
-      for (const s of nonPreviewSessions) {
-        const dt = s.completedAt ?? s.startedAt;
-        if (dt && dt.getTime() > lastResponseMs) {
-          lastResponseMs = dt.getTime();
-        }
-      }
+  const sessionStatsMap = new Map(sessionStatsRows.map((row) => [row.studyId, row]));
+  const missionCountMap = new Map(missionCountRows.map((row) => [row.studyId, Number(row.missionCount)]));
+  const firstScreenMap = new Map(firstScreenRows.map((row) => [row.studyId, row.id]));
+  const openIssueCountMap = new Map<string, number>();
 
-      const sessionCount = nonPreviewSessions.length;
-      const completedCount = nonPreviewSessions.filter((s) => s.status === 'completed').length;
-      const completionRate =
-        sessionCount > 0 ? Math.round((completedCount / sessionCount) * 1000) / 10 : 0;
-      const susScores = nonPreviewSessions
-        .map((s) => s.susScore)
-        .filter((v): v is number => v !== null);
-      const avgSusScore =
-        susScores.length > 0
-          ? Math.round((susScores.reduce((a, b) => a + b, 0) / susScores.length) * 10) / 10
-          : null;
+  for (const r of resultRows) {
+    const flags = buildAutoIssueFlags({
+      status: r.status as MissionResultStatus,
+      usedHint: r.usedHint,
+      hintSource: r.hintSource as HintSource,
+      wrongClickCount: r.wrongClickCount,
+      offPathCount: r.offPathCount,
+      rageClickCount: r.rageClickCount,
+      deadClickCount: r.deadClickCount,
+      seqScore: r.seqScore,
+    });
+    if (flags.length > 0 || r.usabilityIssue.trim() !== '') {
+      openIssueCountMap.set(r.studyId, (openIssueCountMap.get(r.studyId) ?? 0) + 1);
+    }
+  }
 
-      return {
-        id: study.id,
-        shortCode: study.shortCode,
-        title: study.title,
-        description: study.description,
-        baseUrl: study.baseUrl,
-        targetType: study.targetType,
-        prototypeConfig: study.prototypeConfig,
-        status: study.status,
-        maxRespondents: study.maxRespondents,
-        verifiedAt: study.verifiedAt,
-        missionCount: studyMissions.length,
-        openIssueCount,
-        firstScreenImageUrl,
-        lastResponseAt: lastResponseMs > 0 ? new Date(lastResponseMs).toISOString() : null,
-        sessionCount,
-        completedCount,
-        completionRate,
-        avgSusScore,
-        createdAt: study.createdAt,
-        updatedAt: study.updatedAt,
-      };
-    }),
-  );
+  const items = userStudies.map((study) => {
+    const stats = sessionStatsMap.get(study.id);
+    const sessionCount = Number(stats?.sessionCount ?? 0);
+    const completedCount = Number(stats?.completedCount ?? 0);
+    const completionRate =
+      sessionCount > 0 ? Math.round((completedCount / sessionCount) * 1000) / 10 : 0;
+    const rawAvgSus = stats?.avgSusScore;
+    const avgSusScore =
+      rawAvgSus !== null && rawAvgSus !== undefined
+        ? Math.round(Number(rawAvgSus) * 10) / 10
+        : null;
+    const lastResp = stats?.lastResponseAt ? new Date(stats.lastResponseAt) : null;
+    const firstScreenId = firstScreenMap.get(study.id);
+
+    return {
+      id: study.id,
+      shortCode: study.shortCode,
+      title: study.title,
+      description: study.description,
+      baseUrl: study.baseUrl,
+      targetType: study.targetType,
+      prototypeConfig: study.prototypeConfig,
+      status: study.status,
+      maxRespondents: study.maxRespondents,
+      verifiedAt: study.verifiedAt,
+      missionCount: missionCountMap.get(study.id) ?? 0,
+      openIssueCount: openIssueCountMap.get(study.id) ?? 0,
+      firstScreenImageUrl: firstScreenId
+        ? `/api/public/prototype/screens/${firstScreenId}/image`
+        : null,
+      lastResponseAt: lastResp && Number.isFinite(lastResp.getTime()) ? lastResp.toISOString() : null,
+      sessionCount,
+      completedCount,
+      completionRate,
+      avgSusScore,
+      createdAt: study.createdAt,
+      updatedAt: study.updatedAt,
+    };
+  });
 
   return c.json({ studies: items });
 });
@@ -334,6 +341,7 @@ studyRoutes.patch('/:studyId', async (c) => {
     const [updated] = await tx.update(studies).set({
       ...data, updatedAt: new Date(), ...(data.baseUrl ? { targetOrigin: extractOrigin(data.baseUrl) } : {}),
     }).where(eq(studies.id, study.id)).returning();
+    invalidateStudyCache(study.id, study.shortCode);
     return c.json({ study: updated });
   });
 });
@@ -370,6 +378,7 @@ studyRoutes.patch('/:studyId/status', async (c) => {
     .set({ status: parsed.data.status, updatedAt: new Date() })
     .where(eq(studies.id, study.id))
     .returning();
+  invalidateStudyCache(study.id, study.shortCode);
 
   return c.json({ study: updated });
 });
@@ -468,6 +477,7 @@ studyRoutes.post('/:studyId/preview', async (c) => {
     .update(studies)
     .set({ previewRunAt: new Date(), updatedAt: new Date() })
     .where(eq(studies.id, study.id));
+  invalidateStudyCache(study.id, study.shortCode);
 
   await db.insert(sessions).values({
     studyId: study.id,
@@ -516,6 +526,7 @@ studyRoutes.delete('/:studyId', async (c) => {
   if (error || !study) return error;
 
   await db.delete(studies).where(eq(studies.id, study.id));
+  invalidateAllStudyCaches(study.id, study.shortCode);
   return c.json({ ok: true });
 });
 

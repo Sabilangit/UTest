@@ -25,6 +25,7 @@ export function TaskPreFlight({
     queryKey: ['preflight', study.id],
     queryFn: () => apiFetch<{ missions: PreflightCheck[] }>(`/api/studies/${study.id}/preflight`),
     enabled,
+    staleTime: 0,
     refetchInterval: enabled ? 4000 : false,
   });
   if (query.isLoading) return <div aria-label="Memuat verifikasi" className="h-12 animate-pulse rounded bg-zinc-100 dark:bg-zinc-800" />;

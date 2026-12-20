@@ -47,16 +47,33 @@ async function getFirstEventTimestampsBySession(
   return map;
 }
 
-export async function getStudyIssuesWithEvidence(studyId: string): Promise<{
+export interface StudyIssuesPreloadedData {
+  missions?: { id: string; orderIndex: number; title: string }[];
+  sessions?: { id: string; participantSeq: number | null }[];
+  missionResults?: {
+    id: string;
+    sessionId: string;
+    missionId: string;
+    usabilityIssue: string;
+    researcherNote: string;
+  }[];
+}
+
+export async function getStudyIssuesWithEvidence(
+  studyId: string,
+  preloaded?: StudyIssuesPreloadedData,
+): Promise<{
   issues: StudyIssueDto[];
   unclusteredFindings: UnclusteredFindingDto[];
 }> {
   const [studyMissions, issueRows, noteRows, studySessions] = await Promise.all([
-    db
-      .select({ id: missions.id, orderIndex: missions.orderIndex, title: missions.title })
-      .from(missions)
-      .where(eq(missions.studyId, studyId))
-      .orderBy(asc(missions.orderIndex)),
+    preloaded?.missions
+      ? Promise.resolve(preloaded.missions)
+      : db
+          .select({ id: missions.id, orderIndex: missions.orderIndex, title: missions.title })
+          .from(missions)
+          .where(eq(missions.studyId, studyId))
+          .orderBy(asc(missions.orderIndex)),
     db
       .select()
       .from(studyIssues)
@@ -67,10 +84,12 @@ export async function getStudyIssuesWithEvidence(studyId: string): Promise<{
       .from(replayNotes)
       .where(eq(replayNotes.studyId, studyId))
       .orderBy(asc(replayNotes.timestampMs)),
-    db
-      .select({ id: sessions.id, participantSeq: sessions.participantSeq })
-      .from(sessions)
-      .where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, false))),
+    preloaded?.sessions
+      ? Promise.resolve(preloaded.sessions)
+      : db
+          .select({ id: sessions.id, participantSeq: sessions.participantSeq })
+          .from(sessions)
+          .where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, false))),
   ]);
 
   const missionMap = new Map(studyMissions.map((m) => [m.id, m]));
@@ -125,16 +144,24 @@ export async function getStudyIssuesWithEvidence(studyId: string): Promise<{
   const unclusteredFindings: UnclusteredFindingDto[] = [];
 
   if (sessionIds.length > 0) {
-    const mrRows = await db
-      .select({
-        resultId: missionResults.id,
-        sessionId: missionResults.sessionId,
-        missionId: missionResults.missionId,
-        usabilityIssue: missionResults.usabilityIssue,
-        researcherNote: missionResults.researcherNote,
-      })
-      .from(missionResults)
-      .where(inArray(missionResults.sessionId, sessionIds));
+    const mrRows = preloaded?.missionResults
+      ? preloaded.missionResults.map((r) => ({
+          resultId: r.id,
+          sessionId: r.sessionId,
+          missionId: r.missionId,
+          usabilityIssue: r.usabilityIssue,
+          researcherNote: r.researcherNote,
+        }))
+      : await db
+          .select({
+            resultId: missionResults.id,
+            sessionId: missionResults.sessionId,
+            missionId: missionResults.missionId,
+            usabilityIssue: missionResults.usabilityIssue,
+            researcherNote: missionResults.researcherNote,
+          })
+          .from(missionResults)
+          .where(inArray(missionResults.sessionId, sessionIds));
 
     for (const r of mrRows) {
       const label = r.usabilityIssue.trim();
@@ -165,6 +192,10 @@ export async function getSessionReplayNotes(
   sessionId: string,
   participantCode: string,
   firstEventTs: number,
+  preloaded?: {
+    missions?: { id: string; orderIndex: number; title: string }[];
+    issues?: { id: string; title: string; severity: number }[];
+  },
 ): Promise<ReplayNoteDto[]> {
   const [noteRows, studyMissions, issueRows] = await Promise.all([
     db
@@ -172,14 +203,18 @@ export async function getSessionReplayNotes(
       .from(replayNotes)
       .where(and(eq(replayNotes.studyId, studyId), eq(replayNotes.sessionId, sessionId)))
       .orderBy(asc(replayNotes.timestampMs), asc(replayNotes.createdAt)),
-    db
-      .select({ id: missions.id, orderIndex: missions.orderIndex, title: missions.title })
-      .from(missions)
-      .where(eq(missions.studyId, studyId)),
-    db
-      .select({ id: studyIssues.id, title: studyIssues.title, severity: studyIssues.severity })
-      .from(studyIssues)
-      .where(eq(studyIssues.studyId, studyId)),
+    preloaded?.missions
+      ? Promise.resolve(preloaded.missions)
+      : db
+          .select({ id: missions.id, orderIndex: missions.orderIndex, title: missions.title })
+          .from(missions)
+          .where(eq(missions.studyId, studyId)),
+    preloaded?.issues
+      ? Promise.resolve(preloaded.issues)
+      : db
+          .select({ id: studyIssues.id, title: studyIssues.title, severity: studyIssues.severity })
+          .from(studyIssues)
+          .where(eq(studyIssues.studyId, studyId)),
   ]);
 
   const missionMap = new Map(studyMissions.map((m) => [m.id, m]));

@@ -32,6 +32,13 @@ import { completePickerSession } from '../services/picker-store.js';
 import { expireStudySessions } from '../services/dropoff-resolver.js';
 import { screenParticipant } from '../services/recruitment.js';
 import { missionConfigVersion, recordMissionTrace } from '../services/mission-trace.js';
+import {
+  getCachedMissionConfigVersion,
+  getCachedStudyByShortCode,
+  getCachedStudyMissions,
+  getCachedSurveyQuestions,
+  invalidateStudyCache,
+} from '../services/cache.js';
 import { finishSessionTx, lockSession, needsStudySurvey } from '../services/session-management.js';
 import { apiError } from '../utils/api-error.js';
 
@@ -40,17 +47,14 @@ export const publicRunnerRoutes = new Hono();
 publicRunnerRoutes.use('*', dynamicCors);
 
 async function countCompletedNonPreview(studyId: string): Promise<number> {
-  const rows = await db
-    .select({ id: sessions.id })
-    .from(sessions)
-    .where(
-      and(
-        eq(sessions.studyId, studyId),
-        eq(sessions.isPreview, false),
-        eq(sessions.status, 'completed'),
-      ),
-    );
-  return rows.length;
+  return db.$count(
+    sessions,
+    and(
+      eq(sessions.studyId, studyId),
+      eq(sessions.isPreview, false),
+      eq(sessions.status, 'completed'),
+    ),
+  );
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -71,6 +75,7 @@ publicRunnerRoutes.post('/verify', async (c) => {
     .update(studies)
     .set({ verifiedAt: new Date(), updatedAt: new Date() })
     .where(eq(studies.id, study.id));
+  invalidateStudyCache(study.id, study.shortCode);
 
   return c.json({ ok: true });
 });
@@ -102,38 +107,29 @@ publicRunnerRoutes.get('/studies/:shortCode', async (c) => {
   const { shortCode } = c.req.param();
   const previewToken = c.req.query('previewToken');
 
-  const [study] = await db.select().from(studies).where(eq(studies.shortCode, shortCode));
+  const study = await getCachedStudyByShortCode(shortCode);
   if (!study) {
     return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
   }
 
-  let isPreview = false;
-  if (previewToken) {
-    const [prevSession] = await db
-      .select()
-      .from(sessions)
-      .where(
-        and(
-          eq(sessions.studyId, study.id),
-          eq(sessions.sessionToken, previewToken),
-          eq(sessions.isPreview, true),
-        ),
-      );
-    if (prevSession) isPreview = true;
-  }
-
-  const studyMissions = await db
-    .select({ id: missions.id })
-    .from(missions)
-    .where(eq(missions.studyId, study.id));
-
-  const studyQuestions = await db
-    .select()
-    .from(surveyQuestions)
-    .where(eq(surveyQuestions.studyId, study.id))
-    .orderBy(asc(surveyQuestions.orderIndex));
-
-  const completedCount = await countCompletedNonPreview(study.id);
+  const [prevSessionRows, studyMissions, studyQuestions, completedCount] = await Promise.all([
+    previewToken
+      ? db
+          .select({ id: sessions.id })
+          .from(sessions)
+          .where(
+            and(
+              eq(sessions.studyId, study.id),
+              eq(sessions.sessionToken, previewToken),
+              eq(sessions.isPreview, true),
+            ),
+          )
+      : Promise.resolve([]),
+    getCachedStudyMissions(study.id),
+    getCachedSurveyQuestions(study.id),
+    countCompletedNonPreview(study.id),
+  ]);
+  const isPreview = prevSessionRows.length > 0;
   const isQuotaReached =
     !isPreview && study.maxRespondents !== null && completedCount >= study.maxRespondents;
 
@@ -429,19 +425,21 @@ publicRunnerRoutes.get('/runner/config', async (c) => {
     return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
   }
 
-  const [study] = await db.select().from(studies).where(eq(studies.id, session.studyId));
+  const [study, studyMissions, studyQuestions, chunkMaxRows] = await Promise.all([
+    db.select().from(studies).where(eq(studies.id, session.studyId)).then((rows) => rows[0]),
+    getCachedStudyMissions(session.studyId),
+    getCachedSurveyQuestions(session.studyId),
+    db
+      .select({ maxIdx: sql<number>`COALESCE(MAX(${replayChunks.chunkIndex}), -1)` })
+      .from(replayChunks)
+      .where(eq(replayChunks.sessionId, session.id)),
+  ]);
   if (!study) {
     return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
   }
 
-  const studyMissions = await db
-    .select()
-    .from(missions)
-    .where(eq(missions.studyId, study.id))
-    .orderBy(asc(missions.orderIndex));
-
   const appBase = env.APP_URL.replace(/\/$/, '');
-  const needsSurvey = await needsStudySurvey(db, study);
+  const needsSurvey = study.enableSus || studyQuestions.length > 0;
   const returnPath = needsSurvey
     ? `/t/${study.shortCode}/survey?sessionToken=${encodeURIComponent(session.sessionToken)}${session.isPreview ? '&preview=1' : ''}`
     : `/t/${study.shortCode}/thanks`;
@@ -451,7 +449,7 @@ publicRunnerRoutes.get('/runner/config', async (c) => {
   const currentMission = studyMissions[session.currentMissionIndex];
   if (!session.isPreview && currentMission) {
     const [mr] = await db
-      .select()
+      .select({ usedHint: missionResults.usedHint, hintSource: missionResults.hintSource })
       .from(missionResults)
       .where(
         and(
@@ -465,10 +463,7 @@ publicRunnerRoutes.get('/runner/config', async (c) => {
     }
   }
 
-  const [chunkMaxRow] = await db
-    .select({ maxIdx: sql<number>`COALESCE(MAX(${replayChunks.chunkIndex}), -1)` })
-    .from(replayChunks)
-    .where(eq(replayChunks.sessionId, session.id));
+  const chunkMaxRow = chunkMaxRows[0];
   const nextReplayChunkIndex = Number(chunkMaxRow?.maxIdx ?? -1) + 1;
 
   return c.json({
@@ -491,7 +486,7 @@ publicRunnerRoutes.get('/runner/config', async (c) => {
     missions: studyMissions.map((m) => ({
       ...m,
       guardrailConfig: normalizeGuardrailConfig(m.guardrailConfig),
-      configVersion: missionConfigVersion(study.baseUrl, m),
+      configVersion: getCachedMissionConfigVersion(study.baseUrl, m),
     })),
     usedHint,
     hintSource,

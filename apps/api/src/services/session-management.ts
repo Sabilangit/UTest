@@ -1,6 +1,11 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { expireStudySessions, INACTIVITY_TIMEOUT_MS } from './dropoff-resolver.js';
 import { quotaTotal } from './recruitment.js';
+import {
+  invalidateIngestSessionById,
+  invalidateIngestSessionsByIds,
+  invalidateStudyCache,
+} from './cache.js';
 import { db } from '../db/index.js';
 import { sessions, studies, surveyQuestions } from '../db/schema.js';
 
@@ -59,6 +64,7 @@ export async function deleteSingleSessionAndRenumber(
     if (!deleted.isPreview) {
       await renumberStudySessionsTx(tx, studyId);
     }
+    invalidateIngestSessionById(deleted.id);
 
     return { deleted: true };
   });
@@ -80,6 +86,7 @@ export async function bulkDeleteSessionsAndRenumber(
         .delete(sessions)
         .where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, false)))
         .returning({ id: sessions.id });
+      invalidateIngestSessionsByIds(deleted.map((r) => r.id));
 
       return { deletedCount: deleted.length };
     }
@@ -102,6 +109,7 @@ export async function bulkDeleteSessionsAndRenumber(
 
     if (deleted.length > 0) {
       await renumberStudySessionsTx(tx, studyId);
+      invalidateIngestSessionsByIds(deleted.map((r) => r.id));
     }
 
     return { deletedCount: deleted.length };
@@ -149,5 +157,6 @@ export async function finishSessionTx(
   ));
   if (completed >= cap) {
     await tx.update(studies).set({ status: 'closed', updatedAt: now }).where(eq(studies.id, study.id));
+    invalidateStudyCache(study.id, study.shortCode);
   }
 }

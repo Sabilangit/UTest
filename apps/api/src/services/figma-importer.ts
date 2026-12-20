@@ -571,8 +571,9 @@ export async function finalizeFigmaImport(params: {
   figmaFileName: string | null;
   hotspots: FigmaPlanHotspot[];
   finish?: boolean;
+  preloadedScreens?: { id: string; figmaNodeId: string }[];
 }): Promise<{ screenCount: number; hotspotCount: number }> {
-  const screens = await db
+  const screens = params.preloadedScreens ?? await db
     .select({ id: prototypeScreens.id, figmaNodeId: prototypeScreens.figmaNodeId })
     .from(prototypeScreens)
     .where(eq(prototypeScreens.studyId, params.studyId));
@@ -754,6 +755,11 @@ export async function importFromFigmaRestApi(params: {
     );
   }
 
+  const preloadedScreens = await db
+    .select({ id: prototypeScreens.id, figmaNodeId: prototypeScreens.figmaNodeId })
+    .from(prototypeScreens)
+    .where(eq(prototypeScreens.studyId, params.studyId));
+
   let hotspotCount = 0;
   for (let i = 0; i < allHotspots.length || (i === 0 && allHotspots.length === 0); i += 500) {
     const slice = allHotspots.slice(i, i + 500);
@@ -764,6 +770,7 @@ export async function importFromFigmaRestApi(params: {
       figmaFileName: plan.fileName,
       hotspots: slice,
       finish: isLast,
+      preloadedScreens,
     });
     hotspotCount += finalized.hotspotCount;
     if (allHotspots.length === 0) break;

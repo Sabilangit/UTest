@@ -100,6 +100,7 @@ export function WelcomePage() {
         `/api/public/studies/${shortCode}${previewToken ? `?previewToken=${encodeURIComponent(previewToken)}` : ''}`,
       ),
     enabled: Boolean(shortCode),
+    staleTime: 5 * 60_000,
   });
 
   const resumeQuery = useQuery({
@@ -109,6 +110,7 @@ export function WelcomePage() {
         `/api/public/sessions/${encodeURIComponent(storedResume!.sessionToken)}/status?shortCode=${encodeURIComponent(shortCode)}`,
       ),
     enabled: Boolean(shortCode && storedResume?.sessionToken && !previewToken && !resumeDismissed),
+    staleTime: 0,
   });
 
   useEffect(() => {
@@ -318,6 +320,8 @@ export function WelcomePage() {
                       alt="QR Code buka di HP"
                       width={96}
                       height={96}
+                      loading="lazy"
+                      decoding="async"
                       className="w-24 h-24 rounded-xl border border-zinc-200 bg-white p-1.5"
                     />
                     <p className="text-[11px] text-ios-secondary leading-relaxed">
@@ -379,6 +383,7 @@ export function WelcomePage() {
                     alt="QR Code buka di HP"
                     width={108}
                     height={108}
+                    decoding="async"
                     className="w-27 h-27 rounded-xl border border-zinc-200 bg-white p-1.5"
                   />
                   <Button variant="secondary" size="sm" onClick={copyCurrentUrl}>

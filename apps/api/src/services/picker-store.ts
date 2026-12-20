@@ -31,7 +31,9 @@ interface PickerRow {
 }
 
 const TTL_MS = 10 * 60 * 1000; // 10 minutes
+const PRUNE_INTERVAL_MS = 60 * 1000; // throttle cleanup to once per minute per process
 let tableReady: Promise<void> | null = null;
+let lastPrunedAt = 0;
 
 function ensurePickerTable(): Promise<void> {
   if (!tableReady) {
@@ -53,6 +55,8 @@ function ensurePickerTable(): Promise<void> {
         );
         ALTER TABLE _utest_picker_sessions
           ADD COLUMN IF NOT EXISTS payload_json TEXT;
+        CREATE INDEX IF NOT EXISTS _utest_picker_sessions_expires_at_idx
+          ON _utest_picker_sessions (expires_at);
       `,
       )
       .then(() => undefined)
@@ -89,6 +93,9 @@ function rowToEntry(row: PickerRow): PickerSessionEntry {
 }
 
 async function pruneExpired(): Promise<void> {
+  const now = Date.now();
+  if (now - lastPrunedAt < PRUNE_INTERVAL_MS) return;
+  lastPrunedAt = now;
   await pool.query('DELETE FROM _utest_picker_sessions WHERE expires_at <= NOW()');
 }
 

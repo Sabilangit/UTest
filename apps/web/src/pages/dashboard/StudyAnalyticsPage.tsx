@@ -187,13 +187,33 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
   const deleteSessionMutation = useMutation({
     mutationFn: (sessionId: string) =>
       apiFetch(`/api/studies/${studyId}/sessions/${sessionId}`, { method: 'DELETE' }),
-    onSuccess: (_res, sessionId) => {
-      invalidateSessionQueries();
+    onMutate: async (sessionId) => {
+      await queryClient.cancelQueries({ queryKey: ['study-sessions', studyId] });
+      const prevSessions = queryClient.getQueryData<{ sessions: ReplaySessionItem[] }>([
+        'study-sessions',
+        studyId,
+      ]);
+      if (prevSessions) {
+        queryClient.setQueryData<{ sessions: ReplaySessionItem[] }>(['study-sessions', studyId], {
+          sessions: prevSessions.sessions.filter((s) => s.id !== sessionId),
+        });
+      }
       setSelectedSessionIds((prev) => prev.filter((id) => id !== sessionId));
       setDeleteDialog(null);
+      return { prevSessions };
+    },
+    onSuccess: () => {
       toast('Sesi responden dihapus');
     },
-    onError: () => toast('Gagal menghapus sesi', 'error'),
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prevSessions) {
+        queryClient.setQueryData(['study-sessions', studyId], ctx.prevSessions);
+      }
+      toast('Gagal menghapus sesi', 'error');
+    },
+    onSettled: () => {
+      invalidateSessionQueries();
+    },
   });
 
   const bulkDeleteMutation = useMutation({
@@ -205,13 +225,40 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
           body: JSON.stringify(payload),
         },
       ),
-    onSuccess: (res) => {
-      invalidateSessionQueries();
+    onMutate: async (payload) => {
+      await queryClient.cancelQueries({ queryKey: ['study-sessions', studyId] });
+      const prevSessions = queryClient.getQueryData<{ sessions: ReplaySessionItem[] }>([
+        'study-sessions',
+        studyId,
+      ]);
+      const prevSelected = selectedSessionIds;
+      if (prevSessions) {
+        const removeSet = new Set(payload.sessionIds ?? []);
+        queryClient.setQueryData<{ sessions: ReplaySessionItem[] }>(['study-sessions', studyId], {
+          sessions: payload.deleteAll
+            ? []
+            : prevSessions.sessions.filter((s) => !removeSet.has(s.id)),
+        });
+      }
       setSelectedSessionIds([]);
       setDeleteDialog(null);
+      return { prevSessions, prevSelected };
+    },
+    onSuccess: (res) => {
       toast(`${res.deletedCount} sesi responden dihapus`);
     },
-    onError: () => toast('Gagal menghapus sesi terpilih', 'error'),
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prevSessions) {
+        queryClient.setQueryData(['study-sessions', studyId], ctx.prevSessions);
+      }
+      if (ctx?.prevSelected) {
+        setSelectedSessionIds(ctx.prevSelected);
+      }
+      toast('Gagal menghapus sesi terpilih', 'error');
+    },
+    onSettled: () => {
+      invalidateSessionQueries();
+    },
   });
 
   const requestDeleteSingle = (target: DeleteSessionRequest) => {

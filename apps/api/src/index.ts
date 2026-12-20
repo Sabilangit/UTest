@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +9,40 @@ import { env } from './config/env.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const sdkDir = path.resolve(__dirname, '../public/sdk');
 const webDir = path.resolve(__dirname, '../public/web');
+
+interface CachedStaticFile {
+  content: string;
+  etag: string;
+  mtimeMs: number;
+}
+
+const staticTextCache = new Map<string, CachedStaticFile>();
+
+function readCachedTextFile(filePath: string): CachedStaticFile | null {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(filePath);
+    if (!stat.isFile()) return null;
+  } catch {
+    staticTextCache.delete(filePath);
+    return null;
+  }
+
+  const cached = staticTextCache.get(filePath);
+  if (cached && cached.mtimeMs === stat.mtimeMs) {
+    return cached;
+  }
+
+  const content = fs.readFileSync(filePath, 'utf-8');
+  const hash = crypto.createHash('sha256').update(content).digest('hex').slice(0, 16);
+  const entry: CachedStaticFile = {
+    content,
+    etag: `"${hash}"`,
+    mtimeMs: stat.mtimeMs,
+  };
+  staticTextCache.set(filePath, entry);
+  return entry;
+}
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -27,14 +62,22 @@ app.get('/sdk/:file', (c) => {
     return c.notFound();
   }
   const sdkPath = path.join(sdkDir, file);
-  if (!fs.existsSync(sdkPath)) {
+  const entry = readCachedTextFile(sdkPath);
+  if (!entry) {
     return c.notFound();
   }
-  const content = fs.readFileSync(sdkPath, 'utf-8');
-  return c.body(content, 200, {
+  if (c.req.header('If-None-Match') === entry.etag) {
+    return c.body(null, 304, {
+      ETag: entry.etag,
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'public, max-age=300',
+    });
+  }
+  return c.body(entry.content, 200, {
     'Content-Type': 'application/javascript; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Cache-Control': 'public, max-age=300',
+    ETag: entry.etag,
   });
 });
 
@@ -62,11 +105,21 @@ app.get('*', (c) => {
   }
 
   const indexPath = path.join(webDir, 'index.html');
-  if (!fs.existsSync(indexPath)) {
+  const indexEntry = readCachedTextFile(indexPath);
+  if (!indexEntry) {
     return c.text('UTest Web SPA belum di-build. Jalankan pnpm -r build.', 404);
   }
+  if (c.req.header('If-None-Match') === indexEntry.etag) {
+    return c.body(null, 304, {
+      ETag: indexEntry.etag,
+      'Cache-Control': 'no-cache',
+    });
+  }
 
-  return c.html(fs.readFileSync(indexPath, 'utf-8'));
+  return c.html(indexEntry.content, 200, {
+    ETag: indexEntry.etag,
+    'Cache-Control': 'no-cache',
+  });
 });
 
 console.log(`UTest API server starting on port ${env.PORT}...`);

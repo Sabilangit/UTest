@@ -133,22 +133,62 @@ export function IssueSynthesisTab({
         method: 'PATCH',
         body: JSON.stringify({ status }),
       }),
+    onMutate: async ({ issueId, status }) => {
+      await queryClient.cancelQueries({ queryKey: ['study-issues', studyId] });
+      const prev = queryClient.getQueryData<IssuesResponse>(['study-issues', studyId]);
+      if (prev) {
+        queryClient.setQueryData<IssuesResponse>(['study-issues', studyId], {
+          ...prev,
+          issues: prev.issues.map((item) =>
+            item.id === issueId
+              ? { ...item, status, updatedAt: new Date().toISOString() }
+              : item,
+          ),
+        });
+      }
+      return { prev };
+    },
     onSuccess: () => {
-      invalidateIssues();
       toast('Status isu diperbarui');
     },
-    onError: () => toast('Gagal mengubah status isu', 'error'),
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) {
+        queryClient.setQueryData(['study-issues', studyId], ctx.prev);
+      }
+      toast('Gagal mengubah status isu', 'error');
+    },
+    onSettled: () => {
+      invalidateIssues();
+    },
   });
 
   const deleteMutation = useMutation({
     mutationFn: (issueId: string) =>
       apiFetch(`/api/studies/${studyId}/issues/${issueId}`, { method: 'DELETE' }),
-    onSuccess: () => {
-      invalidateIssues();
+    onMutate: async (issueId) => {
+      await queryClient.cancelQueries({ queryKey: ['study-issues', studyId] });
+      const prev = queryClient.getQueryData<IssuesResponse>(['study-issues', studyId]);
+      if (prev) {
+        queryClient.setQueryData<IssuesResponse>(['study-issues', studyId], {
+          ...prev,
+          issues: prev.issues.filter((item) => item.id !== issueId),
+        });
+      }
       setDeleteTarget(null);
+      return { prev };
+    },
+    onSuccess: () => {
       toast('Isu UX dihapus');
     },
-    onError: () => toast('Gagal menghapus isu UX', 'error'),
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) {
+        queryClient.setQueryData(['study-issues', studyId], ctx.prev);
+      }
+      toast('Gagal menghapus isu UX', 'error');
+    },
+    onSettled: () => {
+      invalidateIssues();
+    },
   });
 
   const promoteMutation = useMutation({
@@ -166,11 +206,50 @@ export function IssueSynthesisTab({
           tag: '',
         }),
       }),
+    onMutate: async (finding) => {
+      await queryClient.cancelQueries({ queryKey: ['study-issues', studyId] });
+      const prev = queryClient.getQueryData<IssuesResponse>(['study-issues', studyId]);
+      if (prev) {
+        const nowIso = new Date().toISOString();
+        const tempIssue: StudyIssueDto = {
+          id: `temp-${Date.now()}`,
+          studyId,
+          missionId: finding.missionId,
+          missionOrderIndex: finding.missionOrderIndex,
+          missionTitle: finding.missionTitle,
+          title: finding.usabilityIssue,
+          description: finding.researcherNote
+            ? `${finding.participantCode}: ${finding.researcherNote}`
+            : '',
+          severity: 2,
+          status: 'open',
+          tag: '',
+          evidenceCount: 0,
+          evidence: [],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        queryClient.setQueryData<IssuesResponse>(['study-issues', studyId], {
+          issues: [tempIssue, ...prev.issues],
+          unclusteredFindings: prev.unclusteredFindings.filter(
+            (f) => f.resultId !== finding.resultId,
+          ),
+        });
+      }
+      return { prev };
+    },
     onSuccess: () => {
-      invalidateIssues();
       toast('Temuan dipromosikan ke Synthesis Board');
     },
-    onError: () => toast('Gagal mempromosikan temuan', 'error'),
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) {
+        queryClient.setQueryData(['study-issues', studyId], ctx.prev);
+      }
+      toast('Gagal mempromosikan temuan', 'error');
+    },
+    onSettled: () => {
+      invalidateIssues();
+    },
   });
 
   const issues = data?.issues ?? [];

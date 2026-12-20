@@ -86,6 +86,8 @@ export function ShareKitModal({
             alt="QR Code Studi"
             width={enlarged ? 256 : 144}
             height={enlarged ? 256 : 144}
+            loading="lazy"
+            decoding="async"
             className={`bg-white p-2 rounded-xl border border-zinc-200 transition-[width,height] duration-200 ease-[var(--ease-out)] ${
               enlarged ? 'w-64 h-64' : 'w-36 h-36'
             }`}

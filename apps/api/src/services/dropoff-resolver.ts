@@ -1,4 +1,4 @@
-import { and, eq, lt } from 'drizzle-orm';
+import { and, eq, inArray, lt, sql } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import { missionResults, sessions, studies } from '../db/schema.js';
 
@@ -11,11 +11,22 @@ export async function expireStudySessions(tx: Transaction, studyId: string, now 
     .where(and(
       eq(sessions.studyId, studyId), eq(sessions.status, 'in_progress'),
       eq(sessions.isPreview, false), lt(sessions.lastActivityAt, cutoff),
-    )).returning({ id: sessions.id, lastActivityAt: sessions.lastActivityAt });
-  for (const session of expiredSessions) {
-    await tx.update(missionResults).set({ status: 'drop_off', endedAt: new Date(session.lastActivityAt.getTime() + INACTIVITY_TIMEOUT_MS) })
-      .where(and(eq(missionResults.sessionId, session.id), eq(missionResults.status, 'in_progress')));
-  }
+    )).returning({ id: sessions.id });
+  if (expiredSessions.length === 0) return;
+
+  const expiredIds = expiredSessions.map((s) => s.id);
+  const timeoutInterval = sql`${INACTIVITY_TIMEOUT_MS} * interval '1 millisecond'`;
+  await tx.update(missionResults)
+    .set({
+      status: 'drop_off',
+      endedAt: sql`${sessions.lastActivityAt} + ${timeoutInterval}`,
+    })
+    .from(sessions)
+    .where(and(
+      eq(missionResults.sessionId, sessions.id),
+      inArray(missionResults.sessionId, expiredIds),
+      eq(missionResults.status, 'in_progress'),
+    ));
 }
 
 export async function resolveExpiredDropOffs(studyId: string): Promise<void> {

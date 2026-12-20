@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   pgTable,
   primaryKey,
@@ -178,6 +179,7 @@ export const studies = pgTable(
   (table) => [
     uniqueIndex('studies_short_code_uidx').on(table.shortCode),
     index('studies_user_id_idx').on(table.userId),
+    index('studies_user_updated_idx').on(table.userId, table.updatedAt.desc()),
     index('studies_target_origin_idx').on(table.targetOrigin),
   ],
 );
@@ -290,6 +292,15 @@ export const sessions = pgTable(
     uniqueIndex('sessions_study_seq_uidx').on(table.studyId, table.participantSeq),
     index('sessions_study_preview_status_idx').on(table.studyId, table.isPreview, table.status),
     index('sessions_study_activity_idx').on(table.studyId, table.lastActivityAt),
+    index('sessions_study_segment_status_idx')
+      .on(table.studyId, table.quotaSegment, table.status)
+      .where(sql`${table.isPreview} = false`),
+    index('sessions_active_expiry_idx')
+      .on(table.studyId, table.lastActivityAt)
+      .where(sql`${table.isPreview} = false AND ${table.status} = 'in_progress'`),
+    index('sessions_preview_started_idx')
+      .on(table.studyId, table.startedAt.desc(), table.id.desc())
+      .where(sql`${table.isPreview} = true`),
   ],
 );
 
@@ -332,6 +343,9 @@ export const missionResults = pgTable(
   (table) => [
     uniqueIndex('mission_results_session_mission_uidx').on(table.sessionId, table.missionId),
     index('mission_results_mission_status_idx').on(table.missionId, table.status),
+    index('mission_results_mission_ended_idx')
+      .on(table.missionId, table.endedAt)
+      .where(sql`${table.status} <> 'in_progress'`),
   ],
 );
 
@@ -374,6 +388,9 @@ export const clickEvents = pgTable(
     index('click_events_heatmap_idx').on(table.studyId, table.pageUrl, table.viewportBucket),
     index('click_events_mission_url_idx').on(table.missionId, table.pageUrl),
     index('click_events_session_idx').on(table.sessionId),
+    index('click_events_session_friction_ts_idx')
+      .on(table.sessionId, table.timestampMs)
+      .where(sql`${table.isWrongClick} = true OR ${table.isRageClick} = true`),
   ],
 );
 
@@ -397,7 +414,14 @@ export const replayChunks = pgTable(
     lastTimestampMs: bigint('last_timestamp_ms', { mode: 'number' }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [uniqueIndex('replay_chunks_session_idx_uidx').on(table.sessionId, table.chunkIndex)],
+  (table) => [
+    uniqueIndex('replay_chunks_session_idx_uidx').on(table.sessionId, table.chunkIndex),
+    index('replay_chunks_session_ts_idx').on(
+      table.sessionId,
+      table.lastTimestampMs,
+      table.firstTimestampMs,
+    ),
+  ],
 );
 
 // ============================================================
@@ -451,6 +475,7 @@ export const surveyAnswers = pgTable(
   },
   (table) => [
     uniqueIndex('survey_answers_session_question_uidx').on(table.sessionId, table.questionId),
+    index('survey_answers_question_idx').on(table.questionId),
   ],
 );
 
@@ -505,7 +530,13 @@ export const prototypeHotspots = pgTable(
     overlayPosition: varchar('overlay_position', { length: 24 }).default('center').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index('prototype_hotspots_study_screen_idx').on(table.studyId, table.screenId)],
+  (table) => [
+    index('prototype_hotspots_study_screen_idx').on(table.studyId, table.screenId),
+    index('prototype_hotspots_screen_idx').on(table.screenId),
+    index('prototype_hotspots_target_screen_idx')
+      .on(table.targetScreenId)
+      .where(sql`${table.targetScreenId} IS NOT NULL`),
+  ],
 );
 
 // ============================================================
@@ -528,7 +559,14 @@ export const studyIssues = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index('study_issues_study_severity_idx').on(table.studyId, table.severity)],
+  (table) => [
+    index('study_issues_study_severity_idx').on(table.studyId, table.severity),
+    index('study_issues_study_severity_created_idx').on(
+      table.studyId,
+      table.severity.desc(),
+      table.createdAt.desc(),
+    ),
+  ],
 );
 
 export const replayNotes = pgTable(
@@ -551,6 +589,10 @@ export const replayNotes = pgTable(
   (table) => [
     index('replay_notes_session_ts_idx').on(table.sessionId, table.timestampMs),
     index('replay_notes_study_issue_idx').on(table.studyId, table.issueId),
+    index('replay_notes_study_ts_idx').on(table.studyId, table.timestampMs),
+    index('replay_notes_issue_idx')
+      .on(table.issueId)
+      .where(sql`${table.issueId} IS NOT NULL`),
   ],
 );
 
@@ -575,4 +617,5 @@ export const studyRetests = pgTable('study_retests', {
 }, table => [
   uniqueIndex('study_retests_source_study_id_request_id_key').on(table.sourceStudyId, table.requestId),
   index('study_retests_issue_idx').on(table.issueId),
+  index('study_retests_source_cutoff_idx').on(table.sourceStudyId, table.beforeCutoff.desc()),
 ]);

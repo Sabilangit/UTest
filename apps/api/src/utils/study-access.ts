@@ -1,11 +1,9 @@
-import { eq } from 'drizzle-orm';
 import type { Context } from 'hono';
-import { db } from '../db/index.js';
-import { studies } from '../db/schema.js';
+import { getCachedStudyById } from '../services/cache.js';
 import { apiError } from '../utils/api-error.js';
 
 export async function getOwnedStudy(c: Context, studyId: string, userId: string) {
-  const [study] = await db.select().from(studies).where(eq(studies.id, studyId));
+  const study = await getCachedStudyById(studyId);
   if (!study) {
     return { error: apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.'), study: null };
   }

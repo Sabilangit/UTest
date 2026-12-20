@@ -48,7 +48,7 @@ async function resolveOwnedBundles(
   }
 
   const owned = await db
-    .select({ id: studies.id })
+    .select()
     .from(studies)
     .where(and(eq(studies.userId, userId), inArray(studies.id, ids)));
 
@@ -59,7 +59,10 @@ async function resolveOwnedBundles(
     };
   }
 
-  const results = await Promise.all(ids.map((id) => getStudyAnalyticsAndTables(id)));
+  const ownedMap = new Map(owned.map((s) => [s.id, s]));
+  const results = await Promise.all(
+    ids.map((id) => getStudyAnalyticsAndTables(id, undefined, ownedMap.get(id))),
+  );
   const bundles = results.filter((b): b is ReportBundle => b !== null);
   if (bundles.length !== ids.length) {
     return {

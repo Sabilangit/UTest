@@ -42,24 +42,33 @@ export function matchesAnalyticsSegment(
 export async function getStudyAnalyticsAndTables(
   studyId: string,
   filters?: AnalyticsSegmentationFilters,
+  preloadedStudy?: typeof studies.$inferSelect,
 ) {
   await ensureResearchUpgradeSchema();
   await resolveExpiredDropOffs(studyId);
 
-  const [study] = await db.select().from(studies).where(eq(studies.id, studyId));
+  const [studyRow, studyMissions, allStudySessions, studyQuestions] = await Promise.all([
+    preloadedStudy
+      ? Promise.resolve(preloadedStudy)
+      : db.select().from(studies).where(eq(studies.id, studyId)).then((rows) => rows[0]),
+    db
+      .select()
+      .from(missions)
+      .where(eq(missions.studyId, studyId))
+      .orderBy(asc(missions.orderIndex)),
+    db
+      .select()
+      .from(sessions)
+      .where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, false)))
+      .orderBy(asc(sessions.participantSeq)),
+    db
+      .select()
+      .from(surveyQuestions)
+      .where(eq(surveyQuestions.studyId, studyId))
+      .orderBy(asc(surveyQuestions.orderIndex)),
+  ]);
+  const study = studyRow;
   if (!study) return null;
-
-  const studyMissions = await db
-    .select()
-    .from(missions)
-    .where(eq(missions.studyId, studyId))
-    .orderBy(asc(missions.orderIndex));
-
-  const allStudySessions = await db
-    .select()
-    .from(sessions)
-    .where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, false)))
-    .orderBy(asc(sessions.participantSeq));
 
   const profileFields = (study.profileFields ?? []) as ProfileFieldDef[];
   const viewports = { desktop: 0, tablet: 0, mobile: 0 };
@@ -95,13 +104,18 @@ export async function getStudyAnalyticsAndTables(
   const studySessions = allStudySessions.filter(session => matchesAnalyticsSegment(session, filters));
 
   const sessionIds = studySessions.map((s) => s.id);
-  const allResults =
-    sessionIds.length > 0
-      ? await db
+  const [allResults, allSurveyAnswers] = sessionIds.length > 0
+    ? await Promise.all([
+        db
           .select()
           .from(missionResults)
-          .where(inArray(missionResults.sessionId, sessionIds))
-      : [];
+          .where(inArray(missionResults.sessionId, sessionIds)),
+        db
+          .select()
+          .from(surveyAnswers)
+          .where(inArray(surveyAnswers.sessionId, sessionIds)),
+      ])
+    : [[], []];
 
   const sessionMap = new Map(studySessions.map((s) => [s.id, s]));
 
@@ -370,20 +384,6 @@ export async function getStudyAnalyticsAndTables(
         ) / 10
       : 0;
 
-  const studyQuestions = await db
-    .select()
-    .from(surveyQuestions)
-    .where(eq(surveyQuestions.studyId, studyId))
-    .orderBy(asc(surveyQuestions.orderIndex));
-
-  const allSurveyAnswers =
-    sessionIds.length > 0
-      ? await db
-          .select()
-          .from(surveyAnswers)
-          .where(inArray(surveyAnswers.sessionId, sessionIds))
-      : [];
-
   const customSurvey = studyQuestions.map((q) => {
     const qAnswers = allSurveyAnswers
       .filter((a) => a.questionId === q.id && a.answerValue.trim() !== '')
@@ -445,7 +445,12 @@ export async function getStudyAnalyticsAndTables(
     };
   });
 
-  const { issues: clusteredIssues } = await getStudyIssuesWithEvidence(studyId);
+  const isUnfiltered = !filters?.viewport && (!filters?.profileFieldId || !filters?.profileValue);
+  const { issues: clusteredIssues } = await getStudyIssuesWithEvidence(studyId, {
+    missions: studyMissions,
+    sessions: allStudySessions,
+    missionResults: isUnfiltered ? allResults : undefined,
+  });
 
   return {
     study: {

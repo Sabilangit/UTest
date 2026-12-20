@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import {
   createHotspotSchema,
   figmaHotspotsChunkSchema,
@@ -36,6 +36,7 @@ import {
 } from '../services/prototype-sync.js';
 import { apiError } from '../utils/api-error.js';
 import { getOwnedStudy } from '../utils/study-access.js';
+import { invalidatePrototypeMetaCache, invalidateStudyCache } from '../services/cache.js';
 
 export const prototypeRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -104,6 +105,7 @@ prototypeRoutes.patch('/:studyId/prototype/config', async (c) => {
     .update(studies)
     .set({ prototypeConfig: nextConfig, updatedAt: new Date() })
     .where(eq(studies.id, study.id));
+  invalidateStudyCache(study.id, study.shortCode);
 
   return c.json({ prototypeConfig: nextConfig });
 });
@@ -124,12 +126,13 @@ prototypeRoutes.post('/:studyId/prototype/screens', async (c) => {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Ukuran gambar per screen maksimal 3 MB.');
   }
 
-  const existing = await db
-    .select({ id: prototypeScreens.id })
+  const [maxRow] = await db
+    .select({ maxOrder: sql<number>`COALESCE(MAX(${prototypeScreens.orderIndex}), 0)::int` })
     .from(prototypeScreens)
     .where(eq(prototypeScreens.studyId, study.id));
+  const nextOrder = Number(maxRow?.maxOrder ?? 0) + 1;
 
-  const name = String(form?.get('name') || file.name.replace(/\.[^.]+$/, '') || `Screen ${existing.length + 1}`).slice(0, 200);
+  const name = String(form?.get('name') || file.name.replace(/\.[^.]+$/, '') || `Screen ${nextOrder}`).slice(0, 200);
   const width = Math.max(100, Math.min(4096, Number(form?.get('width')) || 390));
   const height = Math.max(100, Math.min(16000, Number(form?.get('height')) || 844));
   const scrollDirection = String(form?.get('scrollDirection')) === 'vertical' ? 'vertical' : 'none';
@@ -142,7 +145,7 @@ prototypeRoutes.post('/:studyId/prototype/screens', async (c) => {
       studyId: study.id,
       figmaNodeId,
       name,
-      orderIndex: existing.length + 1,
+      orderIndex: nextOrder,
       width,
       height,
       scrollDirection,
@@ -155,6 +158,8 @@ prototypeRoutes.post('/:studyId/prototype/screens', async (c) => {
     .update(studies)
     .set({ verifiedAt: study.verifiedAt ?? new Date(), updatedAt: new Date() })
     .where(eq(studies.id, study.id));
+  invalidateStudyCache(study.id, study.shortCode);
+  invalidatePrototypeMetaCache(study.id);
 
   return c.json({ screen: serializeScreenRow(created) }, 201);
 });
@@ -173,12 +178,20 @@ prototypeRoutes.put('/:studyId/prototype/screens/reorder', async (c) => {
   }
 
   const { orderedIds } = parsed.data;
-  for (let i = 0; i < orderedIds.length; i++) {
+  if (orderedIds.length > 0) {
+    const cases = sql.join(
+      orderedIds.map((id, idx) => sql`WHEN ${id}::uuid THEN ${idx + 1}::int`),
+      sql` `,
+    );
     await db
       .update(prototypeScreens)
-      .set({ orderIndex: i + 1, updatedAt: new Date() })
-      .where(and(eq(prototypeScreens.id, orderedIds[i]), eq(prototypeScreens.studyId, study.id)));
+      .set({
+        orderIndex: sql`CASE ${prototypeScreens.id} ${cases} END`,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(prototypeScreens.studyId, study.id), inArray(prototypeScreens.id, orderedIds)));
   }
+  invalidatePrototypeMetaCache(study.id);
 
   const screens = await db
     .select(PROTOTYPE_SCREEN_META_COLUMNS)
@@ -209,6 +222,7 @@ prototypeRoutes.patch('/:studyId/prototype/screens/:screenId', async (c) => {
     .returning(PROTOTYPE_SCREEN_META_COLUMNS);
 
   if (!updated) return apiError(c, 404, 'NOT_FOUND', 'Screen tidak ditemukan.');
+  invalidatePrototypeMetaCache(study.id);
   return c.json({ screen: serializeScreenRow(updated) });
 });
 
@@ -232,14 +246,23 @@ prototypeRoutes.delete('/:studyId/prototype/screens/:screenId', async (c) => {
     .where(eq(prototypeScreens.studyId, study.id))
     .orderBy(asc(prototypeScreens.orderIndex));
 
+  const updates: { id: string; orderIndex: number }[] = [];
   for (let i = 0; i < remaining.length; i++) {
     if (remaining[i].orderIndex !== i + 1) {
-      await db
-        .update(prototypeScreens)
-        .set({ orderIndex: i + 1 })
-        .where(eq(prototypeScreens.id, remaining[i].id));
+      updates.push({ id: remaining[i].id, orderIndex: i + 1 });
     }
   }
+  if (updates.length > 0) {
+    const cases = sql.join(
+      updates.map((u) => sql`WHEN ${u.id}::uuid THEN ${u.orderIndex}::int`),
+      sql` `,
+    );
+    await db
+      .update(prototypeScreens)
+      .set({ orderIndex: sql`CASE ${prototypeScreens.id} ${cases} END` })
+      .where(and(eq(prototypeScreens.studyId, study.id), inArray(prototypeScreens.id, updates.map((u) => u.id))));
+  }
+  invalidatePrototypeMetaCache(study.id);
 
   return c.json({ ok: true });
 });
@@ -264,6 +287,7 @@ prototypeRoutes.post('/:studyId/prototype/hotspots', async (c) => {
       ...parsed.data,
     })
     .returning();
+  invalidatePrototypeMetaCache(study.id);
 
   return c.json({ hotspot: serializeHotspotRow(created) }, 201);
 });
@@ -288,6 +312,7 @@ prototypeRoutes.patch('/:studyId/prototype/hotspots/:hotspotId', async (c) => {
     .returning();
 
   if (!updated) return apiError(c, 404, 'NOT_FOUND', 'Hotspot tidak ditemukan.');
+  invalidatePrototypeMetaCache(study.id);
   return c.json({ hotspot: serializeHotspotRow(updated) });
 });
 
@@ -304,6 +329,7 @@ prototypeRoutes.delete('/:studyId/prototype/hotspots/:hotspotId', async (c) => {
     .returning({ id: prototypeHotspots.id });
 
   if (!deleted) return apiError(c, 404, 'NOT_FOUND', 'Hotspot tidak ditemukan.');
+  invalidatePrototypeMetaCache(study.id);
   return c.json({ ok: true });
 });
 
@@ -412,6 +438,8 @@ prototypeRoutes.post('/:studyId/prototype/import/figma-init', async (c) => {
   }
 
   await initFigmaImport({ studyId: study.id, ...parsed.data });
+  invalidateStudyCache(study.id, study.shortCode);
+  invalidatePrototypeMetaCache(study.id);
   return c.json({ ok: true });
 });
 
@@ -433,6 +461,7 @@ prototypeRoutes.post('/:studyId/prototype/import/figma-batch', async (c) => {
       studyId: study.id,
       frames: parsed.data.frames,
     });
+    invalidatePrototypeMetaCache(study.id);
     return c.json(result);
   } catch (err) {
     return handleFigmaError(c, err, 'Gagal menyimpan batch screen.');
@@ -456,6 +485,8 @@ prototypeRoutes.post('/:studyId/prototype/import/figma-finalize', async (c) => {
     studyId: study.id,
     ...parsed.data,
   });
+  invalidateStudyCache(study.id, study.shortCode);
+  invalidatePrototypeMetaCache(study.id);
   return c.json(result);
 });
 
@@ -478,6 +509,8 @@ prototypeRoutes.post('/:studyId/prototype/import/figma-rest', async (c) => {
       figmaUrl: parsed.data.figmaUrl,
       accessToken: parsed.data.accessToken,
     });
+    invalidateStudyCache(study.id, study.shortCode);
+    invalidatePrototypeMetaCache(study.id);
     return c.json(result);
   } catch (err) {
     return handleFigmaError(c, err, 'Gagal mengimpor dari Figma REST API.');

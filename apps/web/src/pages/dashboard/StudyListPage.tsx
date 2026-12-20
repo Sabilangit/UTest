@@ -556,7 +556,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredStudies.map((study) => {
+            {filteredStudies.map((study, idx) => {
               const quotaPct = study.maxRespondents
                 ? Math.min(100, Math.round((study.completedCount / study.maxRespondents) * 100))
                 : null;
@@ -580,7 +580,8 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                             alt=""
                             width={36}
                             height={48}
-                            loading="lazy"
+                            loading={idx < 6 ? 'eager' : 'lazy'}
+                            decoding="async"
                             className="w-9 h-12 rounded-lg border border-ios-sep object-cover bg-ios-fill-secondary shrink-0"
                           />
                         )}
