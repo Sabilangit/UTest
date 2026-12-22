@@ -426,7 +426,8 @@ export const figmaPageFramesSchema = z.object({
 export const figmaHotspotsChunkSchema = z.object({
   fileKey: z.string().regex(/^[A-Za-z0-9]+$/).max(120),
   accessToken: z.string().min(8).max(255),
-  nodeIds: z.array(z.string().min(1).max(120)).min(1).max(20),
+  pageId: z.string().min(1).max(120).optional(),
+  nodeIds: z.array(z.string().min(1).max(120)).min(1).max(250),
 });
 
 export const figmaImportBatchFrameSchema = z.object({

@@ -59,7 +59,7 @@ interface OfflineSyncBundle {
 
 class CancelledImportError extends Error {}
 
-const HOTSPOT_CHUNK_SIZE = 15;
+const HOTSPOT_CHUNK_SIZE = 200;
 const RENDER_CHUNK_SIZE = 20;
 const BATCH_SAVE_SIZE = 5;
 const FINALIZE_HOTSPOT_CHUNK = 500;
@@ -367,6 +367,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
           body: JSON.stringify({
             fileKey: figmaPlan.fileKey,
             accessToken,
+            pageId: selectedPageId || undefined,
             nodeIds: chunk.map((f) => f.figmaNodeId),
           }),
         });

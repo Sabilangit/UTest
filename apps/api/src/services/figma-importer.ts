@@ -437,22 +437,57 @@ export async function buildFigmaImportPlan(params: {
   };
 }
 
+function collectSelectedFramesFromTree(
+  node: FigmaNode,
+  wantedIds: Set<string>,
+  out: (FigmaNode & { absoluteBoundingBox: FigmaBox })[],
+  depth = 0,
+) {
+  if (depth > 6 || node.visible === false) return;
+  if (wantedIds.has(node.id) && hasPositiveBounds(node)) {
+    out.push(node);
+    return;
+  }
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) {
+      collectSelectedFramesFromTree(child, wantedIds, out, depth + 1);
+    }
+  }
+}
+
 export async function extractFigmaHotspotsChunk(params: {
   fileKey: string;
   accessToken: string;
+  pageId?: string;
   nodeIds: string[];
 }): Promise<{ hotspots: FigmaPlanHotspot[]; overlayTargetIds: string[] }> {
-  const idsParam = params.nodeIds.map((id) => encodeURIComponent(id)).join(',');
+  // Figma REST API nulls out action.destinationId for targets outside the requested
+  // /nodes?ids= subtree. Requesting the full page node preserves all cross-screen links.
+  const requestIds = params.pageId ? [params.pageId] : params.nodeIds;
+  const idsParam = requestIds.map((id) => encodeURIComponent(id)).join(',');
   const res = await fetchFigmaJson<FigmaNodesResponse>(
     `https://api.figma.com/v1/files/${params.fileKey}/nodes?ids=${idsParam}`,
     params.accessToken,
   );
 
+  const wantedSet = new Set(params.nodeIds);
   const hotspots: FigmaPlanHotspot[] = [];
-  for (const entry of Object.values(res.nodes ?? {})) {
-    const doc = entry?.document;
-    if (!doc || !hasPositiveBounds(doc)) continue;
-    collectHotspotsFromNode(doc, doc.id, doc.absoluteBoundingBox, hotspots);
+  if (params.pageId) {
+    const pageDoc =
+      res.nodes?.[params.pageId]?.document ?? Object.values(res.nodes ?? {})[0]?.document;
+    if (pageDoc) {
+      const targetFrames: (FigmaNode & { absoluteBoundingBox: FigmaBox })[] = [];
+      collectSelectedFramesFromTree(pageDoc, wantedSet, targetFrames);
+      for (const frame of targetFrames) {
+        collectHotspotsFromNode(frame, frame.id, frame.absoluteBoundingBox, hotspots);
+      }
+    }
+  } else {
+    for (const entry of Object.values(res.nodes ?? {})) {
+      const doc = entry?.document;
+      if (!doc || !hasPositiveBounds(doc)) continue;
+      collectHotspotsFromNode(doc, doc.id, doc.absoluteBoundingBox, hotspots);
+    }
   }
 
   const overlaySet = new Set<string>();
@@ -732,16 +767,14 @@ export async function importFromFigmaRestApi(params: {
 
   const allHotspots: FigmaPlanHotspot[] = [];
   const overlaySet = new Set<string>();
-  for (let i = 0; i < frames.length; i += 15) {
-    const chunkIds = frames.slice(i, i + 15).map((f) => f.figmaNodeId);
-    const extracted = await extractFigmaHotspotsChunk({
-      fileKey: plan.fileKey,
-      accessToken: params.accessToken,
-      nodeIds: chunkIds,
-    });
-    allHotspots.push(...extracted.hotspots);
-    for (const id of extracted.overlayTargetIds) overlaySet.add(id);
-  }
+  const extracted = await extractFigmaHotspotsChunk({
+    fileKey: plan.fileKey,
+    accessToken: params.accessToken,
+    pageId: plan.defaultPageId,
+    nodeIds: frames.map((f) => f.figmaNodeId),
+  });
+  allHotspots.push(...extracted.hotspots);
+  for (const id of extracted.overlayTargetIds) overlaySet.add(id);
 
   const imageUrls = new Map<string, string>();
   const buckets = [
