@@ -19,6 +19,7 @@ import {
   studies,
 } from '../db/schema.js';
 import {
+  getCachedMissionConfigVersion,
   getCachedPrototypeMeta,
   getCachedStudyMissions,
   getCachedSurveyQuestions,
@@ -165,6 +166,7 @@ publicPrototypeRoutes.get('/config', async (c) => {
     missions: studyMissions.map((m) => ({
       ...m,
       guardrailConfig: normalizeGuardrailConfig(m.guardrailConfig),
+      configVersion: getCachedMissionConfigVersion(study.baseUrl, m),
     })),
     screens: screens.map(serializeScreenRow),
     hotspots: hotspots.map(serializeHotspotRow),

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type {
+  MissionCheckpoint,
   PrototypeHotspotDto,
   PrototypeScreenDto,
 } from '@utest/shared';
@@ -24,6 +25,7 @@ interface PrototypeLiveWalkProps {
   missionStartScreenId: string;
   missionSuccessType: string;
   missionSuccessValue: string;
+  autoStartSignal?: number;
   onSelectScreen: (screenId: string) => void;
   onSetStartScreen: (screenId: string) => void;
   onSetGoalScreen: (screenId: string) => void;
@@ -32,6 +34,7 @@ interface PrototypeLiveWalkProps {
     startScreenId: string;
     goalScreenId: string;
     allowedScreenIds: string[];
+    checkpoints: MissionCheckpoint[];
   }) => void;
 }
 
@@ -42,6 +45,7 @@ export function PrototypeLiveWalk({
   missionStartScreenId,
   missionSuccessType,
   missionSuccessValue,
+  autoStartSignal = 0,
   onSelectScreen,
   onSetStartScreen,
   onSetGoalScreen,
@@ -59,6 +63,29 @@ export function PrototypeLiveWalk({
   const [recording, setRecording] = useState(false);
   const [recordedIds, setRecordedIds] = useState<string[]>([]);
   const [lastHotspot, setLastHotspot] = useState<PrototypeHotspotDto | null>(null);
+  const [lastAutoSignal, setLastAutoSignal] = useState(0);
+
+  useEffect(() => {
+    if (autoStartSignal > 0 && autoStartSignal !== lastAutoSignal) {
+      setLastAutoSignal(autoStartSignal);
+      const startTarget =
+        (missionStartScreenId && screenById.has(missionStartScreenId)
+          ? missionStartScreenId
+          : null) ??
+        (activeScreenId && screenById.has(activeScreenId) ? activeScreenId : null) ??
+        screens[0]?.id ??
+        null;
+      if (startTarget) {
+        setCurrentId(startTarget);
+        setOverlayId(null);
+        setHistory([]);
+        setRecording(true);
+        setRecordedIds([startTarget]);
+        setLastHotspot(null);
+        onSelectScreen(startTarget);
+      }
+    }
+  }, [autoStartSignal, lastAutoSignal, missionStartScreenId, activeScreenId, screenById, screens, onSelectScreen]);
 
   useEffect(() => {
     if (activeScreenId && screenById.has(activeScreenId) && activeScreenId !== currentId) {
@@ -425,17 +452,30 @@ export function PrototypeLiveWalk({
         {uniqueRecorded.length >= 2 && (
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              const stepIds = uniqueRecorded.slice(1, 11);
+              const checkpoints: MissionCheckpoint[] = stepIds.map((id, i) => {
+                const scr = screenById.get(id);
+                return {
+                  id: `cp_${Date.now()}_${i}`,
+                  label: (scr ? `${scr.orderIndex}. ${scr.name}` : `Langkah ${i + 1}`).slice(0, 160),
+                  type: 'url_contains',
+                  value: id,
+                  required: true,
+                };
+              });
               onApplyRecordedPath({
                 startScreenId: recordedIds[0],
                 goalScreenId: recordedIds[recordedIds.length - 1],
                 allowedScreenIds: uniqueRecorded,
-              })
-            }
-            className="ml-auto inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium cursor-pointer utest-pressable"
+                checkpoints,
+              });
+              setRecording(false);
+            }}
+            className="ml-auto inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium cursor-pointer utest-pressable tabular-nums"
           >
             <Route className="w-3 h-3" />
-            Terapkan Jalur
+            Terapkan Alur ({Math.min(10, Math.max(1, uniqueRecorded.length - 1))})
           </button>
         )}
       </div>

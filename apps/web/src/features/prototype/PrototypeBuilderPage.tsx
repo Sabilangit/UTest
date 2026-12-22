@@ -93,6 +93,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
   const [activeScreenId, setActiveScreenId] = useState<string | null>(null);
   const [pickMode, setPickMode] = useState<CanvasPickMode>(null);
   const [rightPanelTab, setRightPanelTab] = useState<'canvas' | 'live' | 'preview'>('canvas');
+  const [autoStartRecordSignal, setAutoStartRecordSignal] = useState(0);
   const [bulkFixOpen, setBulkFixOpen] = useState(false);
   const [preFlightOpen, setPreFlightOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -1142,7 +1143,21 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
 
                   {/* Screen & Success Target Card */}
                   <div className="bg-ios-surface border border-ios-sep rounded-2xl p-5 space-y-4 shadow-[var(--ios-shadow-card)]">
-                    <h3 className="text-sm font-semibold text-ios-ink">Screen & Target Sukses</h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-ios-ink">Screen & Target Sukses</h3>
+                      <button
+                        type="button"
+                        disabled={screens.length === 0}
+                        onClick={() => {
+                          setRightPanelTab('live');
+                          setAutoStartRecordSignal((n) => n + 1);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl bg-ios-primary text-ios-primary-fg hover:bg-ios-primary-hover cursor-pointer disabled:opacity-50 utest-pressable"
+                      >
+                        <span aria-hidden="true" className="w-2 h-2 rounded-full bg-rose-500" />
+                        Rekam Alur di Prototype
+                      </button>
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs font-medium text-ios-secondary mb-1">
@@ -1292,6 +1307,82 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                       }
                       return null;
                     })()}
+
+                    {cfg.checkpoints.length > 0 && (
+                      <div className="border-t border-ios-sep pt-3 space-y-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-medium text-ios-ink tabular-nums">
+                            Langkah Alur ({cfg.checkpoints.length})
+                          </span>
+                          <div className="flex items-center gap-2.5">
+                            <label className="inline-flex items-center gap-1 text-[11px] text-ios-secondary cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={cfg.checkpointEnforce}
+                                onChange={(e) =>
+                                  updateMissionField('guardrailConfig', {
+                                    ...cfg,
+                                    checkpointEnforce: e.target.checked,
+                                  })
+                                }
+                                className="accent-zinc-900 dark:accent-zinc-100"
+                              />
+                              Wajib lewati
+                            </label>
+                            <select
+                              aria-label="Urutan langkah"
+                              value={cfg.checkpointOrder}
+                              onChange={(e) =>
+                                updateMissionField('guardrailConfig', {
+                                  ...cfg,
+                                  checkpointOrder:
+                                    e.target.value === 'strict' ? 'strict' : 'any',
+                                })
+                              }
+                              className="px-2 py-0.5 text-[11px] border border-ios-sep rounded-lg bg-ios-surface text-ios-ink"
+                            >
+                              <option value="any">Urutan bebas</option>
+                              <option value="strict">Harus berurutan</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateMissionField('guardrailConfig', {
+                                  ...cfg,
+                                  checkpoints: [],
+                                  checkpointEnforce: false,
+                                })
+                              }
+                              className="text-[11px] text-ios-secondary hover:text-rose-600 cursor-pointer"
+                            >
+                              Hapus Semua
+                            </button>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {cfg.checkpoints.map((cp, idx) => (
+                            <button
+                              key={cp.id}
+                              type="button"
+                              title="Klik untuk menghapus langkah ini"
+                              onClick={() => {
+                                const next = cfg.checkpoints.filter((item) => item.id !== cp.id);
+                                updateMissionField('guardrailConfig', {
+                                  ...cfg,
+                                  checkpoints: next,
+                                  checkpointEnforce: next.length > 0 ? cfg.checkpointEnforce : false,
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-ios-fill-secondary border border-ios-sep text-ios-ink hover:border-rose-300 cursor-pointer tabular-nums"
+                            >
+                              <span className="text-ios-secondary">{idx + 1}.</span>
+                              <span className="max-w-[160px] truncate">{cp.label}</span>
+                              <span className="text-ios-secondary">×</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Prototype Guardrail Collapsible */}
@@ -1651,6 +1742,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                   missionStartScreenId={missionDraft?.startUrl ?? ''}
                   missionSuccessType={missionDraft?.successType ?? 'screen_reached'}
                   missionSuccessValue={missionDraft?.successValue ?? ''}
+                  autoStartSignal={autoStartRecordSignal}
                   onSelectScreen={setActiveScreenId}
                   onSetStartScreen={(screenId) => {
                     if (!missionDraft) return;
@@ -1677,7 +1769,12 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                     setMissionDirty(true);
                     toast(`Target hotspot diset: ${hs.label || 'Hotspot'}`);
                   }}
-                  onApplyRecordedPath={({ startScreenId, goalScreenId, allowedScreenIds }) => {
+                  onApplyRecordedPath={({
+                    startScreenId,
+                    goalScreenId,
+                    allowedScreenIds,
+                    checkpoints,
+                  }) => {
                     if (!missionDraft) return;
                     setMissionDraft({
                       ...missionDraft,
@@ -1688,10 +1785,13 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                         ...cfg,
                         offPathGuardEnabled: true,
                         allowedUrlPatterns: allowedScreenIds,
+                        checkpoints,
+                        checkpointEnforce: checkpoints.length > 0,
+                        showCheckpointsInBar: checkpoints.length > 0,
                       },
                     });
                     setMissionDirty(true);
-                    toast(`Jalur diterapkan (${allowedScreenIds.length} screen)`);
+                    toast(`Alur + ${checkpoints.length} langkah diterapkan!`);
                   }}
                 />
               ) : (

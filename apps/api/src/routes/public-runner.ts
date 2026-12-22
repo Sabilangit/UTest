@@ -500,8 +500,8 @@ publicRunnerRoutes.post('/sessions/mission-trace', async c => {
   const { sessionToken, trace } = parsed.data;
   return db.transaction(async tx => {
     const locked = await lockSession(tx, sessionToken);
-    if (!locked || locked.study.targetType !== 'web') {
-      return apiError(c, 404, 'NOT_FOUND', 'Sesi web tidak ditemukan.');
+    if (!locked || (locked.study.targetType !== 'web' && locked.study.targetType !== 'prototype')) {
+      return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
     }
     const { session, study } = locked;
     const [mission] = await tx.select().from(missions)
@@ -669,7 +669,7 @@ publicRunnerRoutes.post('/sessions/mission-state', async (c) => {
       hintUsedAt: keepSavedHint ? result.hintUsedAt : incomingHint,
     }).where(eq(missionResults.id, result.id));
 
-    if (trace?.outcome === fields.status && study.targetType === 'web') {
+    if (trace?.outcome === fields.status) {
       await recordMissionTrace(tx, session, study.baseUrl, studyMissions[session.currentMissionIndex], trace);
     }
 

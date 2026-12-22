@@ -82,6 +82,7 @@ interface PlayerMission {
   instruction: string;
   hintText: string;
   guardrailConfig: MissionGuardrailConfig;
+  configVersion?: string;
   startUrl: string;
   successType: MissionSuccessType;
   successValue: string;
@@ -282,6 +283,7 @@ export function PrototypePlayerPage() {
   const [pinChip, setPinChip] = useState('');
   const [pinNoteDraft, setPinNoteDraft] = useState('');
   const [pinCount, setPinCount] = useState(0);
+  const [reachedCheckpointCount, setReachedCheckpointCount] = useState(0);
   const minimized = displayMode === 'pill';
   const [ctxOpen, setCtxOpen] = useState(true);
   const [hintOpen, setHintOpen] = useState(false);
@@ -328,6 +330,8 @@ export function PrototypePlayerPage() {
 
   // Telemetry refs
   const missionStartMsRef = useRef<number>(Date.now());
+  const reachedCheckpointsRef = useRef<Map<string, number>>(new Map());
+  const checkpointRevisionRef = useRef(0);
   const clickCountRef = useRef(0);
   const wrongClickCountRef = useRef(0);
   const offPathCountRef = useRef(0);
@@ -420,6 +424,9 @@ export function PrototypePlayerPage() {
       }
 
       missionStartMsRef.current = Date.now();
+      reachedCheckpointsRef.current = new Map();
+      checkpointRevisionRef.current = 0;
+      setReachedCheckpointCount(0);
       clickCountRef.current = 0;
       wrongClickCountRef.current = 0;
       offPathCountRef.current = 0;
@@ -663,7 +670,28 @@ export function PrototypePlayerPage() {
     flushClicks();
     replayFlushRef.current?.();
 
-    const durationMs = Math.max(0, Date.now() - missionStartMsRef.current);
+    const endedAtMs = Math.max(missionStartMsRef.current, Date.now());
+    const durationMs = Math.max(0, endedAtMs - missionStartMsRef.current);
+    const tracePayload =
+      !config.isPreview &&
+      activeMission.configVersion &&
+      activeCfg &&
+      activeCfg.checkpoints.length > 0
+        ? {
+            missionId: activeMission.id,
+            configVersion: activeMission.configVersion,
+            revision: Math.max(1, checkpointRevisionRef.current + 1),
+            runnerReadyAtMs: missionStartMsRef.current,
+            reached: Array.from(reachedCheckpointsRef.current.entries())
+              .map(([checkpointId, timestampMs]) => ({
+                checkpointId,
+                timestampMs: Math.min(endedAtMs, Math.max(missionStartMsRef.current, timestampMs)),
+              }))
+              .slice(0, 10),
+            outcome: status,
+            endedAtMs,
+          }
+        : undefined;
     if (!config.isPreview) {
       let saved = false;
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -686,6 +714,7 @@ export function PrototypePlayerPage() {
               seqScore: seq,
               feedbackText: feedback,
               feedbackTags: tags,
+              ...(tracePayload ? { trace: tracePayload } : {}),
             }),
           });
           saved = true;
@@ -1252,6 +1281,38 @@ export function PrototypePlayerPage() {
     window.addEventListener('pointercancel', finish);
   };
 
+  const recordScreenCheckpoint = (screenId: string): boolean => {
+    if (!activeCfg || activeCfg.checkpoints.length === 0) return true;
+    const cps = activeCfg.checkpoints;
+    const reached = reachedCheckpointsRef.current;
+    const nowTs = Math.max(missionStartMsRef.current, Date.now());
+    let updated = false;
+
+    for (let i = 0; i < cps.length; i++) {
+      const cp = cps[i];
+      if (reached.has(cp.id)) continue;
+      if (activeCfg.checkpointOrder === 'strict') {
+        const prevUnfinished = cps.slice(0, i).some((prev) => prev.required !== false && !reached.has(prev.id));
+        if (prevUnfinished) continue;
+      }
+      if (
+        cp.type === 'url_contains' &&
+        (cp.value === screenId || cp.value === screenPageUrl(screenId))
+      ) {
+        reached.set(cp.id, nowTs);
+        updated = true;
+      }
+    }
+
+    if (updated) {
+      checkpointRevisionRef.current += 1;
+      setReachedCheckpointCount(reached.size);
+    }
+
+    if (!activeCfg.checkpointEnforce) return true;
+    return cps.every((cp) => cp.required === false || reached.has(cp.id));
+  };
+
   const navigateToScreen = (
     targetScreenId: string,
     transitionType: PrototypeHotspotDto['transitionType'],
@@ -1279,12 +1340,18 @@ export function PrototypePlayerPage() {
       }
     }
 
+    const checkpointsSatisfied = recordScreenCheckpoint(targetScreenId);
+
     // Check screen_reached success
     if (
       activeMission?.successType === 'screen_reached' &&
       activeMission.successValue === targetScreenId
     ) {
-      triggerTaskFinish('success');
+      if (checkpointsSatisfied) {
+        triggerTaskFinish('success');
+      } else {
+        showToast('Selesaikan langkah sebelumnya terlebih dahulu.');
+      }
     }
   };
 
@@ -1371,11 +1438,13 @@ export function PrototypePlayerPage() {
     } else if (hs.actionType === 'overlay' && hs.targetScreenId && screensById.has(hs.targetScreenId)) {
       setOverlayPos(hs.overlayPosition || 'center');
       setOverlayScreenId(hs.targetScreenId);
+      const checkpointsSatisfied = recordScreenCheckpoint(hs.targetScreenId);
       if (
         activeMission.successType === 'screen_reached' &&
         activeMission.successValue === hs.targetScreenId
       ) {
-        triggerTaskFinish('success');
+        if (checkpointsSatisfied) triggerTaskFinish('success');
+        else showToast('Selesaikan langkah sebelumnya terlebih dahulu.');
       }
     } else if (hs.actionType === 'back') {
       if (overlayScreenId) {
@@ -1384,11 +1453,13 @@ export function PrototypePlayerPage() {
         const prevId = historyStack[historyStack.length - 1];
         setHistoryStack((st) => st.slice(0, -1));
         setCurrentScreenId(prevId);
+        const checkpointsSatisfied = recordScreenCheckpoint(prevId);
         if (
           activeMission.successType === 'screen_reached' &&
           activeMission.successValue === prevId
         ) {
-          triggerTaskFinish('success');
+          if (checkpointsSatisfied) triggerTaskFinish('success');
+          else showToast('Selesaikan langkah sebelumnya terlebih dahulu.');
         }
       }
     } else if (hs.actionType === 'close_overlay') {
@@ -2070,6 +2141,11 @@ export function PrototypePlayerPage() {
                     <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-ios-primary text-ios-primary-fg tabular-nums shrink-0">
                       Task {missionIdx + 1}/{config.missions.length}
                     </span>
+                    {activeCfg && activeCfg.showCheckpointsInBar && activeCfg.checkpoints.length > 0 && (
+                      <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-ios-fill border border-ios-sep text-ios-secondary tabular-nums shrink-0">
+                        {reachedCheckpointCount}/{activeCfg.checkpoints.length} langkah
+                      </span>
+                    )}
                     <span className="text-xs font-semibold text-ios-ink truncate">
                       {activeMission.title}
                     </span>
