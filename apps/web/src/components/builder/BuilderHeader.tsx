@@ -1,6 +1,6 @@
 import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Check, ChevronRight, Play, Share2 } from 'lucide-react';
+import { ArrowLeft, Check, ChevronRight, HelpCircle, Play, Share2 } from 'lucide-react';
 import type { StudyStatus } from '@utest/shared';
 import { StudyStatusBadge } from '../StatusBadge.js';
 import { Button } from '../ui/index.js';
@@ -21,6 +21,7 @@ interface BuilderHeaderProps {
   stepperAriaLabel?: string;
   statusPending?: boolean;
   onSelectStep: (step: 1 | 2 | 3 | 4) => void;
+  onOpenGuide?: () => void;
   onPreview: () => void;
   onOpenShare: () => void;
   onPause: () => void;
@@ -37,6 +38,7 @@ export function BuilderHeader({
   stepperAriaLabel = 'Langkah pembuatan studi',
   statusPending = false,
   onSelectStep,
+  onOpenGuide,
   onPreview,
   onOpenShare,
   onPause,
@@ -73,6 +75,17 @@ export function BuilderHeader({
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {onOpenGuide && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onOpenGuide}
+              aria-label="Buka panduan studi prototype"
+            >
+              <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Panduan</span>
+            </Button>
+          )}
           <Button variant="preview" size="sm" onClick={onPreview}>
             <Play className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="hidden xs:inline sm:inline">Preview</span>

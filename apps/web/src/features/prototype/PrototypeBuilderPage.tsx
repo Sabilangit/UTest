@@ -5,12 +5,15 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  CheckCircle2,
   CopyPlus,
   Crosshair,
   Eye,
+  HelpCircle,
   Play,
   Plus,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   DEFAULT_GUARDRAIL_CONFIG,
@@ -54,7 +57,7 @@ import {
   SurveyStepSection,
   type SurveyQuestionDraft,
 } from '../../components/builder/index.js';
-import { ErrorState, Input, Select, TabList } from '../../components/ui/index.js';
+import { Button, ErrorState, Input, Select, TabList } from '../../components/ui/index.js';
 import {
   PrototypeCanvasEditor,
   type CanvasPickMode,
@@ -62,6 +65,10 @@ import {
 import { BrokenHotspotsModal } from './components/BrokenHotspotsModal.js';
 import { PrototypeImportPanel } from './components/PrototypeImportPanel.js';
 import { PrototypeLiveWalk } from './components/PrototypeLiveWalk.js';
+import {
+  PROTO_ONBOARDING_STORAGE_KEY,
+  PrototypeOnboardingModal,
+} from './components/PrototypeOnboardingModal.js';
 import { QueuedScreenImage } from './components/QueuedScreenImage.js';
 
 interface PrototypeStudyResponse {
@@ -95,12 +102,24 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
   const [rightPanelTab, setRightPanelTab] = useState<'canvas' | 'live' | 'preview'>('canvas');
   const [autoStartRecordSignal, setAutoStartRecordSignal] = useState(0);
   const [bulkFixOpen, setBulkFixOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [quickstartDismissed, setQuickstartDismissed] = useState(false);
   const [preFlightOpen, setPreFlightOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [confirmDeleteMissionOpen, setConfirmDeleteMissionOpen] = useState(false);
   const [deleteScreenTarget, setDeleteScreenTarget] = useState<PrototypeScreenDto | null>(null);
   const [deletingScreen, setDeletingScreen] = useState(false);
   const instructionRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    try {
+      if (!localStorage.getItem(PROTO_ONBOARDING_STORAGE_KEY)) {
+        setGuideOpen(true);
+      }
+    } catch {
+      // Ignore storage access errors (private browsing / restricted context)
+    }
+  }, []);
 
   const [studyDraft, setStudyDraft] = useState<StudyDetail | null>(null);
   const [missionDraft, setMissionDraft] = useState<MissionItem | null>(null);
@@ -687,6 +706,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
           { num: 4, label: 'Sebar', done: studyDraft.status === 'active' },
         ]}
         onSelectStep={setStep}
+        onOpenGuide={() => setGuideOpen(true)}
         onPreview={async () => {
           if (studyDraft.missions.length === 0) {
             toast('Tambahkan minimal 1 task sebelum membuka Preview', 'error');
@@ -715,6 +735,92 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
         {/* STEP 1: SETUP & SCREEN */}
         {step === 1 && (
           <div className="max-w-4xl space-y-4">
+            {!quickstartDismissed && (screens.length === 0 || studyDraft.missions.length === 0) && (
+              <div className="bg-ios-surface border border-ios-sep rounded-2xl p-4 shadow-[var(--ios-shadow-card)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-2 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-ios-ink">Mulai Cepat</span>
+                    <span className="text-[11px] font-medium text-ios-secondary tabular-nums">
+                      {(screens.length > 0 ? 1 : 0) +
+                        (studyDraft.missions.length > 0 ? 1 : 0) +
+                        (studyDraft.status === 'active' ? 1 : 0)}
+                      /3
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+                    <span
+                      className={`inline-flex items-center gap-1.5 ${
+                        screens.length > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-ios-ink'
+                      }`}
+                    >
+                      <CheckCircle2
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          screens.length > 0
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-ios-tertiary'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      1. Impor screen Figma
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setStep(2)}
+                      className={`inline-flex items-center gap-1.5 cursor-pointer hover:underline ${
+                        studyDraft.missions.length > 0
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-ios-ink'
+                      }`}
+                    >
+                      <CheckCircle2
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          studyDraft.missions.length > 0
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-ios-tertiary'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      2. Buat minimal 1 Task
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStep(4)}
+                      className={`inline-flex items-center gap-1.5 cursor-pointer hover:underline ${
+                        studyDraft.status === 'active'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-ios-secondary'
+                      }`}
+                    >
+                      <CheckCircle2
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          studyDraft.status === 'active'
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-ios-tertiary'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      3. Coba Preview & Publish
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button variant="secondary" size="sm" onClick={() => setGuideOpen(true)}>
+                    <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                    Lihat Panduan
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => setQuickstartDismissed(true)}
+                    aria-label="Tutup Mulai Cepat"
+                    title="Tutup"
+                    className="ios-touch-target p-1.5 rounded-md text-ios-secondary hover:text-ios-ink hover:bg-ios-fill-secondary cursor-pointer transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="bg-ios-surface border border-ios-sep rounded-2xl p-5 space-y-4 shadow-[var(--ios-shadow-card)]">
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div className="sm:col-span-2">
@@ -1969,6 +2075,21 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
         }}
         onUpdateHotspot={handleUpdateHotspot}
         onDeleteHotspot={handleDeleteHotspot}
+      />
+
+      <PrototypeOnboardingModal
+        open={guideOpen}
+        onClose={(dontShowAgain) => {
+          setGuideOpen(false);
+          if (dontShowAgain) {
+            try {
+              localStorage.setItem(PROTO_ONBOARDING_STORAGE_KEY, '1');
+            } catch {
+              // Ignore storage access errors
+            }
+          }
+        }}
+        onJumpToStep={(target) => setStep(target)}
       />
     </div>
   );
