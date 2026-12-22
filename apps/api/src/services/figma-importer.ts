@@ -132,6 +132,7 @@ function collectHotspotsFromNode(
   const box = node.absoluteBoundingBox;
   if (box && node.id !== screenFigmaNodeId && box.width > 0 && box.height > 0) {
     let addedFromInteractions = false;
+    const hasModernInteractions = Array.isArray(node.interactions) && node.interactions.length > 0;
     if (Array.isArray(node.interactions)) {
       for (const inter of node.interactions) {
         const triggerType = inter.trigger?.type;
@@ -143,9 +144,9 @@ function collectHotspotsFromNode(
 
           let actionType: PrototypeActionType | null = null;
           let targetFigmaNodeId: string | null = action.destinationId ?? null;
-          if (action.navigation === 'NAVIGATE' || action.navigation === 'SWAP') {
+          if ((action.navigation === 'NAVIGATE' || action.navigation === 'SWAP') && targetFigmaNodeId) {
             actionType = 'navigate';
-          } else if (action.navigation === 'OVERLAY') {
+          } else if (action.navigation === 'OVERLAY' && targetFigmaNodeId) {
             actionType = 'overlay';
           } else if (action.navigation === 'BACK') {
             actionType = 'back';
@@ -188,7 +189,9 @@ function collectHotspotsFromNode(
       }
     }
 
-    if (!addedFromInteractions && node.transitionNodeID) {
+    // Only use legacy transitionNodeID when modern interactions[] is absent; otherwise
+    // CHANGE_TO / SCROLL_TO / non-click nodes get misread as broken navigate hotspots.
+    if (!addedFromInteractions && !hasModernInteractions && node.transitionNodeID) {
       const bounds = normalizeHotspotBounds(box, frameBox);
       out.push({
         screenFigmaNodeId,

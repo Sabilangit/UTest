@@ -56,9 +56,9 @@ function resolveNavigationAction(
   let actionType: ExportedHotspot['actionType'] | null = null;
   let targetId: string | null = action.destinationId || null;
 
-  if (action.navigation === 'NAVIGATE' || action.navigation === 'SWAP') {
+  if ((action.navigation === 'NAVIGATE' || action.navigation === 'SWAP') && targetId) {
     actionType = 'navigate';
-  } else if (action.navigation === 'OVERLAY') {
+  } else if (action.navigation === 'OVERLAY' && targetId) {
     actionType = 'overlay';
   } else if (action.navigation === 'BACK' || action.type === 'BACK') {
     actionType = 'back';
