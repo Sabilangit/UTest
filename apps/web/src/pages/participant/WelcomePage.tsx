@@ -222,180 +222,188 @@ export function WelcomePage() {
   };
 
   return (
-    <main
-      id="main-content"
-      className="min-h-dvh bg-ios-bg flex items-center justify-center p-4 relative"
-    >
+    <div className="min-h-dvh bg-ios-bg grid grid-cols-1 md:grid-cols-2 relative">
       <div className="fixed top-4 right-4 z-20">
         <ThemeToggleButton />
       </div>
 
-      <div className="w-full max-w-lg bg-ios-surface border border-ios-sep rounded-2xl overflow-hidden shadow-[var(--ios-shadow-card)]">
-        {study.isPreview && (
-          <div className="bg-violet-50 border-b border-violet-200 dark:bg-violet-500/15 dark:border-violet-500/30 px-5 py-2 text-xs font-semibold text-violet-700 dark:text-violet-300">
-            MODE PREVIEW: Data uji coba tidak dicatat ke laporan
-          </div>
-        )}
-
-        <div className="p-6 space-y-5">
-          <div className="flex items-center justify-between gap-2">
+      {/* Left Pane — Maze-style Clean Welcome & CTA */}
+      <main
+        id="main-content"
+        className="min-h-dvh bg-ios-surface border-r border-ios-sep flex flex-col justify-between shadow-xs md:shadow-[1px_0_24px_rgba(0,0,0,0.03)] relative z-10"
+      >
+        <div>
+          {study.isPreview && (
+            <div className="bg-violet-50 border-b border-violet-200 dark:bg-violet-500/15 dark:border-violet-500/30 px-6 md:px-10 py-2 text-xs font-semibold text-violet-700 dark:text-violet-300">
+              MODE PREVIEW: Data uji coba tidak dicatat ke laporan
+            </div>
+          )}
+          <div className="px-6 md:px-10 lg:px-14 pt-6 flex items-center justify-between gap-2">
             <UTestLogo />
-            <span className="inline-flex items-center gap-1.5 text-xs text-ios-secondary bg-ios-fill-secondary border border-ios-sep px-2.5 py-1 rounded-full tabular-nums">
+            <span className="inline-flex items-center gap-1.5 text-xs text-ios-secondary bg-ios-fill-secondary border border-ios-sep px-2.5 py-1 rounded-full tabular-nums mr-10 md:mr-0">
               <Clock className="w-3.5 h-3.5 text-ios-secondary" aria-hidden="true" />
               {study.missionCount} Task · ~{estMinutes} mnt
             </span>
           </div>
+        </div>
 
-          <div className="space-y-1.5">
-            <h1 className="text-xl font-bold text-ios-ink tracking-[-0.022em]">
-              {study.welcomeTitle}
-            </h1>
-            <p className="text-sm text-ios-secondary leading-relaxed">{study.welcomeMessage}</p>
-          </div>
+        <div className="flex-1 flex flex-col justify-center px-6 md:px-10 lg:px-14 py-8">
+          <div className="w-full max-w-md space-y-5">
+            <div className="space-y-2">
+              <h1 className="text-2xl lg:text-3xl font-semibold text-ios-ink tracking-[-0.025em]">
+                {study.welcomeTitle}
+              </h1>
+              <p className="text-sm lg:text-[15px] text-ios-secondary leading-relaxed">
+                {study.welcomeMessage}
+              </p>
+            </div>
 
-          {!blocked && (
-            <ul className="bg-ios-fill-secondary border border-ios-sep rounded-lg p-3.5 space-y-2 text-xs text-ios-ink">
-              <li className="flex items-center gap-2.5">
-                <Compass className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
-                <span>Panel panduan bisa digeser dan diringkas kapan saja</span>
-              </li>
-              <li className="flex items-center gap-2.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
-                <span>
-                  {study.enableSessionReplay || study.enableClickTracking
-                    ? 'Tidak ada jawaban salah · input kata sandi otomatis disamarkan'
-                    : 'Tidak ada jawaban salah, cukup ikuti alur dengan wajar'}
-                </span>
-              </li>
-              <li className="flex items-center gap-2.5">
-                <SkipForward className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
-                <span>Task dapat dilewati jika Anda merasa buntu</span>
-              </li>
-            </ul>
-          )}
-
-          {!blocked &&
-            !study.isPreview &&
-            effectivePolicy === 'prefer_desktop' &&
-            isMobileViewport && (
-              <div className="bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-3.5 flex items-center justify-between gap-2 text-xs">
-                <span className="inline-flex items-center gap-2 text-ios-ink">
-                  <Laptop className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0" aria-hidden="true" />
-                  <span>Disarankan dibuka di laptop/desktop, namun tetap bisa lanjut di HP.</span>
-                </span>
-                <Button variant="secondary" size="xs" onClick={copyCurrentUrl}>
-                  {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copiedLink ? 'Tersalin' : 'Salin Link'}
-                </Button>
-              </div>
-            )}
-
-          {!blocked &&
-            effectivePolicy === 'any' &&
-            study.targetType === 'prototype' &&
-            study.prototypeViewport === 'mobile' &&
-            viewportWidth >= 768 && (
-              <div className="bg-ios-fill-secondary border border-ios-sep rounded-2xl p-3.5 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-2 text-ios-ink">
-                    <Smartphone
-                      className="w-4 h-4 text-ios-secondary shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>Prototype ini dirancang untuk layar HP.</span>
+            {!blocked && (
+              <ul className="bg-ios-fill-secondary border border-ios-sep rounded-xl p-3.5 space-y-2 text-xs text-ios-ink">
+                <li className="flex items-center gap-2.5">
+                  <Compass className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
+                  <span>
+                    {study.targetType === 'prototype'
+                      ? 'Instruksi selalu tampil di panel samping tanpa menutupi layar'
+                      : 'Panel panduan bisa digeser dan diringkas kapan saja'}
                   </span>
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    onClick={() => setQrOpen((v) => !v)}
-                  >
-                    <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
-                    {qrOpen ? 'Tutup QR' : 'Lanjut di HP'}
-                  </Button>
-                </div>
-                {qrOpen && qrUrl && (
-                  <div className="flex items-center gap-3 pt-2 border-t border-ios-sep">
-                    <img
-                      src={qrUrl}
-                      alt="QR Code buka di HP"
-                      width={96}
-                      height={96}
-                      loading="lazy"
-                      decoding="async"
-                      className="w-24 h-24 rounded-xl border border-zinc-200 bg-white p-1.5"
-                    />
-                    <p className="text-[11px] text-ios-secondary leading-relaxed">
-                      Pindai kode QR dengan kamera HP Anda untuk pengalaman layar penuh, atau tetap lanjutkan di perangkat ini.
-                    </p>
-                  </div>
-                )}
-              </div>
+                </li>
+                <li className="flex items-center gap-2.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
+                  <span>
+                    {study.enableSessionReplay || study.enableClickTracking
+                      ? 'Tidak ada jawaban salah · input kata sandi otomatis disamarkan'
+                      : 'Tidak ada jawaban salah, cukup ikuti alur dengan wajar'}
+                  </span>
+                </li>
+                <li className="flex items-center gap-2.5">
+                  <SkipForward className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
+                  <span>Task dapat dilewati jika Anda merasa buntu</span>
+                </li>
+              </ul>
             )}
 
-          {!blocked &&
-            effectivePolicy === 'any' &&
-            study.targetType === 'prototype' &&
-            study.prototypeViewport === 'desktop' &&
-            viewportWidth < 640 && (
-              <div className="bg-ios-fill-secondary border border-ios-sep rounded-xl px-3.5 py-2.5 flex items-center gap-2 text-xs text-ios-ink">
-                <Monitor className="w-4 h-4 text-ios-secondary shrink-0" aria-hidden="true" />
-                <span>Prototype ini paling nyaman dibuka di layar desktop atau laptop.</span>
-              </div>
-            )}
-
-          {blocked ? (
-            <div className="bg-ios-fill-secondary border border-ios-sep rounded-xl p-4 text-sm text-ios-ink">
-              {study.isQuotaReached
-                ? 'Kuota responden untuk studi ini sudah penuh.'
-                : 'Studi ini sedang tidak menerima responden.'}
-            </div>
-          ) : deviceBlockedDesktopOnly ? (
-            <div className="bg-ios-fill-secondary border border-ios-sep rounded-2xl p-4 space-y-3">
-              <div className="flex items-start gap-2.5">
-                <Laptop className="w-4 h-4 text-ios-ink shrink-0 mt-0.5" aria-hidden="true" />
-                <div className="space-y-1">
-                  <div className="text-sm font-semibold text-ios-ink">Wajib dibuka di Desktop / Laptop</div>
-                  <p className="text-xs text-ios-secondary leading-relaxed">
-                    Studi ini khusus menguji tampilan layar besar. Salin tautan ini lalu buka di browser laptop Anda.
-                  </p>
-                </div>
-              </div>
-              <Button variant="primary" size="md" onClick={copyCurrentUrl} className="w-full">
-                {copiedLink ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                {copiedLink ? 'Tautan Tersalin' : 'Salin Link untuk Laptop'}
-              </Button>
-            </div>
-          ) : deviceBlockedMobileOnly ? (
-            <div className="bg-ios-fill-secondary border border-ios-sep rounded-2xl p-4 space-y-3">
-              <div className="flex items-start gap-2.5">
-                <Smartphone className="w-4 h-4 text-ios-ink shrink-0 mt-0.5" aria-hidden="true" />
-                <div className="space-y-1">
-                  <div className="text-sm font-semibold text-ios-ink">Wajib dibuka di HP (Mobile)</div>
-                  <p className="text-xs text-ios-secondary leading-relaxed">
-                    Studi ini khusus menguji pengalaman layar HP. Pindai kode QR di bawah atau salin tautannya.
-                  </p>
-                </div>
-              </div>
-              {qrUrl && (
-                <div className="flex items-center gap-3 pt-1">
-                  <img
-                    src={qrUrl}
-                    alt="QR Code buka di HP"
-                    width={108}
-                    height={108}
-                    decoding="async"
-                    className="w-27 h-27 rounded-xl border border-zinc-200 bg-white p-1.5"
-                  />
-                  <Button variant="secondary" size="sm" onClick={copyCurrentUrl}>
+            {!blocked &&
+              !study.isPreview &&
+              effectivePolicy === 'prefer_desktop' &&
+              isMobileViewport && (
+                <div className="bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-3.5 flex items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-2 text-ios-ink">
+                    <Laptop className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0" aria-hidden="true" />
+                    <span>Disarankan dibuka di laptop/desktop, namun tetap bisa lanjut di HP.</span>
+                  </span>
+                  <Button variant="secondary" size="xs" onClick={copyCurrentUrl}>
                     {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedLink ? 'Tersalin' : 'Salin Link'}
                   </Button>
                 </div>
               )}
-            </div>
-          ) : resumableData ? (
-            <div className="bg-ios-fill-secondary border border-ios-sep rounded-2xl p-4 space-y-3">
-              <div className="flex items-start justify-between gap-2">
+
+            {!blocked &&
+              effectivePolicy === 'any' &&
+              study.targetType === 'prototype' &&
+              study.prototypeViewport === 'mobile' &&
+              viewportWidth >= 768 && (
+                <div className="bg-ios-fill-secondary border border-ios-sep rounded-2xl p-3.5 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 text-ios-ink">
+                      <Smartphone
+                        className="w-4 h-4 text-ios-secondary shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>Prototype ini dirancang untuk layar HP.</span>
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => setQrOpen((v) => !v)}
+                    >
+                      <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+                      {qrOpen ? 'Tutup QR' : 'Lanjut di HP'}
+                    </Button>
+                  </div>
+                  {qrOpen && qrUrl && (
+                    <div className="flex items-center gap-3 pt-2 border-t border-ios-sep">
+                      <img
+                        src={qrUrl}
+                        alt="QR Code buka di HP"
+                        width={96}
+                        height={96}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-24 h-24 rounded-xl border border-zinc-200 bg-white p-1.5"
+                      />
+                      <p className="text-[11px] text-ios-secondary leading-relaxed">
+                        Pindai kode QR dengan kamera HP Anda untuk pengalaman layar penuh, atau tetap lanjutkan di perangkat ini.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+            {!blocked &&
+              effectivePolicy === 'any' &&
+              study.targetType === 'prototype' &&
+              study.prototypeViewport === 'desktop' &&
+              viewportWidth < 640 && (
+                <div className="bg-ios-fill-secondary border border-ios-sep rounded-xl px-3.5 py-2.5 flex items-center gap-2 text-xs text-ios-ink">
+                  <Monitor className="w-4 h-4 text-ios-secondary shrink-0" aria-hidden="true" />
+                  <span>Prototype ini paling nyaman dibuka di layar desktop atau laptop.</span>
+                </div>
+              )}
+
+            {blocked ? (
+              <div className="bg-ios-fill-secondary border border-ios-sep rounded-xl p-4 text-sm text-ios-ink">
+                {study.isQuotaReached
+                  ? 'Kuota responden untuk studi ini sudah penuh.'
+                  : 'Studi ini sedang tidak menerima responden.'}
+              </div>
+            ) : deviceBlockedDesktopOnly ? (
+              <div className="bg-ios-fill-secondary border border-ios-sep rounded-2xl p-4 space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <Laptop className="w-4 h-4 text-ios-ink shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-1">
+                    <div className="text-sm font-semibold text-ios-ink">Wajib dibuka di Desktop / Laptop</div>
+                    <p className="text-xs text-ios-secondary leading-relaxed">
+                      Studi ini khusus menguji tampilan layar besar. Salin tautan ini lalu buka di browser laptop Anda.
+                    </p>
+                  </div>
+                </div>
+                <Button variant="primary" size="md" onClick={copyCurrentUrl} className="w-full">
+                  {copiedLink ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                  {copiedLink ? 'Tautan Tersalin' : 'Salin Link untuk Laptop'}
+                </Button>
+              </div>
+            ) : deviceBlockedMobileOnly ? (
+              <div className="bg-ios-fill-secondary border border-ios-sep rounded-2xl p-4 space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <Smartphone className="w-4 h-4 text-ios-ink shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-1">
+                    <div className="text-sm font-semibold text-ios-ink">Wajib dibuka di HP (Mobile)</div>
+                    <p className="text-xs text-ios-secondary leading-relaxed">
+                      Studi ini khusus menguji pengalaman layar HP. Pindai kode QR di bawah atau salin tautannya.
+                    </p>
+                  </div>
+                </div>
+                {qrUrl && (
+                  <div className="flex items-center gap-3 pt-1">
+                    <img
+                      src={qrUrl}
+                      alt="QR Code buka di HP"
+                      width={108}
+                      height={108}
+                      decoding="async"
+                      className="w-27 h-27 rounded-xl border border-zinc-200 bg-white p-1.5"
+                    />
+                    <Button variant="secondary" size="sm" onClick={copyCurrentUrl}>
+                      {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedLink ? 'Tersalin' : 'Salin Link'}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ) : resumableData ? (
+              <div className="bg-ios-fill-secondary border border-ios-sep rounded-2xl p-4 space-y-3">
                 <div className="space-y-0.5">
                   <div className="text-xs font-semibold text-ios-ink">
                     Sesi sebelumnya ditemukan
@@ -414,147 +422,167 @@ export function WelcomePage() {
                         }`}
                   </div>
                 </div>
-              </div>
 
-              <div className="flex flex-col sm:flex-row gap-2">
-                <Button
-                  variant="primary"
-                  size="md"
-                  className="flex-1"
-                  onClick={() => {
-                    if (resumableData.resumeUrl) {
-                      window.location.href = resumableData.resumeUrl;
-                    }
-                  }}
-                >
-                  {resumableData.needsSurvey
-                    ? 'Lanjutkan ke Kuesioner'
-                    : `Lanjutkan dari Task ${Math.min(
-                        (resumableData.currentMissionIndex ?? 0) + 1,
-                        resumableData.totalMissions || 1,
-                      )}/${resumableData.totalMissions || 1}`}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="md"
-                  onClick={() => {
-                    clearParticipantResumeSession(shortCode);
-                    setResumeDismissed(true);
-                  }}
-                >
-                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                  Mulai dari awal
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <form onSubmit={handleStart} className="space-y-4">
-              {error && (
-                <div
-                  role="alert"
-                  className="px-3 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 dark:bg-rose-500/15 dark:border-rose-500/30 dark:text-rose-300"
-                >
-                  {error}
-                </div>
-              )}
-
-              {study.collectParticipantName && (
-                <div>
-                  <label
-                    htmlFor="welcome-participant-name"
-                    className="block text-xs font-medium text-ios-ink mb-1.5"
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Button
+                    variant="primary"
+                    size="md"
+                    className="flex-1"
+                    onClick={() => {
+                      if (resumableData.resumeUrl) {
+                        window.location.href = resumableData.resumeUrl;
+                      }
+                    }}
                   >
-                    Nama / Inisial <span className="text-rose-600 dark:text-rose-400">*</span>
-                  </label>
-                  <Input
-                    id="welcome-participant-name"
-                    type="text"
-                    required
-                    value={participantName}
-                    onChange={(e) => setParticipantName(e.target.value)}
-                    placeholder="Contoh: Andi"
-                  />
+                    {resumableData.needsSurvey
+                      ? 'Lanjutkan ke Kuesioner'
+                      : `Lanjutkan dari Task ${Math.min(
+                          (resumableData.currentMissionIndex ?? 0) + 1,
+                          resumableData.totalMissions || 1,
+                        )}/${resumableData.totalMissions || 1}`}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={() => {
+                      clearParticipantResumeSession(shortCode);
+                      setResumeDismissed(true);
+                    }}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    Mulai dari awal
+                  </Button>
                 </div>
-              )}
+              </div>
+            ) : (
+              <form id="welcome-start-form" onSubmit={handleStart} className="space-y-4">
+                {error && (
+                  <div
+                    role="alert"
+                    className="px-3 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 dark:bg-rose-500/15 dark:border-rose-500/30 dark:text-rose-300"
+                  >
+                    {error}
+                  </div>
+                )}
 
-              {study.profileFields.map((field) => {
-                const fieldDomId = `welcome-profile-${field.id}`;
-                return (
-                  <div key={field.id}>
+                {study.collectParticipantName && (
+                  <div>
                     <label
-                      htmlFor={fieldDomId}
+                      htmlFor="welcome-participant-name"
                       className="block text-xs font-medium text-ios-ink mb-1.5"
                     >
-                      {field.label}{' '}
-                      {field.required && (
-                        <span className="text-rose-600 dark:text-rose-400">*</span>
-                      )}
+                      Nama / Inisial <span className="text-rose-600 dark:text-rose-400">*</span>
                     </label>
-                    {field.fieldType === 'select' ? (
-                      <Select
-                        id={fieldDomId}
-                        controlSize="md"
-                        required={field.required}
-                        value={profile[field.id] ?? ''}
-                        onChange={(e) =>
-                          setProfile((prev) => ({ ...prev, [field.id]: e.target.value }))
-                        }
-                        className="w-full"
-                      >
-                        <option value="">Pilih...</option>
-                        {(field.options ?? []).map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </Select>
-                    ) : (
-                      <Input
-                        id={fieldDomId}
-                        type={field.fieldType === 'number' ? 'number' : 'text'}
-                        required={field.required}
-                        value={profile[field.id] ?? ''}
-                        onChange={(e) =>
-                          setProfile((prev) => ({ ...prev, [field.id]: e.target.value }))
-                        }
-                      />
-                    )}
+                    <Input
+                      id="welcome-participant-name"
+                      type="text"
+                      required
+                      value={participantName}
+                      onChange={(e) => setParticipantName(e.target.value)}
+                      placeholder="Contoh: Andi"
+                    />
                   </div>
-                );
-              })}
+                )}
 
-              {study.consentEnabled && !study.isPreview && (
-                <label className="flex items-start gap-2.5 bg-ios-fill-secondary border border-ios-sep rounded-xl p-3 text-xs text-ios-ink cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={consentAccepted}
-                    onChange={(e) => {
-                      setConsentAccepted(e.target.checked);
-                      if (e.target.checked) setError('');
-                    }}
-                    className="mt-0.5 shrink-0"
-                  />
-                  <span className="leading-relaxed">
-                    {study.consentText ||
-                      'Saya menyetujui aktivitas klik, navigasi, dan masukan saya direkam untuk keperluan evaluasi usability.'}
-                  </span>
-                </label>
-              )}
+                {study.profileFields.map((field) => {
+                  const fieldDomId = `welcome-profile-${field.id}`;
+                  return (
+                    <div key={field.id}>
+                      <label
+                        htmlFor={fieldDomId}
+                        className="block text-xs font-medium text-ios-ink mb-1.5"
+                      >
+                        {field.label}{' '}
+                        {field.required && (
+                          <span className="text-rose-600 dark:text-rose-400">*</span>
+                        )}
+                      </label>
+                      {field.fieldType === 'select' ? (
+                        <Select
+                          id={fieldDomId}
+                          controlSize="md"
+                          required={field.required}
+                          value={profile[field.id] ?? ''}
+                          onChange={(e) =>
+                            setProfile((prev) => ({ ...prev, [field.id]: e.target.value }))
+                          }
+                          className="w-full"
+                        >
+                          <option value="">Pilih...</option>
+                          {(field.options ?? []).map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </Select>
+                      ) : (
+                        <Input
+                          id={fieldDomId}
+                          type={field.fieldType === 'number' ? 'number' : 'text'}
+                          required={field.required}
+                          value={profile[field.id] ?? ''}
+                          onChange={(e) =>
+                            setProfile((prev) => ({ ...prev, [field.id]: e.target.value }))
+                          }
+                        />
+                      )}
+                    </div>
+                  );
+                })}
 
-              <Button
-                type="submit"
-                variant="primary"
-                size="md"
-                disabled={submitting || (Boolean(study.consentEnabled) && !study.isPreview && !consentAccepted)}
-                className="w-full py-3"
-              >
-                {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
-                {submitting ? 'Memulai...' : 'Mulai Tes'}
-              </Button>
-            </form>
-          )}
+                {study.consentEnabled && !study.isPreview && (
+                  <label className="flex items-start gap-2.5 bg-ios-fill-secondary border border-ios-sep rounded-xl p-3 text-xs text-ios-ink cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={consentAccepted}
+                      onChange={(e) => {
+                        setConsentAccepted(e.target.checked);
+                        if (e.target.checked) setError('');
+                      }}
+                      className="mt-0.5 shrink-0 accent-zinc-900 dark:accent-zinc-100"
+                    />
+                    <span className="leading-relaxed">
+                      {study.consentText ||
+                        'Saya menyetujui aktivitas klik, navigasi, dan masukan saya direkam untuk keperluan evaluasi usability.'}
+                    </span>
+                  </label>
+                )}
+              </form>
+            )}
+          </div>
         </div>
-      </div>
-    </main>
+
+        {!blocked && !deviceBlocked && !resumableData && (
+          <div className="sticky bottom-0 border-t border-ios-sep bg-ios-surface px-6 md:px-10 lg:px-14 py-4">
+            <Button
+              type="submit"
+              form="welcome-start-form"
+              variant="primary"
+              size="md"
+              disabled={submitting || (Boolean(study.consentEnabled) && !study.isPreview && !consentAccepted)}
+              className="w-full py-3"
+            >
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+              {submitting ? 'Memulai...' : 'Mulai Tes'}
+            </Button>
+          </div>
+        )}
+      </main>
+
+      {/* Right Pane — Calm Neutral Preview Canvas (Maze-style) */}
+      <aside
+        aria-hidden="true"
+        className="hidden md:flex items-center justify-center bg-zinc-100/80 dark:bg-zinc-900/50 utest-dot-grid p-10"
+      >
+        <div className="text-center max-w-xs space-y-2 select-none">
+          <p className="text-xs font-medium text-ios-secondary tracking-wide uppercase">
+            {study.title}
+          </p>
+          <p className="text-xs text-ios-secondary/80">
+            Klik Mulai Tes di sebelah kiri untuk membuka layar pertama.
+          </p>
+        </div>
+      </aside>
+    </div>
   );
 }

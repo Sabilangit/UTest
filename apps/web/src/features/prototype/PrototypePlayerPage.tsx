@@ -1,70 +1,36 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowDown,
-  ArrowDownLeft,
-  ArrowDownRight,
   ArrowUp,
-  ArrowUpLeft,
-  ArrowUpRight,
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   CornerUpLeft,
-  GripVertical,
   KeyRound,
   Lightbulb,
-  Minus,
-  PanelLeft,
-  PanelRight,
   Pin,
   RotateCcw,
   ShieldAlert,
   X,
 } from 'lucide-react';
 import {
-  FLOATING_DRAG_THRESHOLD_PX,
-  FLOATING_MARGIN,
   PARTICIPANT_PIN_CHIPS,
-  clampFloatingPoint,
-  computeDodgePosition,
-  detectEdgePeekIntent,
   formatCompactInstruction,
-  fromNormalizedPosition,
-  getNextDockCorner,
   getViewportBucket,
   normalizeGuardrailConfig,
-  parseDockCorner,
-  parseEdgeTabState,
   parseMobileDockEdge,
-  parsePersistedPosition,
   parseRichInstruction,
-  projectMomentum,
-  reanchorOnResize,
-  rectsOverlap,
-  rubberbandOffset,
   screenPageUrl,
-  snapFloatingPointToEdges,
-  toNormalizedPosition,
-  type DockCorner,
-  type FloatingDisplayMode,
-  type FloatingPoint,
-  type FloatingRect,
   type HintSource,
   type MissionGuardrailConfig,
   type MissionSuccessType,
   type MobileDockEdge,
-  type PersistedEdgeTabState,
-  type PersistedFloatingPosition,
   type PrototypeConfig,
   type PrototypeHotspotDto,
   type PrototypeScreenDto,
-  type RectBox,
   type RichInlineToken,
-  type SideTabEdge,
 } from '@utest/shared';
 import { apiFetch } from '../../api/client.js';
 import { EmptyState } from '../../components/EmptyState.js';
@@ -151,35 +117,14 @@ function sendBeaconJson(url: string, body: unknown) {
   }).catch(() => {});
 }
 
-const PROTO_DOCK_STORAGE_KEY = '__utest_proto_dock_corner';
-const PROTO_POS_STORAGE_KEY = '__utest_proto_panel_pos';
 const PROTO_MOBILE_DOCK_STORAGE_KEY = '__utest_proto_mobile_dock';
-const PROTO_EDGE_TAB_STORAGE_KEY = '__utest_proto_edge_tab';
-const PROTO_COACHMARK_STORAGE_KEY = '__utest_proto_coachmark_seen';
-
-function getProtoCornerMeta(corner: DockCorner): {
-  label: string;
-  Icon: typeof ArrowDownLeft;
-} {
-  switch (corner) {
-    case 'bottom-left':
-      return { label: 'Pindah ke kiri bawah', Icon: ArrowDownLeft };
-    case 'top-left':
-      return { label: 'Pindah ke kiri atas', Icon: ArrowUpLeft };
-    case 'top-right':
-      return { label: 'Pindah ke kanan atas', Icon: ArrowUpRight };
-    case 'bottom-right':
-    default:
-      return { label: 'Pindah ke kanan bawah', Icon: ArrowDownRight };
-  }
-}
 
 function renderProtoInlineTokens(tokens: RichInlineToken[], keyPrefix: string) {
   return tokens.map((tok, i) => {
     if (tok.type === 'text') return <span key={`${keyPrefix}-${i}`}>{tok.value}</span>;
     if (tok.type === 'bold') {
       return (
-        <strong key={`${keyPrefix}-${i}`} className="font-semibold text-zinc-950">
+        <strong key={`${keyPrefix}-${i}`} className="font-semibold text-ios-ink">
           {tok.value}
         </strong>
       );
@@ -187,7 +132,7 @@ function renderProtoInlineTokens(tokens: RichInlineToken[], keyPrefix: string) {
     return (
       <code
         key={`${keyPrefix}-${i}`}
-        className="px-1.5 py-0.5 mx-0.5 rounded bg-zinc-100 border border-zinc-300 font-mono text-[11px]"
+        className="px-1.5 py-0.5 mx-0.5 rounded bg-ios-fill border border-ios-sep font-mono text-[12px] text-ios-ink"
       >
         {tok.value}
       </code>
@@ -204,7 +149,7 @@ function RichProtoText({ text, keyPrefix }: { text: string; keyPrefix: string })
     const b = blocks[i];
     if (b.kind === 'paragraph') {
       nodes.push(
-        <div key={`${keyPrefix}-p-${i}`} className={nodes.length > 0 ? 'mt-1' : undefined}>
+        <div key={`${keyPrefix}-p-${i}`} className={nodes.length > 0 ? 'mt-2' : undefined}>
           {renderProtoInlineTokens(b.tokens, `${keyPrefix}-p${i}`)}
         </div>,
       );
@@ -213,7 +158,11 @@ function RichProtoText({ text, keyPrefix }: { text: string; keyPrefix: string })
     }
     const isOrdered = Boolean(b.marker);
     const items: React.ReactNode[] = [];
-    while (i < blocks.length && blocks[i].kind === 'bullet' && Boolean(blocks[i].marker) === isOrdered) {
+    while (
+      i < blocks.length &&
+      blocks[i].kind === 'bullet' &&
+      Boolean(blocks[i].marker) === isOrdered
+    ) {
       items.push(
         <li key={`${keyPrefix}-li-${i}`}>
           {renderProtoInlineTokens(blocks[i].tokens, `${keyPrefix}-b${i}`)}
@@ -223,11 +172,11 @@ function RichProtoText({ text, keyPrefix }: { text: string; keyPrefix: string })
     }
     nodes.push(
       isOrdered ? (
-        <ol key={`${keyPrefix}-ol-${i}`} className="list-decimal pl-4 mt-1 space-y-0.5">
+        <ol key={`${keyPrefix}-ol-${i}`} className="list-decimal pl-5 mt-2 space-y-1">
           {items}
         </ol>
       ) : (
-        <ul key={`${keyPrefix}-ul-${i}`} className="list-disc pl-4 mt-1 space-y-0.5">
+        <ul key={`${keyPrefix}-ul-${i}`} className="list-disc pl-5 mt-2 space-y-1">
           {items}
         </ul>
       ),
@@ -253,28 +202,20 @@ export function PrototypePlayerPage() {
   });
 
   const [missionIdx, setMissionIdx] = useState(0);
+  const [taskStarted, setTaskStarted] = useState(false);
   const [currentScreenId, setCurrentScreenId] = useState<string | null>(null);
   const [overlayScreenId, setOverlayScreenId] = useState<string | null>(null);
   const [overlayPos, setOverlayPos] = useState<'center' | 'bottom' | 'top_left'>('center');
   const [historyStack, setHistoryStack] = useState<string[]>([]);
   const [transitionClass, setTransitionClass] = useState('');
 
-  // Mission bar UI state
-  const [corner, setCorner] = useState<DockCorner>(() =>
-    parseDockCorner(sessionStorage.getItem(PROTO_DOCK_STORAGE_KEY)),
-  );
+  // Mobile sheet state (desktop uses always-visible Maze split-screen left pane)
+  const [mobileSheetExpanded, setMobileSheetExpanded] = useState(false);
   const [mobileDock, setMobileDock] = useState<MobileDockEdge>(() =>
     parseMobileDockEdge(sessionStorage.getItem(PROTO_MOBILE_DOCK_STORAGE_KEY)),
   );
-  const [dragPos, setDragPos] = useState<FloatingPoint | null>(null);
-  const [mobileCompactY, setMobileCompactY] = useState<number | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
-  const [isSnapping, setIsSnapping] = useState(false);
-  const [displayMode, setDisplayMode] = useState<FloatingDisplayMode>('card');
-  const [edgeTab, setEdgeTab] = useState<PersistedEdgeTabState | null>(() =>
-    parseEdgeTabState(sessionStorage.getItem(PROTO_EDGE_TAB_STORAGE_KEY)),
-  );
-  const [edgeDockPreview, setEdgeDockPreview] = useState<SideTabEdge | null>(null);
+
+  // Task panel UI state
   const [livePulse, setLivePulse] = useState<{ text: string; tone: 'success' | 'info' } | null>(
     null,
   );
@@ -284,7 +225,6 @@ export function PrototypePlayerPage() {
   const [pinNoteDraft, setPinNoteDraft] = useState('');
   const [pinCount, setPinCount] = useState(0);
   const [reachedCheckpointCount, setReachedCheckpointCount] = useState(0);
-  const minimized = displayMode === 'pill';
   const [ctxOpen, setCtxOpen] = useState(true);
   const [hintOpen, setHintOpen] = useState(false);
   const [demoOpen, setDemoOpen] = useState(false);
@@ -306,27 +246,10 @@ export function PrototypePlayerPage() {
   const [overlayImgFailed, setOverlayImgFailed] = useState(false);
   const [skipConfirm, setSkipConfirm] = useState(false);
   const [copiedDemoField, setCopiedDemoField] = useState<'email' | 'pass' | null>(null);
-  const [coachmarkVisible, setCoachmarkVisible] = useState(false);
-  const coachmarkTimerRef = useRef<number | null>(null);
+
   const skipTimerRef = useRef<number | null>(null);
   const livePulseTimerRef = useRef<number | null>(null);
   const preloadedUrlsRef = useRef<Set<string>>(new Set());
-
-  // Floating bar positioning refs
-  const asideRef = useRef<HTMLElement | null>(null);
-  const prevSizeRef = useRef<FloatingRect | null>(null);
-  const morphFromRectRef = useRef<RectBox | null>(null);
-  const morphAnimRef = useRef<Animation | null>(null);
-  const lastManualMoveAtRef = useRef(0);
-  const persistedNormPosRef = useRef<PersistedFloatingPosition | null>(
-    parsePersistedPosition(sessionStorage.getItem(PROTO_POS_STORAGE_KEY)),
-  );
-  const suppressCompactClickRef = useRef(false);
-  const isDraggingRef = useRef(false);
-  const snapTimerRef = useRef<number | null>(null);
-  const lastIsMobileRef = useRef(
-    typeof window !== 'undefined' ? window.innerWidth < 640 : false,
-  );
 
   // Telemetry refs
   const missionStartMsRef = useRef<number>(Date.now());
@@ -378,67 +301,58 @@ export function PrototypePlayerPage() {
     });
   }, [config]);
 
-  const initMission = useCallback(
-    (idx: number, cfgData: PrototypePlayerConfigResponse) => {
-      const m = cfgData.missions[idx];
-      if (!m) return;
-      const startId =
-        cfgData.screens.find((s) => s.id === m.startUrl)?.id ?? cfgData.screens[0]?.id ?? null;
+  const initMission = useCallback((idx: number, cfgData: PrototypePlayerConfigResponse) => {
+    const m = cfgData.missions[idx];
+    if (!m) return;
+    const startId =
+      cfgData.screens.find((s) => s.id === m.startUrl)?.id ?? cfgData.screens[0]?.id ?? null;
 
-      setMissionIdx(idx);
-      setCurrentScreenId(startId);
-      setOverlayScreenId(null);
-      setHistoryStack([]);
-      setDisplayMode('card');
-      setPinOpen(false);
-      setPinChip('');
-      setPinNoteDraft('');
-      setPinCount(0);
-      setLivePulse(null);
-      setCtxOpen(true);
-      setHintOpen(false);
-      setDemoOpen(false);
-      setSpotlightHotspotId(null);
-      setOffPathVisible(false);
-      setLastValidScreenId(startId);
-      setSuccessBanner(false);
-      setPostModal(null);
-      setSeqScore(null);
-      setFeedbackText('');
-      setFeedbackTags([]);
-      setSinglePreviewDone(false);
-      setSkipConfirm(false);
+    setMissionIdx(idx);
+    setTaskStarted(false);
+    setCurrentScreenId(startId);
+    setOverlayScreenId(null);
+    setHistoryStack([]);
+    setMobileSheetExpanded(false);
+    setPinOpen(false);
+    setPinChip('');
+    setPinNoteDraft('');
+    setPinCount(0);
+    setLivePulse(null);
+    setCtxOpen(true);
+    setHintOpen(false);
+    setDemoOpen(false);
+    setSpotlightHotspotId(null);
+    setToastMsg('');
+    setOffPathVisible(false);
+    setLastValidScreenId(startId);
+    setSuccessBanner(false);
+    setPostModal(null);
+    setSeqScore(null);
+    setFeedbackText('');
+    setFeedbackTags([]);
+    setSinglePreviewDone(false);
+    setSkipConfirm(false);
 
-      if (!sessionStorage.getItem(PROTO_COACHMARK_STORAGE_KEY)) {
-        setCoachmarkVisible(true);
-        try {
-          sessionStorage.setItem(PROTO_COACHMARK_STORAGE_KEY, '1');
-        } catch {
-          // ignore
-        }
-        if (coachmarkTimerRef.current !== null) window.clearTimeout(coachmarkTimerRef.current);
-        coachmarkTimerRef.current = window.setTimeout(() => {
-          setCoachmarkVisible(false);
-          coachmarkTimerRef.current = null;
-        }, 4500);
-      }
+    missionStartMsRef.current = Date.now();
+    reachedCheckpointsRef.current = new Map();
+    checkpointRevisionRef.current = 0;
+    setReachedCheckpointCount(0);
+    clickCountRef.current = 0;
+    wrongClickCountRef.current = 0;
+    offPathCountRef.current = 0;
+    rageClickCountRef.current = 0;
+    deadClickCountRef.current = 0;
+    usedHintRef.current = false;
+    hintSourceRef.current = 'none';
+    hintUsedAtRef.current = null;
+    recentMissClicksRef.current = [];
+  }, []);
 
-      missionStartMsRef.current = Date.now();
-      reachedCheckpointsRef.current = new Map();
-      checkpointRevisionRef.current = 0;
-      setReachedCheckpointCount(0);
-      clickCountRef.current = 0;
-      wrongClickCountRef.current = 0;
-      offPathCountRef.current = 0;
-      rageClickCountRef.current = 0;
-      deadClickCountRef.current = 0;
-      usedHintRef.current = false;
-      hintSourceRef.current = 'none';
-      hintUsedAtRef.current = null;
-      recentMissClicksRef.current = [];
-    },
-    [],
-  );
+  const handleStartTask = () => {
+    missionStartMsRef.current = Date.now();
+    setTaskStarted(true);
+    setMobileSheetExpanded(false);
+  };
 
   // Initial setup when config arrives
   useEffect(() => {
@@ -449,10 +363,13 @@ export function PrototypePlayerPage() {
         participantName: '',
       });
     }
-    initMission(Math.min(config.currentMissionIndex, Math.max(0, config.missions.length - 1)), config);
+    initMission(
+      Math.min(config.currentMissionIndex, Math.max(0, config.missions.length - 1)),
+      config,
+    );
     return () => {
-      if (coachmarkTimerRef.current !== null) window.clearTimeout(coachmarkTimerRef.current);
       if (skipTimerRef.current !== null) window.clearTimeout(skipTimerRef.current);
+      if (livePulseTimerRef.current !== null) window.clearTimeout(livePulseTimerRef.current);
     };
   }, [config, shortCode, initMission]);
 
@@ -543,7 +460,7 @@ export function PrototypePlayerPage() {
             events.push(ev);
             if (events.length >= 40) flushReplay();
           },
-          blockSelector: '#utest-proto-mission-bar',
+          blockSelector: '#utest-proto-mission-bar, #utest-proto-mission-bar-mobile',
           maskAllInputs: true,
         });
         replayStopRef.current = stop ?? null;
@@ -561,26 +478,10 @@ export function PrototypePlayerPage() {
     };
   }, [config]);
 
-  const captureMorphOrigin = useCallback(() => {
-    const el = asideRef.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return;
-    morphFromRectRef.current = {
-      left: r.left,
-      top: r.top,
-      right: r.right,
-      bottom: r.bottom,
-      width: r.width,
-      height: r.height,
-    };
-  }, []);
-
   const recordHintOpened = useCallback(
     (source: HintSource) => {
-      captureMorphOrigin();
-      setDisplayMode('card');
       setHintOpen(true);
+      setMobileSheetExpanded(true);
       if (!usedHintRef.current) {
         usedHintRef.current = true;
         hintSourceRef.current = source;
@@ -601,18 +502,20 @@ export function PrototypePlayerPage() {
         if (targetId) setSpotlightHotspotId(targetId);
       }
     },
-    [config, activeMission, activeCfg, captureMorphOrigin],
+    [config, activeMission, activeCfg],
   );
 
-  // Idle timer for Smart Friction
+  // Idle timer for Smart Friction (paused while reading briefing before clicking Mulai Task)
   const resetIdleTimer = useCallback(() => {
     if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
-    if (!activeCfg?.smartFrictionEnabled || !activeCfg.idleHintSeconds || postModal) return;
+    if (!taskStarted || !activeCfg?.smartFrictionEnabled || !activeCfg.idleHintSeconds || postModal) {
+      return;
+    }
     idleTimerRef.current = window.setTimeout(() => {
       recordHintOpened('auto_friction');
       setToastMsg('Butuh bantuan? Petunjuk dibuka otomatis.');
     }, activeCfg.idleHintSeconds * 1000);
-  }, [activeCfg, postModal, recordHintOpened]);
+  }, [taskStarted, activeCfg, postModal, recordHintOpened]);
 
   useEffect(() => {
     setScreenImgRetry(0);
@@ -635,8 +538,6 @@ export function PrototypePlayerPage() {
     (status: 'success' | 'give_up') => {
       if (postModal || successBanner || singlePreviewDone || !activeMission) return;
       if (status === 'success') {
-        captureMorphOrigin();
-        setDisplayMode('card');
         setPinOpen(false);
         setSuccessBanner(true);
         window.setTimeout(() => {
@@ -692,6 +593,7 @@ export function PrototypePlayerPage() {
             endedAtMs,
           }
         : undefined;
+
     if (!config.isPreview) {
       let saved = false;
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -752,8 +654,8 @@ export function PrototypePlayerPage() {
   };
 
   const showToast = (msg: string) => {
-    setDisplayMode('card');
     setToastMsg(msg);
+    setMobileSheetExpanded(true);
     window.setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 3200);
   };
 
@@ -791,496 +693,6 @@ export function PrototypePlayerPage() {
     pulseProtoActivity('Momen ditandai ke replay', 'success');
   };
 
-  const triggerSnapAnimation = useCallback(() => {
-    if (snapTimerRef.current) window.clearTimeout(snapTimerRef.current);
-    setIsSnapping(true);
-    snapTimerRef.current = window.setTimeout(() => {
-      setIsSnapping(false);
-      snapTimerRef.current = null;
-    }, 210);
-  }, []);
-
-  useLayoutEffect(() => {
-    const el = asideRef.current;
-    if (!el || !activeMission || isDraggingRef.current) return;
-    const rect = el.getBoundingClientRect();
-    const nextSize: FloatingRect = { width: rect.width, height: rect.height };
-    const viewport = { width: window.innerWidth, height: window.innerHeight };
-    const isMobile = viewport.width < 640;
-
-    if (!isMobile && displayMode !== 'edge-tab') {
-      if (dragPos === null && persistedNormPosRef.current !== null) {
-        const restored = fromNormalizedPosition(persistedNormPosRef.current, nextSize, viewport);
-        setDragPos(restored);
-      } else if (dragPos !== null) {
-        const prevSize = prevSizeRef.current;
-        const nextPos =
-          prevSize &&
-          (Math.abs(prevSize.width - nextSize.width) > 2 ||
-            Math.abs(prevSize.height - nextSize.height) > 2)
-            ? reanchorOnResize(dragPos, prevSize, nextSize, viewport)
-            : clampFloatingPoint(dragPos, nextSize, viewport);
-
-        if (nextPos.x !== dragPos.x || nextPos.y !== dragPos.y) {
-          setDragPos(nextPos);
-          const norm = toNormalizedPosition(nextPos, nextSize, viewport);
-          persistedNormPosRef.current = norm;
-          try {
-            sessionStorage.setItem(PROTO_POS_STORAGE_KEY, JSON.stringify(norm));
-          } catch {
-            // ignore
-          }
-        }
-      }
-    } else if (isMobile && minimized && mobileCompactY !== null) {
-      const clamped = clampFloatingPoint(
-        { x: FLOATING_MARGIN, y: mobileCompactY },
-        nextSize,
-        viewport,
-      );
-      if (clamped.y !== mobileCompactY) {
-        setMobileCompactY(clamped.y);
-      }
-    }
-
-    const fromRect = morphFromRectRef.current;
-    if (fromRect && typeof el.animate === 'function') {
-      morphFromRectRef.current = null;
-      morphAnimRef.current?.cancel();
-      morphAnimRef.current = null;
-      const reduced =
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (reduced) {
-        morphAnimRef.current = el.animate([{ opacity: 0.85 }, { opacity: 1 }], {
-          duration: 140,
-          easing: 'ease-out',
-        });
-      } else {
-        const dx = fromRect.left + fromRect.width / 2 - (rect.left + rect.width / 2);
-        const dy = fromRect.top + fromRect.height / 2 - (rect.top + rect.height / 2);
-        const sx = Math.max(0.75, Math.min(1.3, fromRect.width / Math.max(1, rect.width)));
-        const sy = Math.max(0.75, Math.min(1.3, fromRect.height / Math.max(1, rect.height)));
-        const originX = rect.left + rect.width / 2 > viewport.width / 2 ? 'right' : 'left';
-        const originY = rect.top + rect.height / 2 > viewport.height / 2 ? 'bottom' : 'top';
-        morphAnimRef.current = el.animate(
-          [
-            {
-              transform: `translate3d(${Math.round(dx)}px, ${Math.round(dy)}px, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`,
-              opacity: 0.92,
-              transformOrigin: `${originX} ${originY}`,
-            },
-            {
-              transform: 'translate3d(0, 0, 0) scale(1, 1)',
-              opacity: 1,
-              transformOrigin: `${originX} ${originY}`,
-            },
-          ],
-          { duration: 240, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
-        );
-      }
-    }
-
-    prevSizeRef.current = nextSize;
-  }, [
-    displayMode,
-    minimized,
-    edgeTab,
-    pinOpen,
-    hintOpen,
-    demoOpen,
-    ctxOpen,
-    offPathVisible,
-    successBanner,
-    activeMission,
-    dragPos,
-    mobileCompactY,
-    corner,
-    mobileDock,
-  ]);
-
-  useEffect(() => {
-    const onResize = () => {
-      const isMobile = window.innerWidth < 640;
-      const el = asideRef.current;
-      if (!el || isDraggingRef.current) return;
-      const rect = el.getBoundingClientRect();
-      const size: FloatingRect = { width: rect.width, height: rect.height };
-      const viewport = { width: window.innerWidth, height: window.innerHeight };
-
-      if (isMobile !== lastIsMobileRef.current) {
-        lastIsMobileRef.current = isMobile;
-        if (!isMobile && persistedNormPosRef.current) {
-          setDragPos(fromNormalizedPosition(persistedNormPosRef.current, size, viewport));
-        }
-        return;
-      }
-
-      if (!isMobile) {
-        if (persistedNormPosRef.current) {
-          setDragPos(fromNormalizedPosition(persistedNormPosRef.current, size, viewport));
-        } else if (dragPos) {
-          setDragPos(clampFloatingPoint(dragPos, size, viewport));
-        }
-      } else if (minimized && mobileCompactY !== null) {
-        const clamped = clampFloatingPoint(
-          { x: FLOATING_MARGIN, y: mobileCompactY },
-          size,
-          viewport,
-        );
-        setMobileCompactY(clamped.y);
-      }
-    };
-
-    window.addEventListener('resize', onResize);
-    return () => {
-      window.removeEventListener('resize', onResize);
-      if (snapTimerRef.current) window.clearTimeout(snapTimerRef.current);
-      if (livePulseTimerRef.current) window.clearTimeout(livePulseTimerRef.current);
-      morphAnimRef.current?.cancel();
-    };
-  }, [dragPos, minimized, mobileCompactY]);
-
-  // Smart Auto-Dodge when floating bar overlaps the active mission's target hotspot
-  useEffect(() => {
-    if (!activeMission || !currentScreenId) return;
-    if (window.innerWidth < 640) return;
-    if (isDraggingRef.current || displayMode === 'edge-tab' || postModal || pinOpen) return;
-    if (Date.now() - lastManualMoveAtRef.current <= 10000) return;
-
-    const timer = window.setTimeout(() => {
-      const aside = asideRef.current;
-      const stage = stageRef.current;
-      if (!aside || !stage || isDraggingRef.current) return;
-      const curHotspots = hotspotsByScreen.get(currentScreenId) ?? [];
-      const targetHs =
-        activeMission.successType === 'hotspot_click'
-          ? curHotspots.find((h) => h.id === activeMission.successValue)
-          : activeMission.successType === 'screen_reached'
-            ? curHotspots.find((h) => h.targetScreenId === activeMission.successValue)
-            : undefined;
-      if (!targetHs) return;
-
-      const stageRect = stage.getBoundingClientRect();
-      if (stageRect.width <= 0 || stageRect.height <= 0) return;
-      const obLeft = stageRect.left + (targetHs.xPct / 100) * stageRect.width;
-      const obTop = stageRect.top + (targetHs.yPct / 100) * stageRect.height;
-      const obW = (targetHs.wPct / 100) * stageRect.width;
-      const obH = (targetHs.hPct / 100) * stageRect.height;
-      const obRect: RectBox = {
-        left: obLeft,
-        top: obTop,
-        right: obLeft + obW,
-        bottom: obTop + obH,
-        width: obW,
-        height: obH,
-      };
-
-      const pRect = aside.getBoundingClientRect();
-      const panelRect: RectBox = {
-        left: pRect.left,
-        top: pRect.top,
-        right: pRect.right,
-        bottom: pRect.bottom,
-        width: pRect.width,
-        height: pRect.height,
-      };
-
-      if (!rectsOverlap(panelRect, obRect, 10)) return;
-      const viewport = { width: window.innerWidth, height: window.innerHeight };
-      const dodge = computeDodgePosition(panelRect, obRect, viewport);
-      captureMorphOrigin();
-      if (dodge) {
-        setCorner(dodge.corner);
-        setDragPos(dodge.point);
-        sessionStorage.setItem(PROTO_DOCK_STORAGE_KEY, dodge.corner);
-        const norm = toNormalizedPosition(
-          dodge.point,
-          { width: panelRect.width, height: panelRect.height },
-          viewport,
-        );
-        persistedNormPosRef.current = norm;
-        try {
-          sessionStorage.setItem(PROTO_POS_STORAGE_KEY, JSON.stringify(norm));
-        } catch {
-          // ignore
-        }
-        pulseProtoActivity('Menghindar agar target terlihat', 'info');
-      } else if (displayMode === 'card') {
-        setDisplayMode('pill');
-        pulseProtoActivity('Diringkaskan agar target terlihat', 'info');
-      }
-    }, 350);
-
-    return () => window.clearTimeout(timer);
-  }, [
-    activeMission,
-    currentScreenId,
-    displayMode,
-    hotspotsByScreen,
-    postModal,
-    pinOpen,
-    captureMorphOrigin,
-    pulseProtoActivity,
-  ]);
-
-  const startFloatingDrag = (
-    e: React.PointerEvent<HTMLElement>,
-    opts: { isCompact: boolean; isEdgeTab?: boolean },
-  ) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const target = e.target as HTMLElement;
-    if (opts.isCompact) {
-      if (target.closest('[data-compact-action]')) return;
-    } else if (target.closest('button')) {
-      return;
-    }
-
-    const aside = asideRef.current;
-    if (!aside) return;
-    const isMobile = window.innerWidth < 640;
-
-    if (isMobile && !opts.isCompact) {
-      const downY = e.clientY;
-      const onMobileUp = (upEv: PointerEvent) => {
-        window.removeEventListener('pointerup', onMobileUp);
-        window.removeEventListener('pointercancel', onMobileUp);
-        const dy = upEv.clientY - downY;
-        if (dy < -48 && mobileDock === 'bottom') {
-          setMobileDock('top');
-          setMobileCompactY(null);
-          sessionStorage.setItem(PROTO_MOBILE_DOCK_STORAGE_KEY, 'top');
-        } else if (dy > 48 && mobileDock === 'top') {
-          setMobileDock('bottom');
-          setMobileCompactY(null);
-          sessionStorage.setItem(PROTO_MOBILE_DOCK_STORAGE_KEY, 'bottom');
-        }
-      };
-      window.addEventListener('pointerup', onMobileUp);
-      window.addEventListener('pointercancel', onMobileUp);
-      return;
-    }
-
-    const handleEl = e.currentTarget;
-    const originRect = aside.getBoundingClientRect();
-    const size: FloatingRect = { width: originRect.width, height: originRect.height };
-    const downX = e.clientX;
-    const downY = e.clientY;
-    const pointerId = e.pointerId;
-    let didDrag = false;
-    let rafId: number | null = null;
-    let latestTarget: FloatingPoint = { x: originRect.left, y: originRect.top };
-    let lastRawX = originRect.left;
-    let lastRawDx = 0;
-    const samples: { x: number; y: number; t: number }[] = [
-      { x: downX, y: downY, t: performance.now() },
-    ];
-
-    const onMove = (moveEv: PointerEvent) => {
-      const rawDx = moveEv.clientX - downX;
-      const rawDy = moveEv.clientY - downY;
-      lastRawDx = rawDx;
-      if (!didDrag) {
-        if (Math.hypot(rawDx, rawDy) < FLOATING_DRAG_THRESHOLD_PX) return;
-        didDrag = true;
-        setCoachmarkVisible(false);
-        isDraggingRef.current = true;
-        setIsDragging(true);
-        setIsSnapping(false);
-        try {
-          handleEl.setPointerCapture?.(pointerId);
-        } catch {
-          // ignore
-        }
-      }
-
-      const now = performance.now();
-      samples.push({ x: moveEv.clientX, y: moveEv.clientY, t: now });
-      while (samples.length > 5 || (samples.length > 2 && now - samples[0].t > 110)) {
-        samples.shift();
-      }
-
-      const viewport = { width: window.innerWidth, height: window.innerHeight };
-      if (isMobile || opts.isEdgeTab) {
-        const rawY = originRect.top + rawDy;
-        const minY = FLOATING_MARGIN;
-        const maxY = Math.max(minY, viewport.height - size.height - FLOATING_MARGIN);
-        let visualY = rawY;
-        if (rawY < minY) visualY = minY + rubberbandOffset(rawY - minY);
-        else if (rawY > maxY) visualY = maxY + rubberbandOffset(rawY - maxY);
-
-        latestTarget = clampFloatingPoint(
-          { x: originRect.left, y: rawY },
-          size,
-          viewport,
-        );
-        const dy = visualY - originRect.top;
-        const edgeDx = opts.isEdgeTab ? rubberbandOffset(rawDx, 80, 0.45) : 0;
-        if (rafId !== null) cancelAnimationFrame(rafId);
-        rafId = requestAnimationFrame(() => {
-          rafId = null;
-          if (asideRef.current) {
-            asideRef.current.style.transform = `translate3d(${edgeDx}px, ${dy}px, 0)`;
-          }
-        });
-      } else {
-        const rawX = originRect.left + rawDx;
-        const rawY = originRect.top + rawDy;
-        lastRawX = rawX;
-
-        const minX = FLOATING_MARGIN;
-        const maxX = Math.max(minX, viewport.width - size.width - FLOATING_MARGIN);
-        const minY = FLOATING_MARGIN;
-        const maxY = Math.max(minY, viewport.height - size.height - FLOATING_MARGIN);
-
-        let visualX = rawX;
-        if (rawX < minX) visualX = minX + rubberbandOffset(rawX - minX);
-        else if (rawX > maxX) visualX = maxX + rubberbandOffset(rawX - maxX);
-
-        let visualY = rawY;
-        if (rawY < minY) visualY = minY + rubberbandOffset(rawY - minY);
-        else if (rawY > maxY) visualY = maxY + rubberbandOffset(rawY - maxY);
-
-        latestTarget = clampFloatingPoint({ x: rawX, y: rawY }, size, viewport);
-        setEdgeDockPreview(detectEdgePeekIntent(rawX, 0, size, viewport));
-
-        const dx = visualX - originRect.left;
-        const dy = visualY - originRect.top;
-        if (rafId !== null) cancelAnimationFrame(rafId);
-        rafId = requestAnimationFrame(() => {
-          rafId = null;
-          if (asideRef.current) {
-            asideRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-          }
-        });
-      }
-    };
-
-    const finish = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', finish);
-      window.removeEventListener('pointercancel', finish);
-
-      setEdgeDockPreview(null);
-      if (!didDrag) return;
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      try {
-        if (handleEl.hasPointerCapture?.(pointerId)) {
-          handleEl.releasePointerCapture(pointerId);
-        }
-      } catch {
-        // ignore
-      }
-      if (asideRef.current) {
-        asideRef.current.style.transform = '';
-      }
-      isDraggingRef.current = false;
-      setIsDragging(false);
-      lastManualMoveAtRef.current = Date.now();
-
-      if (opts.isCompact) {
-        suppressCompactClickRef.current = true;
-        window.setTimeout(() => {
-          suppressCompactClickRef.current = false;
-        }, 80);
-      }
-
-      let vx = 0;
-      let vy = 0;
-      if (samples.length >= 2) {
-        const first = samples[0];
-        const last = samples[samples.length - 1];
-        const dtSec = Math.max(0.016, (last.t - first.t) / 1000);
-        vx = (last.x - first.x) / dtSec;
-        vy = (last.y - first.y) / dtSec;
-      }
-
-      const viewport = { width: window.innerWidth, height: window.innerHeight };
-      if (isMobile) {
-        const projectedY = latestTarget.y + projectMomentum(vy, 0.99, 140);
-        const snapped = snapFloatingPointToEdges(
-          { x: latestTarget.x, y: projectedY },
-          size,
-          viewport,
-        );
-        const maxY = Math.max(FLOATING_MARGIN, viewport.height - size.height - FLOATING_MARGIN);
-        let nextEdge: MobileDockEdge;
-        if (snapped.y <= FLOATING_MARGIN) {
-          nextEdge = 'top';
-          setMobileCompactY(null);
-        } else if (snapped.y >= maxY) {
-          nextEdge = 'bottom';
-          setMobileCompactY(null);
-        } else {
-          nextEdge = snapped.y + size.height / 2 < viewport.height / 2 ? 'top' : 'bottom';
-          setMobileCompactY(snapped.y);
-        }
-        setMobileDock(nextEdge);
-        sessionStorage.setItem(PROTO_MOBILE_DOCK_STORAGE_KEY, nextEdge);
-        return;
-      }
-
-      if (opts.isEdgeTab) {
-        const edge = edgeTab?.edge ?? 'right';
-        const pulledOut =
-          (edge === 'left' && lastRawDx > 56) || (edge === 'right' && lastRawDx < -56);
-        if (pulledOut) {
-          captureMorphOrigin();
-          const nextCorner: DockCorner = edge === 'left' ? 'top-left' : 'top-right';
-          setCorner(nextCorner);
-          setDragPos(null);
-          persistedNormPosRef.current = null;
-          sessionStorage.setItem(PROTO_DOCK_STORAGE_KEY, nextCorner);
-          sessionStorage.removeItem(PROTO_POS_STORAGE_KEY);
-          setDisplayMode('card');
-          return;
-        }
-        const minY = FLOATING_MARGIN;
-        const maxY = Math.max(minY, viewport.height - size.height - FLOATING_MARGIN);
-        const ry = maxY > minY ? Math.min(1, Math.max(0, (latestTarget.y - minY) / (maxY - minY))) : 0.45;
-        const nextTab: PersistedEdgeTabState = { edge, ry };
-        setEdgeTab(nextTab);
-        sessionStorage.setItem(PROTO_EDGE_TAB_STORAGE_KEY, JSON.stringify(nextTab));
-        return;
-      }
-
-      const edgeIntent = detectEdgePeekIntent(lastRawX, vx, size, viewport);
-      if (edgeIntent) {
-        captureMorphOrigin();
-        const minY = FLOATING_MARGIN;
-        const maxY = Math.max(minY, viewport.height - 120 - FLOATING_MARGIN);
-        const ry = maxY > minY ? Math.min(1, Math.max(0, (latestTarget.y - minY) / (maxY - minY))) : 0.45;
-        const nextTab: PersistedEdgeTabState = { edge: edgeIntent, ry };
-        setEdgeTab(nextTab);
-        sessionStorage.setItem(PROTO_EDGE_TAB_STORAGE_KEY, JSON.stringify(nextTab));
-        setDisplayMode('edge-tab');
-        return;
-      }
-
-      const projected: FloatingPoint = {
-        x: latestTarget.x + projectMomentum(vx),
-        y: latestTarget.y + projectMomentum(vy),
-      };
-      const snapped = snapFloatingPointToEdges(projected, size, viewport);
-      const didSnap = snapped.x !== latestTarget.x || snapped.y !== latestTarget.y;
-      setDragPos(snapped);
-      const norm = toNormalizedPosition(snapped, size, viewport);
-      persistedNormPosRef.current = norm;
-      try {
-        sessionStorage.setItem(PROTO_POS_STORAGE_KEY, JSON.stringify(norm));
-      } catch {
-        // ignore
-      }
-      if (didSnap) {
-        triggerSnapAnimation();
-      }
-    };
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', finish);
-    window.addEventListener('pointercancel', finish);
-  };
-
   const recordScreenCheckpoint = (screenId: string): boolean => {
     if (!activeCfg || activeCfg.checkpoints.length === 0) return true;
     const cps = activeCfg.checkpoints;
@@ -1292,7 +704,9 @@ export function PrototypePlayerPage() {
       const cp = cps[i];
       if (reached.has(cp.id)) continue;
       if (activeCfg.checkpointOrder === 'strict') {
-        const prevUnfinished = cps.slice(0, i).some((prev) => prev.required !== false && !reached.has(prev.id));
+        const prevUnfinished = cps
+          .slice(0, i)
+          .some((prev) => prev.required !== false && !reached.has(prev.id));
         if (prevUnfinished) continue;
       }
       if (
@@ -1342,7 +756,6 @@ export function PrototypePlayerPage() {
 
     const checkpointsSatisfied = recordScreenCheckpoint(targetScreenId);
 
-    // Check screen_reached success
     if (
       activeMission?.successType === 'screen_reached' &&
       activeMission.successValue === targetScreenId
@@ -1389,7 +802,9 @@ export function PrototypePlayerPage() {
 
   const handleHotspotClick = (e: React.MouseEvent, hs: PrototypeHotspotDto) => {
     e.stopPropagation();
-    if (postModal || successBanner || singlePreviewDone || !activeMission || !activeCfg) return;
+    if (!taskStarted || postModal || successBanner || singlePreviewDone || !activeMission || !activeCfg) {
+      return;
+    }
 
     resetIdleTimer();
     clickCountRef.current++;
@@ -1468,7 +883,9 @@ export function PrototypePlayerPage() {
   };
 
   const handleStageMissClick = (e: React.MouseEvent) => {
-    if (postModal || successBanner || singlePreviewDone || !activeMission || !activeCfg) return;
+    if (!taskStarted || postModal || successBanner || singlePreviewDone || !activeMission || !activeCfg) {
+      return;
+    }
     resetIdleTimer();
     clickCountRef.current++;
     deadClickCountRef.current++;
@@ -1528,8 +945,16 @@ export function PrototypePlayerPage() {
 
   if (isLoading || !config) {
     return (
-      <div className="min-h-dvh bg-ios-bg flex items-center justify-center p-4">
-        <div className="w-72 h-[520px] rounded-2xl bg-ios-fill animate-pulse" />
+      <div className="min-h-dvh bg-ios-bg grid grid-cols-1 md:grid-cols-[minmax(380px,42%)_1fr]">
+        <div className="bg-ios-surface border-r border-ios-sep p-10 space-y-4">
+          <div className="h-1 w-full bg-ios-fill rounded-full" />
+          <div className="h-7 w-2/3 bg-ios-fill animate-pulse rounded-lg" />
+          <div className="h-4 w-full bg-ios-fill animate-pulse rounded" />
+          <div className="h-4 w-4/5 bg-ios-fill animate-pulse rounded" />
+        </div>
+        <div className="hidden md:flex items-center justify-center bg-zinc-100/80 dark:bg-zinc-900/50 p-10">
+          <div className="w-72 h-[520px] rounded-2xl bg-ios-fill animate-pulse" />
+        </div>
       </div>
     );
   }
@@ -1546,1008 +971,765 @@ export function PrototypePlayerPage() {
     config.screens[0]?.id ??
     null;
 
-  return (
-    <div
-      className={`min-h-dvh utest-dot-grid flex flex-col items-center justify-center p-3 sm:p-6 ${
-        !isDesktopFrame ? 'max-sm:bg-white max-sm:p-0' : ''
-      }`}
-    >
-      {/* Prototype Stage */}
-      {activeScreen ? (
-        <div
-          id="utest-proto-stage"
-          ref={stageRef}
-          onClick={handleStageMissClick}
-          className={`relative bg-white border border-zinc-200 shadow-sm overflow-x-hidden ${
-            activeScreen.scrollDirection === 'vertical' ? 'overflow-y-auto max-h-[88dvh]' : 'overflow-y-hidden'
-          } ${
-            isDesktopFrame
-              ? 'w-full max-w-5xl rounded-lg'
-              : 'w-full max-w-[390px] rounded-2xl max-sm:max-w-none max-sm:rounded-none max-sm:border-0 max-sm:shadow-none max-sm:min-h-dvh'
-          } ${transitionClass}`}
-          style={{
-            aspectRatio:
-              activeScreen.scrollDirection === 'vertical'
-                ? undefined
-                : `${activeScreen.width} / ${activeScreen.height}`,
-          }}
+  const hasHint = Boolean(
+    activeMission &&
+      (activeMission.hintText.trim() !== '' || Boolean(activeCfg?.visualHintEnabled)),
+  );
+  const progressPct = Math.round(
+    ((missionIdx + 1) / Math.max(1, config.missions.length)) * 100,
+  );
+  const compactInstr = activeMission
+    ? formatCompactInstruction(activeMission.instruction) || activeMission.title
+    : '';
+
+  const previewStrip = config.isPreview ? (
+    <div className="bg-violet-50 dark:bg-violet-950/50 border-b border-violet-200 dark:border-violet-800/60 px-6 md:px-10 py-1.5 flex items-center justify-between text-[11px] font-semibold text-violet-700 dark:text-violet-300 shrink-0">
+      <span>MODE PREVIEW</span>
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => initMission(missionIdx, config)}
+          className="inline-flex items-center gap-1 hover:underline cursor-pointer"
         >
-          <div
-            className="relative w-full"
-            style={{ aspectRatio: `${activeScreen.width} / ${activeScreen.height}` }}
+          <RotateCcw className="w-3 h-3" aria-hidden="true" />
+          Ulang
+        </button>
+        <button
+          type="button"
+          onClick={() => window.close()}
+          className="hover:underline cursor-pointer"
+        >
+          Tutup
+        </button>
+      </div>
+    </div>
+  ) : null;
+
+  const progressBar = (
+    <div className="h-[3px] w-full bg-zinc-200/80 dark:bg-zinc-800 shrink-0">
+      <div
+        className="h-full bg-zinc-900 dark:bg-zinc-100 transition-[width] duration-300"
+        style={{ width: `${progressPct}%` }}
+      />
+    </div>
+  );
+
+  const renderContextBlock = (keyPrefix: string) =>
+    activeMission && activeMission.contextText.trim() !== '' ? (
+      <div className="bg-[#F8FAFC] dark:bg-zinc-900/70 border border-ios-sep border-l-[3px] border-l-zinc-400 dark:border-l-zinc-500 rounded-r-lg px-3.5 py-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-ios-secondary">
+            Konteks Awal
+          </span>
+          <button
+            type="button"
+            onClick={() => setCtxOpen((v) => !v)}
+            className="inline-flex items-center gap-0.5 text-[11px] text-ios-secondary hover:text-ios-ink cursor-pointer"
           >
-            {screenImgFailed ? (
-              <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-zinc-50 text-zinc-600 p-4 text-center">
-                <ShieldAlert className="w-6 h-6 text-amber-500" aria-hidden="true" />
-                <p className="text-xs font-medium">Gambar screen gagal dimuat</p>
+            {ctxOpen ? (
+              <>
+                Tutup <ChevronUp className="w-3 h-3" aria-hidden="true" />
+              </>
+            ) : (
+              <>
+                Buka <ChevronDown className="w-3 h-3" aria-hidden="true" />
+              </>
+            )}
+          </button>
+        </div>
+        {ctxOpen && (
+          <div className="mt-1.5 text-[13px] text-ios-secondary leading-relaxed">
+            <RichProtoText text={activeMission.contextText} keyPrefix={keyPrefix} />
+          </div>
+        )}
+      </div>
+    ) : null;
+
+  const renderDemoPanel = () =>
+    demoOpen && config.demoAccount.enabled ? (
+      <div className="bg-ios-fill-secondary border border-ios-sep rounded-xl px-3.5 py-2.5 text-xs space-y-2">
+        {config.demoAccount.note && (
+          <div className="text-[11.5px] text-ios-secondary">{config.demoAccount.note}</div>
+        )}
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-ios-secondary">Email</span>
+          <button
+            type="button"
+            onClick={async () => {
+              await navigator.clipboard?.writeText(config.demoAccount.email);
+              setCopiedDemoField('email');
+              window.setTimeout(() => setCopiedDemoField(null), 1500);
+            }}
+            className={`px-2 py-0.5 rounded-lg border font-mono text-[11px] cursor-pointer ${
+              copiedDemoField === 'email'
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                : 'bg-ios-surface border-ios-sep text-ios-ink hover:bg-ios-fill'
+            }`}
+          >
+            {copiedDemoField === 'email' ? '✓ Tersalin' : config.demoAccount.email}
+          </button>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-ios-secondary">Password</span>
+          <button
+            type="button"
+            onClick={async () => {
+              await navigator.clipboard?.writeText(config.demoAccount.password);
+              setCopiedDemoField('pass');
+              window.setTimeout(() => setCopiedDemoField(null), 1500);
+            }}
+            className={`px-2 py-0.5 rounded-lg border font-mono text-[11px] cursor-pointer ${
+              copiedDemoField === 'pass'
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                : 'bg-ios-surface border-ios-sep text-ios-ink hover:bg-ios-fill'
+            }`}
+          >
+            {copiedDemoField === 'pass' ? '✓ Tersalin' : config.demoAccount.password}
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  const renderPinPanel = () =>
+    pinOpen ? (
+      <div className="bg-ios-fill-secondary border border-ios-sep rounded-xl p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2 text-xs font-semibold text-ios-ink">
+          <span>Tandai kendala di momen ini</span>
+          <button
+            type="button"
+            aria-label="Tutup penanda"
+            onClick={() => setPinOpen(false)}
+            className="text-ios-secondary hover:text-ios-ink cursor-pointer p-0.5"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {PARTICIPANT_PIN_CHIPS.map((chip) => {
+            const selected = pinChip === chip;
+            return (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => {
+                  if (selected && !pinNoteDraft.trim()) {
+                    handlePinSubmit();
+                    return;
+                  }
+                  setPinChip(selected ? '' : chip);
+                }}
+                className={`px-2.5 py-1 rounded-full border text-[11px] font-medium cursor-pointer ${
+                  selected
+                    ? 'bg-ios-primary text-ios-primary-fg border-ios-primary'
+                    : 'bg-ios-surface text-ios-secondary border-ios-sep hover:text-ios-ink'
+                }`}
+              >
+                {chip}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            maxLength={200}
+            value={pinNoteDraft}
+            onChange={(e) => setPinNoteDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handlePinSubmit();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                setPinOpen(false);
+              }
+            }}
+            placeholder="Catatan singkat (opsional)..."
+            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-ios-sep bg-ios-surface text-xs text-ios-ink placeholder:text-ios-secondary/70"
+          />
+          <button
+            type="button"
+            onClick={handlePinSubmit}
+            className="px-3 py-1.5 rounded-lg bg-ios-primary text-ios-primary-fg text-xs font-medium cursor-pointer shrink-0"
+          >
+            Simpan
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  const renderTaskActions = () =>
+    activeMission ? (
+      <div className="flex flex-wrap items-center gap-2 w-full">
+        {activeMission.successType === 'manual' && (
+          <button
+            type="button"
+            onClick={() => triggerTaskFinish('success')}
+            className="min-h-[38px] md:min-h-[34px] px-3.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 cursor-pointer utest-pressable"
+          >
+            Selesai
+          </button>
+        )}
+
+        {hasHint && (
+          <button
+            type="button"
+            onClick={() => {
+              if (!hintOpen) recordHintOpened('manual');
+              else {
+                setHintOpen(false);
+                setSpotlightHotspotId(null);
+              }
+            }}
+            className={`min-h-[38px] md:min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border cursor-pointer utest-pressable ${
+              hintOpen
+                ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-700'
+                : 'bg-ios-surface text-ios-ink border-ios-sep hover:bg-ios-fill'
+            }`}
+          >
+            <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
+            Petunjuk
+          </button>
+        )}
+
+        {config.demoAccount.enabled && (
+          <button
+            type="button"
+            onClick={() => setDemoOpen((v) => !v)}
+            className="min-h-[38px] md:min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill cursor-pointer utest-pressable"
+          >
+            <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+            {config.demoAccount.label || 'Akun Demo'}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            setPinOpen((prev) => {
+              const next = !prev;
+              if (next) setPinCapturedAtMs(Date.now());
+              return next;
+            });
+            setMobileSheetExpanded(true);
+          }}
+          title="Tandai momen membingungkan"
+          className={`min-h-[38px] md:min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border cursor-pointer utest-pressable ${
+            pinOpen
+              ? 'bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border-violet-300 dark:border-violet-700'
+              : 'bg-ios-surface text-ios-ink border-ios-sep hover:bg-ios-fill'
+          }`}
+        >
+          <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Tandai</span>
+          {pinCount > 0 && (
+            <span className="px-1.5 py-0.2 rounded-full bg-ios-primary text-ios-primary-fg text-[10px] font-semibold tabular-nums">
+              {pinCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (!skipConfirm) {
+              setSkipConfirm(true);
+              if (skipTimerRef.current !== null) window.clearTimeout(skipTimerRef.current);
+              skipTimerRef.current = window.setTimeout(() => {
+                setSkipConfirm(false);
+                skipTimerRef.current = null;
+              }, 3000);
+            } else {
+              setSkipConfirm(false);
+              triggerTaskFinish('give_up');
+            }
+          }}
+          className={`ml-auto min-h-[38px] md:min-h-[34px] px-2 text-xs cursor-pointer ${
+            skipConfirm
+              ? 'text-rose-600 dark:text-rose-400 font-semibold'
+              : 'text-ios-secondary hover:text-ios-ink'
+          }`}
+        >
+          {skipConfirm ? 'Yakin lewati?' : 'Lewati'}
+        </button>
+      </div>
+    ) : null;
+
+  const renderFeedbackBanners = () => (
+    <>
+      {successBanner && (
+        <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
+          <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>Task selesai!</span>
+        </div>
+      )}
+
+      {toastMsg && (
+        <div
+          role="alert"
+          className="bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-800/60 rounded-xl px-3.5 py-2.5 text-xs font-medium flex items-center gap-2"
+        >
+          <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{toastMsg}</span>
+        </div>
+      )}
+
+      {offPathVisible && lastValidScreenId && (
+        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
+          <span>Anda keluar dari jalur utama.</span>
+          <button
+            type="button"
+            onClick={() => {
+              setCurrentScreenId(lastValidScreenId);
+              setOffPathVisible(false);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 text-white text-[11px] font-medium cursor-pointer shrink-0 utest-pressable"
+          >
+            <CornerUpLeft className="w-3 h-3" aria-hidden="true" />
+            Kembali
+          </button>
+        </div>
+      )}
+
+      {livePulse && (
+        <div
+          className={`px-3 py-2 rounded-xl border text-xs font-medium flex items-center gap-1.5 ${
+            livePulse.tone === 'success'
+              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
+              : 'bg-ios-fill-secondary border-ios-sep text-ios-ink'
+          }`}
+        >
+          <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{livePulse.text}</span>
+        </div>
+      )}
+
+      {hintOpen && activeMission && (
+        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+          <span className="font-semibold">Petunjuk: </span>
+          {activeMission.hintText || 'Perhatikan tombol utama pada layar ini.'}
+        </div>
+      )}
+    </>
+  );
+
+  return (
+    <div className="min-h-dvh bg-ios-bg md:grid md:grid-cols-[minmax(380px,42%)_1fr] lg:grid-cols-[minmax(420px,40%)_1fr]">
+      {/* Left Pane — Maze-style Split-Screen Task Panel (Excluded from rrweb) */}
+      {activeMission && (
+        <aside
+          id="utest-proto-mission-bar"
+          aria-label="Panduan tugas prototype"
+          className={`${
+            taskStarted ? 'hidden md:flex' : 'flex min-h-dvh'
+          } flex-col bg-ios-surface border-r border-ios-sep md:h-dvh md:sticky md:top-0 shadow-xs md:shadow-[1px_0_24px_rgba(0,0,0,0.03)] z-30`}
+        >
+          {previewStrip}
+          {progressBar}
+
+          <div className="flex-1 overflow-y-auto px-6 md:px-10 lg:px-12 py-8 lg:py-10 space-y-5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 border border-ios-sep text-ios-secondary tabular-nums shrink-0">
+                  Task {missionIdx + 1}/{config.missions.length}
+                </span>
+                {taskStarted &&
+                  activeCfg &&
+                  activeCfg.showCheckpointsInBar &&
+                  activeCfg.checkpoints.length > 0 && (
+                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-ios-fill-secondary border border-ios-sep text-ios-secondary tabular-nums shrink-0">
+                      {reachedCheckpointCount}/{activeCfg.checkpoints.length} langkah
+                    </span>
+                  )}
+              </div>
+              {taskStarted && startScreenId && activeScreen && activeScreen.id !== startScreenId && (
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setScreenImgFailed(false);
-                    setScreenImgRetry((r) => r + 1);
+                  onClick={() => {
+                    setCurrentScreenId(startScreenId);
+                    setOverlayScreenId(null);
+                    setHistoryStack([]);
+                    setOffPathVisible(false);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 text-white text-xs font-medium cursor-pointer"
+                  title="Kembali ke Screen Awal"
+                  aria-label="Kembali ke Screen Awal"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-ios-sep text-[11px] text-ios-secondary hover:bg-ios-fill hover:text-ios-ink cursor-pointer utest-pressable shrink-0"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                  Muat Ulang
+                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                  Ulang layar
                 </button>
+              )}
+            </div>
+
+            <div className="space-y-4">
+              <h1 className="text-xl lg:text-2xl font-semibold text-ios-ink tracking-[-0.02em] leading-snug">
+                {activeMission.title}
+              </h1>
+
+              {renderContextBlock('desktop-ctx')}
+
+              <div className="text-[14.5px] lg:text-[15px] text-zinc-700 dark:text-zinc-300 leading-relaxed">
+                <RichProtoText text={activeMission.instruction} keyPrefix="desktop-instr" />
               </div>
-            ) : (
-              <img
-                src={
-                  screenImgRetry > 0
-                    ? `${activeScreen.imageUrl}${activeScreen.imageUrl.includes('?') ? '&' : '?'}r=${screenImgRetry}`
-                    : activeScreen.imageUrl
-                }
-                alt={activeScreen.name}
-                width={activeScreen.width}
-                height={activeScreen.height}
-                fetchPriority="high"
-                decoding="async"
-                draggable={false}
-                onError={() => {
-                  if (screenImgRetry < 1) {
-                    window.setTimeout(() => setScreenImgRetry((r) => r + 1), 800);
-                  } else {
-                    setScreenImgFailed(true);
-                  }
-                }}
-                className="w-full h-full object-fill block select-none"
-              />
+            </div>
+
+            {taskStarted && (
+              <div className="space-y-2.5 pt-1">
+                {renderFeedbackBanners()}
+                {renderDemoPanel()}
+                {renderPinPanel()}
+              </div>
             )}
 
-            {activeHotspots.map((hs) => {
-              const isSpotlit = spotlightHotspotId === hs.id;
-              const calloutBelow = hs.yPct < 22;
-              const spotLabel = (
-                activeMission?.hintText ||
-                hs.label ||
-                'Klik di sini'
-              ).slice(0, 90);
-              return (
-                <div
-                  key={hs.id}
-                  className="absolute"
-                  style={{
-                    left: `${hs.xPct}%`,
-                    top: `${hs.yPct}%`,
-                    width: `${hs.wPct}%`,
-                    height: `${hs.hPct}%`,
-                  }}
+            {!taskStarted && config.demoAccount.enabled && (
+              <div className="pt-1 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setDemoOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill cursor-pointer"
                 >
-                  <button
-                    type="button"
-                    aria-label={hs.label || 'Area interaktif'}
-                    onClick={(e) => handleHotspotClick(e, hs)}
-                    className={`w-full h-full cursor-pointer bg-transparent focus-visible:outline-2 focus-visible:outline-zinc-900 ${
-                      isSpotlit
-                        ? 'ring-4 ring-amber-400/80 bg-amber-300/20 rounded utest-ring-notice'
-                        : ''
-                    }`}
-                  />
-                  {isSpotlit && (
-                    <div
-                      className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 w-max max-w-[220px] ${
-                        calloutBelow
-                          ? 'top-[calc(100%+8px)] flex-col-reverse'
-                          : 'bottom-[calc(100%+8px)] flex-col'
-                      }`}
-                    >
-                      <span className="bg-zinc-900 text-white text-[11px] font-semibold leading-snug px-2.5 py-1 rounded-md shadow-md text-center">
-                        {spotLabel}
-                      </span>
-                      {calloutBelow ? (
-                        <ArrowUp
-                          className="w-4 h-4 text-amber-500 drop-shadow utest-nudge-down"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <ArrowDown
-                          className="w-4 h-4 text-amber-500 drop-shadow utest-nudge-up"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-
-            {missRipple && (
-              <span
-                key={missRipple.key}
-                aria-hidden="true"
-                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 border-zinc-900/40 utest-ripple-once"
-                style={{ left: `${missRipple.x}%`, top: `${missRipple.y}%` }}
-              />
+                  <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                  {config.demoAccount.label || 'Akun Demo'}
+                </button>
+                {renderDemoPanel()}
+              </div>
             )}
           </div>
 
-          {/* Overlay Screen Layer */}
-          {overlayScreen && (
+          <div className="sticky bottom-0 border-t border-ios-sep bg-ios-surface px-6 md:px-10 lg:px-12 py-4 shrink-0">
+            {!taskStarted ? (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleStartTask}
+                  className="w-full md:w-auto px-6 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-sm font-medium cursor-pointer utest-pressable"
+                >
+                  Mulai Task
+                </button>
+              </div>
+            ) : (
+              renderTaskActions()
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* Right Pane — Clean Unblocked Prototype Stage */}
+      <div
+        className={`${
+          !taskStarted ? 'hidden md:flex' : 'flex'
+        } relative min-h-dvh bg-zinc-100/80 dark:bg-zinc-900/50 utest-dot-grid flex-col items-center justify-center p-3 sm:p-6 lg:p-10 overflow-auto ${
+          !isDesktopFrame ? 'max-md:bg-white max-md:p-0' : ''
+        }`}
+      >
+        {activeScreen ? (
+          <div
+            id="utest-proto-stage"
+            ref={stageRef}
+            onClick={handleStageMissClick}
+            className={`relative bg-white border border-zinc-200 shadow-sm overflow-x-hidden ${
+              activeScreen.scrollDirection === 'vertical'
+                ? 'overflow-y-auto max-h-[88dvh]'
+                : 'overflow-y-hidden'
+            } ${
+              isDesktopFrame
+                ? 'w-full max-w-4xl rounded-lg'
+                : 'w-full max-w-[390px] rounded-2xl max-md:max-w-none max-md:rounded-none max-md:border-0 max-md:shadow-none max-md:min-h-dvh'
+            } ${transitionClass}`}
+            style={{
+              aspectRatio:
+                activeScreen.scrollDirection === 'vertical'
+                  ? undefined
+                  : `${activeScreen.width} / ${activeScreen.height}`,
+            }}
+          >
             <div
-              onClick={(e) => {
-                e.stopPropagation();
-                setOverlayScreenId(null);
-              }}
-              className={`absolute inset-0 z-20 bg-zinc-950/45 flex p-3 ${
-                overlayPos === 'bottom'
-                  ? 'items-end justify-center'
-                  : overlayPos === 'top_left'
-                    ? 'items-start justify-start'
-                    : 'items-center justify-center'
-              }`}
+              className="relative w-full"
+              style={{ aspectRatio: `${activeScreen.width} / ${activeScreen.height}` }}
             >
-              <div
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleStageMissClick(e);
-                }}
-                className="relative bg-white rounded-xl overflow-hidden shadow-lg max-w-full"
-                style={{
-                  width: `${Math.min(100, Math.round((overlayScreen.width / activeScreen.width) * 100))}%`,
-                  aspectRatio: `${overlayScreen.width} / ${overlayScreen.height}`,
-                }}
-              >
-                {overlayImgFailed ? (
-                  <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-zinc-50 text-zinc-600 p-4 text-center">
-                    <ShieldAlert className="w-5 h-5 text-amber-500" aria-hidden="true" />
-                    <p className="text-xs font-medium">Overlay gagal dimuat</p>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setOverlayImgFailed(false);
-                        setOverlayImgRetry((r) => r + 1);
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 text-white text-xs font-medium cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                      Muat Ulang
-                    </button>
-                  </div>
-                ) : (
-                  <img
-                    src={
-                      overlayImgRetry > 0
-                        ? `${overlayScreen.imageUrl}${overlayScreen.imageUrl.includes('?') ? '&' : '?'}r=${overlayImgRetry}`
-                        : overlayScreen.imageUrl
-                    }
-                    alt={overlayScreen.name}
-                    width={overlayScreen.width}
-                    height={overlayScreen.height}
-                    loading="lazy"
-                    decoding="async"
-                    draggable={false}
-                    onError={() => {
-                      if (overlayImgRetry < 1) {
-                        window.setTimeout(() => setOverlayImgRetry((r) => r + 1), 800);
-                      } else {
-                        setOverlayImgFailed(true);
-                      }
-                    }}
-                    className="w-full h-full object-fill block select-none"
-                  />
-                )}
-                {overlayHotspots.map((hs) => (
+              {screenImgFailed ? (
+                <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-zinc-50 text-zinc-600 p-4 text-center">
+                  <ShieldAlert className="w-6 h-6 text-amber-500" aria-hidden="true" />
+                  <p className="text-xs font-medium">Gambar screen gagal dimuat</p>
                   <button
-                    key={hs.id}
                     type="button"
-                    aria-label={hs.label || 'Area interaktif overlay'}
-                    onClick={(e) => handleHotspotClick(e, hs)}
-                    className="absolute cursor-pointer bg-transparent"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setScreenImgFailed(false);
+                      setScreenImgRetry((r) => r + 1);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 text-white text-xs font-medium cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    Muat Ulang
+                  </button>
+                </div>
+              ) : (
+                <img
+                  src={
+                    screenImgRetry > 0
+                      ? `${activeScreen.imageUrl}${activeScreen.imageUrl.includes('?') ? '&' : '?'}r=${screenImgRetry}`
+                      : activeScreen.imageUrl
+                  }
+                  alt={activeScreen.name}
+                  width={activeScreen.width}
+                  height={activeScreen.height}
+                  fetchPriority="high"
+                  decoding="async"
+                  draggable={false}
+                  onError={() => {
+                    if (screenImgRetry < 1) {
+                      window.setTimeout(() => setScreenImgRetry((r) => r + 1), 800);
+                    } else {
+                      setScreenImgFailed(true);
+                    }
+                  }}
+                  className="w-full h-full object-fill block select-none"
+                />
+              )}
+
+              {activeHotspots.map((hs) => {
+                const isSpotlit = taskStarted && spotlightHotspotId === hs.id;
+                const calloutBelow = hs.yPct < 22;
+                const spotLabel = (
+                  activeMission?.hintText ||
+                  hs.label ||
+                  'Klik di sini'
+                ).slice(0, 90);
+                return (
+                  <div
+                    key={hs.id}
+                    className="absolute"
                     style={{
                       left: `${hs.xPct}%`,
                       top: `${hs.yPct}%`,
                       width: `${hs.wPct}%`,
                       height: `${hs.hPct}%`,
                     }}
-                  />
-                ))}
+                  >
+                    <button
+                      type="button"
+                      tabIndex={taskStarted ? 0 : -1}
+                      aria-label={hs.label || 'Area interaktif'}
+                      onClick={(e) => handleHotspotClick(e, hs)}
+                      className={`w-full h-full cursor-pointer bg-transparent focus-visible:outline-2 focus-visible:outline-zinc-900 ${
+                        isSpotlit
+                          ? 'ring-4 ring-amber-400/80 bg-amber-300/20 rounded utest-ring-notice'
+                          : ''
+                      }`}
+                    />
+                    {isSpotlit && (
+                      <div
+                        className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 w-max max-w-[220px] ${
+                          calloutBelow
+                            ? 'top-[calc(100%+8px)] flex-col-reverse'
+                            : 'bottom-[calc(100%+8px)] flex-col'
+                        }`}
+                      >
+                        <span className="bg-zinc-900 text-white text-[11px] font-semibold leading-snug px-2.5 py-1 rounded-md shadow-md text-center">
+                          {spotLabel}
+                        </span>
+                        {calloutBelow ? (
+                          <ArrowUp
+                            className="w-4 h-4 text-amber-500 drop-shadow utest-nudge-down"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <ArrowDown
+                            className="w-4 h-4 text-amber-500 drop-shadow utest-nudge-up"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {missRipple && (
+                <span
+                  key={missRipple.key}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 border-zinc-900/40 utest-ripple-once"
+                  style={{ left: `${missRipple.x}%`, top: `${missRipple.y}%` }}
+                />
+              )}
+            </div>
+
+            {/* Overlay Screen Layer */}
+            {overlayScreen && (
+              <div
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOverlayScreenId(null);
+                }}
+                className={`absolute inset-0 z-20 bg-zinc-950/45 flex p-3 ${
+                  overlayPos === 'bottom'
+                    ? 'items-end justify-center'
+                    : overlayPos === 'top_left'
+                      ? 'items-start justify-start'
+                      : 'items-center justify-center'
+                }`}
+              >
+                <div
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleStageMissClick(e);
+                  }}
+                  className="relative bg-white rounded-xl overflow-hidden shadow-lg max-w-full"
+                  style={{
+                    width: `${Math.min(100, Math.round((overlayScreen.width / activeScreen.width) * 100))}%`,
+                    aspectRatio: `${overlayScreen.width} / ${overlayScreen.height}`,
+                  }}
+                >
+                  {overlayImgFailed ? (
+                    <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-zinc-50 text-zinc-600 p-4 text-center">
+                      <ShieldAlert className="w-5 h-5 text-amber-500" aria-hidden="true" />
+                      <p className="text-xs font-medium">Overlay gagal dimuat</p>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOverlayImgFailed(false);
+                          setOverlayImgRetry((r) => r + 1);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 text-white text-xs font-medium cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                        Muat Ulang
+                      </button>
+                    </div>
+                  ) : (
+                    <img
+                      src={
+                        overlayImgRetry > 0
+                          ? `${overlayScreen.imageUrl}${overlayScreen.imageUrl.includes('?') ? '&' : '?'}r=${overlayImgRetry}`
+                          : overlayScreen.imageUrl
+                      }
+                      alt={overlayScreen.name}
+                      width={overlayScreen.width}
+                      height={overlayScreen.height}
+                      loading="lazy"
+                      decoding="async"
+                      draggable={false}
+                      onError={() => {
+                        if (overlayImgRetry < 1) {
+                          window.setTimeout(() => setOverlayImgRetry((r) => r + 1), 800);
+                        } else {
+                          setOverlayImgFailed(true);
+                        }
+                      }}
+                      className="w-full h-full object-fill block select-none"
+                    />
+                  )}
+                  {overlayHotspots.map((hs) => (
+                    <button
+                      key={hs.id}
+                      type="button"
+                      tabIndex={taskStarted ? 0 : -1}
+                      aria-label={hs.label || 'Area interaktif overlay'}
+                      onClick={(e) => handleHotspotClick(e, hs)}
+                      className="absolute cursor-pointer bg-transparent"
+                      style={{
+                        left: `${hs.xPct}%`,
+                        top: `${hs.yPct}%`,
+                        width: `${hs.wPct}%`,
+                        height: `${hs.hPct}%`,
+                      }}
+                    />
+                  ))}
+                </div>
               </div>
+            )}
+          </div>
+        ) : (
+          <EmptyState
+            icon={ShieldAlert}
+            message="Prototype ini belum memiliki screen yang dapat ditampilkan."
+          />
+        )}
+
+        {/* Dimmed lock overlay on right pane during Maze-style briefing phase */}
+        {!taskStarted && activeMission && (
+          <div
+            aria-hidden="true"
+            className="hidden md:block absolute inset-0 bg-zinc-950/35 z-20 transition-opacity"
+          />
+        )}
+      </div>
+
+      {/* Mobile Compact Bottom/Top Sheet (only active on < 768px after task started) */}
+      {activeMission && taskStarted && (
+        <div
+          id="utest-proto-mission-bar-mobile"
+          onClick={(e) => e.stopPropagation()}
+          className={`md:hidden fixed left-0 right-0 z-40 bg-ios-surface/95 backdrop-blur-md border-ios-sep shadow-[var(--ios-shadow-sheet)] ${
+            mobileDock === 'top'
+              ? 'top-0 border-b rounded-b-2xl'
+              : 'bottom-0 border-t rounded-t-2xl'
+          }`}
+        >
+          {progressBar}
+
+          <div className="px-3 py-2 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobileSheetExpanded((v) => !v)}
+              className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+            >
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 tabular-nums shrink-0">
+                T{missionIdx + 1}/{config.missions.length}
+              </span>
+              <span className="text-xs font-medium text-ios-ink truncate">
+                {successBanner ? 'Task selesai!' : livePulse ? livePulse.text : compactInstr}
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
+              onClick={() => {
+                const next = mobileDock === 'bottom' ? 'top' : 'bottom';
+                setMobileDock(next);
+                sessionStorage.setItem(PROTO_MOBILE_DOCK_STORAGE_KEY, next);
+              }}
+              className="w-8 h-8 rounded-lg border border-ios-sep bg-ios-surface text-ios-secondary flex items-center justify-center cursor-pointer shrink-0"
+            >
+              {mobileDock === 'bottom' ? (
+                <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              aria-label={mobileSheetExpanded ? 'Ringkaskan tugas' : 'Lihat detail tugas'}
+              onClick={() => setMobileSheetExpanded((v) => !v)}
+              className="w-8 h-8 rounded-lg border border-ios-sep bg-ios-surface text-ios-secondary flex items-center justify-center cursor-pointer shrink-0"
+            >
+              {mobileSheetExpanded ? (
+                <ChevronDown className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <ChevronUp className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+
+          {mobileSheetExpanded && (
+            <div className="max-h-[55dvh] overflow-y-auto px-4 pb-4 pt-2 border-t border-ios-sep space-y-3">
+              {previewStrip}
+              <div className="text-sm font-semibold text-ios-ink">{activeMission.title}</div>
+              {renderContextBlock('mobile-ctx')}
+              <div className="text-xs text-zinc-700 dark:text-zinc-300 leading-relaxed">
+                <RichProtoText text={activeMission.instruction} keyPrefix="mobile-instr" />
+              </div>
+              {renderFeedbackBanners()}
+              {renderDemoPanel()}
+              {renderPinPanel()}
+              <div className="pt-1 border-t border-ios-sep">{renderTaskActions()}</div>
             </div>
           )}
         </div>
-      ) : (
-        <EmptyState
-          icon={ShieldAlert}
-          message="Prototype ini belum memiliki screen yang dapat ditampilkan."
-        />
       )}
-
-      {/* Magnetic Edge-Dock Guide */}
-      {edgeDockPreview && (
-        <div
-          aria-hidden="true"
-          className={`hidden sm:block fixed top-[18vh] bottom-[18vh] w-1.5 rounded-full bg-emerald-500 shadow-[0_0_16px_rgba(16,185,129,0.5)] pointer-events-none z-30 transition-opacity duration-150 ${
-            edgeDockPreview === 'left' ? 'left-1.5' : 'right-1.5'
-          }`}
-        />
-      )}
-
-      {/* Floating Mission Bar (Excluded from rrweb) */}
-      {activeMission && (() => {
-        const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 640;
-        const effectiveMode: FloatingDisplayMode =
-          isMobileViewport && displayMode === 'edge-tab' ? 'pill' : displayMode;
-        const activeEdge = edgeTab?.edge ?? 'right';
-        const nearTop = isMobileViewport
-          ? effectiveMode === 'pill' && mobileCompactY !== null
-            ? mobileCompactY < window.innerHeight / 2
-            : mobileDock === 'top'
-          : effectiveMode === 'edge-tab' && edgeTab
-            ? edgeTab.ry < 0.5
-            : dragPos
-              ? dragPos.y + (prevSizeRef.current?.height ?? 160) / 2 < window.innerHeight / 2
-              : corner === 'top-left' || corner === 'top-right';
-
-        const hasHint =
-          activeMission.hintText.trim() !== '' || Boolean(activeCfg?.visualHintEnabled);
-        const compactInstr =
-          formatCompactInstruction(activeMission.instruction) || activeMission.title;
-        const nextCorner = getNextDockCorner(corner);
-        const { label: nextCornerLabel, Icon: NextCornerIcon } = getProtoCornerMeta(nextCorner);
-        const preferredEdge: SideTabEdge = corner.endsWith('left') ? 'left' : 'right';
-
-        const desktopPosClass =
-          effectiveMode === 'edge-tab'
-            ? activeEdge === 'left'
-              ? 'sm:left-0 sm:right-auto sm:bottom-auto'
-              : 'sm:right-0 sm:left-auto sm:bottom-auto'
-            : dragPos
-              ? 'sm:right-auto sm:bottom-auto'
-              : corner === 'bottom-right'
-                ? 'sm:bottom-5 sm:right-5 sm:left-auto sm:top-auto'
-                : corner === 'bottom-left'
-                  ? 'sm:bottom-5 sm:left-5 sm:right-auto sm:top-auto'
-                  : corner === 'top-left'
-                    ? 'sm:top-5 sm:left-5 sm:right-auto sm:bottom-auto'
-                    : 'sm:top-5 sm:right-5 sm:left-auto sm:bottom-auto';
-
-        const mobilePosClass =
-          effectiveMode === 'pill'
-            ? `max-sm:left-3 max-sm:right-3 max-sm:w-[calc(100vw-24px)] ${
-                mobileCompactY === null
-                  ? mobileDock === 'top'
-                    ? 'max-sm:top-3 max-sm:bottom-auto'
-                    : 'max-sm:bottom-3 max-sm:top-auto'
-                  : 'max-sm:bottom-auto'
-              }`
-            : `max-sm:left-0 max-sm:right-0 ${
-                mobileDock === 'top'
-                  ? 'max-sm:top-0 max-sm:bottom-auto'
-                  : 'max-sm:bottom-0 max-sm:top-auto'
-              }`;
-
-        const edgeTopPx =
-          typeof window !== 'undefined'
-            ? Math.round(
-                FLOATING_MARGIN +
-                  (edgeTab?.ry ?? 0.45) *
-                    Math.max(0, window.innerHeight - 130 - FLOATING_MARGIN * 2),
-              )
-            : 240;
-
-        const asideStyle: React.CSSProperties | undefined = isMobileViewport
-          ? effectiveMode === 'pill' && mobileCompactY !== null
-            ? { top: mobileCompactY, bottom: 'auto' }
-            : undefined
-          : effectiveMode === 'edge-tab'
-            ? { top: edgeTopPx, bottom: 'auto' }
-            : dragPos
-              ? { left: dragPos.x, top: dragPos.y }
-              : undefined;
-
-        const toastBanner = toastMsg ? (
-          <div
-            role="alert"
-            className={`${
-              nearTop ? 'mt-2' : 'mb-2'
-            } mx-3 sm:mx-0 bg-rose-50 text-rose-800 border border-rose-200 rounded-lg px-3 py-2 text-xs font-medium shadow-sm flex items-center gap-2`}
-          >
-            <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-            <span>{toastMsg}</span>
-          </div>
-        ) : null;
-
-        return (
-          <aside
-            ref={asideRef}
-            id="utest-proto-mission-bar"
-            aria-label="Panduan tugas prototype"
-            onClick={(e) => e.stopPropagation()}
-            style={asideStyle}
-            className={`fixed z-40 ${
-              isDragging
-                ? 'transition-none will-change-transform'
-                : isSnapping
-                  ? 'transition-[left,top] duration-200 ease-out motion-reduce:transition-none'
-                  : ''
-            } ${
-              effectiveMode === 'edge-tab'
-                ? `sm:w-auto ${desktopPosClass}`
-                : effectiveMode === 'pill'
-                  ? `sm:w-auto sm:max-w-[440px] ${desktopPosClass} ${mobilePosClass}`
-                  : `sm:w-[350px] ${desktopPosClass} ${mobilePosClass}`
-            }`}
-          >
-            {!nearTop && toastBanner}
-            {!nearTop && coachmarkVisible && !toastMsg && effectiveMode === 'card' && (
-              <button
-                type="button"
-                onClick={() => setCoachmarkVisible(false)}
-                className="mb-2 mx-3 sm:mx-0 w-[calc(100%-24px)] sm:w-full bg-ios-primary text-ios-primary-fg text-[11px] font-medium px-3 py-1.5 rounded-xl shadow-[var(--ios-shadow-sheet)] flex items-center justify-between gap-2 cursor-pointer utest-pressable"
-              >
-                <span>Geser atau sematkan ke tepi jika menutupi layar</span>
-                <span aria-hidden="true" className="opacity-70">×</span>
-              </button>
-            )}
-
-            {effectiveMode === 'edge-tab' ? (
-              <div
-                onPointerDown={(e) => startFloatingDrag(e, { isCompact: true, isEdgeTab: true })}
-                className={`bg-ios-surface/95 backdrop-blur-md text-ios-ink border shadow-[var(--ios-shadow-sheet)] w-[42px] py-2.5 px-1.5 flex flex-col items-center gap-2 touch-none select-none transition-transform duration-150 ${
-                  activeEdge === 'left'
-                    ? 'border-l-0 rounded-r-2xl hover:translate-x-1'
-                    : 'border-r-0 rounded-l-2xl hover:-translate-x-1'
-                } ${isDragging ? 'cursor-grabbing border-ios-sep-strong shadow-2xl' : 'cursor-grab border-ios-sep'}`}
-              >
-                <GripVertical className="w-3 h-3 text-ios-secondary shrink-0" aria-hidden="true" />
-                <button
-                  type="button"
-                  title={activeMission.title}
-                  aria-label="Buka panel tugas"
-                  onClick={() => {
-                    if (suppressCompactClickRef.current) {
-                      suppressCompactClickRef.current = false;
-                      return;
-                    }
-                    captureMorphOrigin();
-                    lastManualMoveAtRef.current = Date.now();
-                    setDisplayMode('card');
-                  }}
-                  className="flex flex-col items-center gap-1.5 w-full cursor-pointer"
-                >
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 ring-4 ring-emerald-500/20" />
-                  <span className="text-[10.5px] font-bold tabular-nums text-ios-ink">
-                    T{missionIdx + 1}/{config.missions.length}
-                  </span>
-                  {pinCount > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full bg-violet-600 text-white text-[9.5px] font-bold tabular-nums">
-                      {pinCount}
-                    </span>
-                  )}
-                  {activeEdge === 'left' ? (
-                    <ChevronRight className="w-3.5 h-3.5 text-ios-secondary" />
-                  ) : (
-                    <ChevronLeft className="w-3.5 h-3.5 text-ios-secondary" />
-                  )}
-                </button>
-              </div>
-            ) : effectiveMode === 'pill' ? (
-              <div
-                onPointerDown={(e) => startFloatingDrag(e, { isCompact: true, isEdgeTab: false })}
-                className={`bg-ios-surface/95 backdrop-blur-md text-ios-ink border rounded-full pl-2.5 pr-1.5 py-1.5 flex items-center gap-1.5 min-h-[40px] touch-none select-none ${
-                  isDragging
-                    ? 'cursor-grabbing border-ios-sep-strong shadow-2xl'
-                    : 'cursor-grab border-ios-sep shadow-[var(--ios-shadow-sheet)]'
-                }`}
-              >
-                <GripVertical className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
-                <button
-                  type="button"
-                  title={compactInstr}
-                  onClick={() => {
-                    if (suppressCompactClickRef.current) {
-                      suppressCompactClickRef.current = false;
-                      return;
-                    }
-                    captureMorphOrigin();
-                    lastManualMoveAtRef.current = Date.now();
-                    setDisplayMode('card');
-                  }}
-                  className="flex items-center gap-1.5 min-w-0 flex-1 min-h-[28px] text-left cursor-inherit"
-                >
-                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-ios-primary text-ios-primary-fg tabular-nums shrink-0">
-                    Task {missionIdx + 1}/{config.missions.length}
-                  </span>
-                  {livePulse ? (
-                    <span className="text-[11.5px] font-semibold text-emerald-600 dark:text-emerald-400 truncate">
-                      {livePulse.text}
-                    </span>
-                  ) : (
-                    <span className="text-xs font-medium text-ios-ink truncate">
-                      {compactInstr}
-                    </span>
-                  )}
-                </button>
-                <div data-compact-action className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    title="Tandai kendala di momen ini"
-                    aria-label="Tandai kendala"
-                    onClick={() => {
-                      captureMorphOrigin();
-                      setDisplayMode('card');
-                      setPinOpen(true);
-                      setPinCapturedAtMs(Date.now());
-                    }}
-                    className="w-9 h-9 sm:w-7 sm:h-7 rounded-full border border-ios-sep bg-ios-surface text-ios-secondary hover:bg-ios-fill hover:text-ios-ink flex items-center justify-center cursor-pointer utest-pressable"
-                  >
-                    <Pin className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                  {hasHint && (
-                    <button
-                      type="button"
-                      title="Petunjuk"
-                      aria-label="Buka petunjuk"
-                      onClick={() => {
-                        captureMorphOrigin();
-                        setDisplayMode('card');
-                        if (!hintOpen) recordHintOpened('manual');
-                      }}
-                      className={`w-9 h-9 sm:w-7 sm:h-7 rounded-full border flex items-center justify-center cursor-pointer transition-colors utest-pressable ${
-                        hintOpen
-                          ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200'
-                          : 'bg-ios-surface border-ios-sep text-ios-secondary hover:bg-ios-fill hover:text-ios-ink'
-                      }`}
-                    >
-                      <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    title="Sematkan ke tepi layar"
-                    aria-label="Sematkan ke tepi layar"
-                    onClick={() => {
-                      captureMorphOrigin();
-                      const nextTab: PersistedEdgeTabState = {
-                        edge: preferredEdge,
-                        ry: edgeTab?.ry ?? 0.45,
-                      };
-                      setEdgeTab(nextTab);
-                      sessionStorage.setItem(PROTO_EDGE_TAB_STORAGE_KEY, JSON.stringify(nextTab));
-                      lastManualMoveAtRef.current = Date.now();
-                      setDisplayMode('edge-tab');
-                    }}
-                    className="hidden sm:flex w-7 h-7 rounded-full border border-ios-sep bg-ios-surface text-ios-secondary hover:bg-ios-fill hover:text-ios-ink items-center justify-center cursor-pointer utest-pressable"
-                  >
-                    {preferredEdge === 'left' ? (
-                      <PanelLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                    ) : (
-                      <PanelRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    title={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
-                    aria-label={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
-                    onClick={() => {
-                      const next = mobileDock === 'bottom' ? 'top' : 'bottom';
-                      setMobileDock(next);
-                      setMobileCompactY(null);
-                      sessionStorage.setItem(PROTO_MOBILE_DOCK_STORAGE_KEY, next);
-                    }}
-                    className="sm:hidden w-9 h-9 rounded-full border border-ios-sep bg-ios-surface text-ios-secondary hover:bg-ios-fill hover:text-ios-ink flex items-center justify-center cursor-pointer utest-pressable"
-                  >
-                    {mobileDock === 'bottom' ? (
-                      <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
-                    ) : (
-                      <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    title="Buka detail tugas"
-                    aria-label="Buka detail tugas"
-                    onClick={() => {
-                      captureMorphOrigin();
-                      lastManualMoveAtRef.current = Date.now();
-                      setDisplayMode('card');
-                    }}
-                    className="w-9 h-9 sm:w-7 sm:h-7 rounded-full border border-ios-sep bg-ios-surface text-ios-secondary hover:bg-ios-fill hover:text-ios-ink flex items-center justify-center cursor-pointer utest-pressable"
-                  >
-                    {nearTop ? (
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronUp className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div
-                className={`bg-ios-surface/95 backdrop-blur-md text-ios-ink border overflow-hidden max-sm:max-h-[40dvh] max-sm:overflow-y-auto ${
-                  mobileDock === 'top'
-                    ? 'max-sm:rounded-b-[20px] max-sm:border-t-0'
-                    : 'max-sm:rounded-t-[20px] max-sm:border-b-0'
-                } sm:rounded-[20px] ${
-                  isDragging
-                    ? 'border-ios-sep-strong shadow-2xl'
-                    : 'border-ios-sep shadow-[var(--ios-shadow-sheet)]'
-                }`}
-              >
-                {config.isPreview && (
-                  <div className="bg-violet-50 dark:bg-violet-950/50 border-b border-violet-200 dark:border-violet-800/60 px-3 py-1.5 flex items-center justify-between text-[11px] font-semibold text-violet-700 dark:text-violet-300">
-                    <span>MODE PREVIEW</span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => initMission(missionIdx, config)}
-                        className="inline-flex items-center gap-1 hover:underline cursor-pointer"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        Ulang
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => window.close()}
-                        className="hover:underline cursor-pointer"
-                      >
-                        Tutup
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div className="h-[3px] bg-ios-fill">
-                  <div
-                    className="h-full bg-ios-primary transition-[width] duration-200"
-                    style={{
-                      width: `${((missionIdx + 1) / Math.max(1, config.missions.length)) * 100}%`,
-                    }}
-                  />
-                </div>
-
-                <div
-                  title="Geser panel (klik 2x untuk reset posisi)"
-                  onPointerDown={(e) => startFloatingDrag(e, { isCompact: false })}
-                  onDoubleClick={(e) => {
-                    if ((e.target as HTMLElement).closest('button')) return;
-                    if (window.innerWidth < 640) return;
-                    setCorner('bottom-right');
-                    setDragPos(null);
-                    persistedNormPosRef.current = null;
-                    sessionStorage.setItem(PROTO_DOCK_STORAGE_KEY, 'bottom-right');
-                    sessionStorage.removeItem(PROTO_POS_STORAGE_KEY);
-                  }}
-                  className={`px-3 py-2.5 border-b border-ios-sep flex items-center justify-between gap-2 touch-none select-none ${
-                    isDragging ? 'cursor-grabbing' : 'cursor-grab'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <GripVertical className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
-                    <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-md bg-ios-primary text-ios-primary-fg tabular-nums shrink-0">
-                      Task {missionIdx + 1}/{config.missions.length}
-                    </span>
-                    {activeCfg && activeCfg.showCheckpointsInBar && activeCfg.checkpoints.length > 0 && (
-                      <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-ios-fill border border-ios-sep text-ios-secondary tabular-nums shrink-0">
-                        {reachedCheckpointCount}/{activeCfg.checkpoints.length} langkah
-                      </span>
-                    )}
-                    <span className="text-xs font-semibold text-ios-ink truncate">
-                      {activeMission.title}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {startScreenId && activeScreen && activeScreen.id !== startScreenId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCurrentScreenId(startScreenId);
-                          setOverlayScreenId(null);
-                          setHistoryStack([]);
-                          setOffPathVisible(false);
-                        }}
-                        title="Kembali ke Screen Awal"
-                        aria-label="Kembali ke Screen Awal"
-                        className="min-w-[36px] min-h-[36px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center rounded-lg border border-ios-sep text-ios-secondary hover:bg-ios-fill hover:text-ios-ink cursor-pointer utest-pressable"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCoachmarkVisible(false);
-                        captureMorphOrigin();
-                        lastManualMoveAtRef.current = Date.now();
-                        const next = getNextDockCorner(corner);
-                        setCorner(next);
-                        setDragPos(null);
-                        persistedNormPosRef.current = null;
-                        sessionStorage.setItem(PROTO_DOCK_STORAGE_KEY, next);
-                        sessionStorage.removeItem(PROTO_POS_STORAGE_KEY);
-                      }}
-                      title={nextCornerLabel}
-                      aria-label={nextCornerLabel}
-                      className="hidden sm:inline-flex min-w-[28px] min-h-[28px] items-center justify-center rounded-lg border border-ios-sep text-ios-secondary hover:bg-ios-fill hover:text-ios-ink cursor-pointer utest-pressable"
-                    >
-                      <NextCornerIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCoachmarkVisible(false);
-                        captureMorphOrigin();
-                        const viewportH = window.innerHeight;
-                        const curTop = asideRef.current?.getBoundingClientRect().top ?? viewportH * 0.45;
-                        const ry = Math.min(1, Math.max(0, curTop / Math.max(1, viewportH - 120)));
-                        const nextTab: PersistedEdgeTabState = { edge: preferredEdge, ry };
-                        setEdgeTab(nextTab);
-                        sessionStorage.setItem(PROTO_EDGE_TAB_STORAGE_KEY, JSON.stringify(nextTab));
-                        lastManualMoveAtRef.current = Date.now();
-                        setPinOpen(false);
-                        setDisplayMode('edge-tab');
-                      }}
-                      title="Sematkan ke tepi layar"
-                      aria-label="Sematkan ke tepi layar"
-                      className="hidden sm:inline-flex min-w-[28px] min-h-[28px] items-center justify-center rounded-lg border border-ios-sep text-ios-secondary hover:bg-ios-fill hover:text-ios-ink cursor-pointer utest-pressable"
-                    >
-                      {preferredEdge === 'left' ? (
-                        <PanelLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                      ) : (
-                        <PanelRight className="w-3.5 h-3.5" aria-hidden="true" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCoachmarkVisible(false);
-                        const next = mobileDock === 'bottom' ? 'top' : 'bottom';
-                        setMobileDock(next);
-                        setMobileCompactY(null);
-                        sessionStorage.setItem(PROTO_MOBILE_DOCK_STORAGE_KEY, next);
-                      }}
-                      title={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
-                      aria-label={mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'}
-                      className="sm:hidden min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg border border-ios-sep text-ios-secondary hover:bg-ios-fill hover:text-ios-ink cursor-pointer utest-pressable"
-                    >
-                      {mobileDock === 'bottom' ? (
-                        <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
-                      ) : (
-                        <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCoachmarkVisible(false);
-                        captureMorphOrigin();
-                        lastManualMoveAtRef.current = Date.now();
-                        setPinOpen(false);
-                        setDisplayMode('pill');
-                      }}
-                      title="Ringkaskan"
-                      aria-label="Ringkaskan panel"
-                      className="min-w-[36px] min-h-[36px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center rounded-lg border border-ios-sep text-ios-secondary hover:bg-ios-fill hover:text-ios-ink cursor-pointer utest-pressable"
-                    >
-                      <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Konteks Awal (Default Terbuka) */}
-                {activeMission.contextText.trim() !== '' && (
-                  <div className="bg-[#F8FAFC] dark:bg-zinc-900/70 border-b border-ios-sep border-l-[3px] border-l-zinc-400 dark:border-l-zinc-500 px-3 py-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-ios-secondary">
-                        Konteks Awal
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setCtxOpen((v) => !v)}
-                        className="inline-flex items-center gap-0.5 text-[11px] text-ios-secondary hover:text-ios-ink cursor-pointer"
-                      >
-                        {ctxOpen ? (
-                          <>
-                            Tutup <ChevronUp className="w-3 h-3" />
-                          </>
-                        ) : (
-                          <>
-                            Buka <ChevronDown className="w-3 h-3" />
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    {ctxOpen && (
-                      <div className="mt-1 text-xs text-ios-secondary leading-relaxed">
-                        <RichProtoText text={activeMission.contextText} keyPrefix="proto-ctx" />
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="p-3 space-y-2.5">
-                  {successBanner ? (
-                    <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
-                      <Check className="w-4 h-4 shrink-0" />
-                      <span>Task selesai!</span>
-                    </div>
-                  ) : (
-                    <div className="text-[13px] font-medium text-ios-ink leading-snug">
-                      <RichProtoText text={activeMission.instruction} keyPrefix="proto-instr" />
-                    </div>
-                  )}
-
-                  {offPathVisible && lastValidScreenId && (
-                    <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
-                      <span>Anda keluar dari jalur utama.</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCurrentScreenId(lastValidScreenId);
-                          setOffPathVisible(false);
-                        }}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-ios-primary text-ios-primary-fg text-[11px] font-medium cursor-pointer shrink-0 utest-pressable"
-                      >
-                        <CornerUpLeft className="w-3 h-3" />
-                        Kembali
-                      </button>
-                    </div>
-                  )}
-
-                  {livePulse && (
-                    <div
-                      className={`px-2.5 py-1.5 rounded-xl border text-[11.5px] font-medium flex items-center gap-1.5 ${
-                        livePulse.tone === 'success'
-                          ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-ios-fill-secondary border-ios-sep text-ios-ink'
-                      }`}
-                    >
-                      <Check className="w-3.5 h-3.5 shrink-0" />
-                      <span>{livePulse.text}</span>
-                    </div>
-                  )}
-
-                  {pinOpen && (
-                    <div className="bg-ios-fill-secondary border border-ios-sep rounded-xl p-2.5 space-y-2">
-                      <div className="flex items-center justify-between gap-2 text-[11.5px] font-semibold text-ios-ink">
-                        <span>Tandai kendala di momen ini</span>
-                        <button
-                          type="button"
-                          aria-label="Tutup penanda"
-                          onClick={() => setPinOpen(false)}
-                          className="text-ios-secondary hover:text-ios-ink cursor-pointer p-0.5"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {PARTICIPANT_PIN_CHIPS.map((chip) => {
-                          const selected = pinChip === chip;
-                          return (
-                            <button
-                              key={chip}
-                              type="button"
-                              onClick={() => {
-                                if (selected && !pinNoteDraft.trim()) {
-                                  handlePinSubmit();
-                                  return;
-                                }
-                                setPinChip(selected ? '' : chip);
-                              }}
-                              className={`px-2.5 py-1 rounded-full border text-[11px] font-medium cursor-pointer ${
-                                selected
-                                  ? 'bg-ios-primary text-ios-primary-fg border-ios-primary'
-                                  : 'bg-ios-surface text-ios-secondary border-ios-sep hover:text-ios-ink'
-                              }`}
-                            >
-                              {chip}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="text"
-                          maxLength={200}
-                          value={pinNoteDraft}
-                          onChange={(e) => setPinNoteDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handlePinSubmit();
-                            } else if (e.key === 'Escape') {
-                              e.preventDefault();
-                              setPinOpen(false);
-                            }
-                          }}
-                          placeholder="Catatan singkat (opsional)..."
-                          className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border border-ios-sep bg-ios-surface text-xs text-ios-ink placeholder:text-ios-secondary/70"
-                        />
-                        <button
-                          type="button"
-                          onClick={handlePinSubmit}
-                          className="px-2.5 py-1 rounded-lg bg-ios-primary text-ios-primary-fg text-xs font-medium cursor-pointer shrink-0"
-                        >
-                          Simpan
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {activeMission.successType === 'manual' && (
-                      <button
-                        type="button"
-                        onClick={() => triggerTaskFinish('success')}
-                        className="min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-xl text-xs font-medium bg-ios-primary text-ios-primary-fg hover:bg-ios-primary-hover cursor-pointer utest-pressable"
-                      >
-                        Selesai
-                      </button>
-                    )}
-
-                    {hasHint && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!hintOpen) recordHintOpened('manual');
-                          else {
-                            setHintOpen(false);
-                            setSpotlightHotspotId(null);
-                          }
-                        }}
-                        className={`min-h-[38px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium border cursor-pointer utest-pressable ${
-                          hintOpen
-                            ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-700'
-                            : 'bg-ios-surface text-ios-ink border-ios-sep hover:bg-ios-fill'
-                        }`}
-                      >
-                        <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
-                        Petunjuk
-                      </button>
-                    )}
-
-                    {config.demoAccount.enabled && (
-                      <button
-                        type="button"
-                        onClick={() => setDemoOpen((v) => !v)}
-                        className="min-h-[38px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill cursor-pointer utest-pressable"
-                      >
-                        <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-                        {config.demoAccount.label || 'Akun Demo'}
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPinOpen((prev) => {
-                          const next = !prev;
-                          if (next) setPinCapturedAtMs(Date.now());
-                          return next;
-                        });
-                      }}
-                      title="Tandai momen membingungkan"
-                      className={`min-h-[38px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium border cursor-pointer utest-pressable ${
-                        pinOpen
-                          ? 'bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border-violet-300 dark:border-violet-700'
-                          : 'bg-ios-surface text-ios-ink border-ios-sep hover:bg-ios-fill'
-                      }`}
-                    >
-                      <Pin className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Tandai</span>
-                      {pinCount > 0 && (
-                        <span className="px-1.5 py-0.2 rounded-full bg-ios-primary text-ios-primary-fg text-[10px] font-semibold tabular-nums">
-                          {pinCount}
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!skipConfirm) {
-                          setSkipConfirm(true);
-                          if (skipTimerRef.current !== null) window.clearTimeout(skipTimerRef.current);
-                          skipTimerRef.current = window.setTimeout(() => {
-                            setSkipConfirm(false);
-                            skipTimerRef.current = null;
-                          }, 3000);
-                        } else {
-                          setSkipConfirm(false);
-                          triggerTaskFinish('give_up');
-                        }
-                      }}
-                      className={`ml-auto min-h-[38px] sm:min-h-0 px-1.5 text-xs cursor-pointer ${
-                        skipConfirm
-                          ? 'text-rose-600 dark:text-rose-400 font-semibold'
-                          : 'text-ios-secondary hover:text-ios-ink'
-                      }`}
-                    >
-                      {skipConfirm ? 'Yakin lewati?' : 'Lewati'}
-                    </button>
-                  </div>
-
-                  {hintOpen && (
-                    <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
-                      {activeMission.hintText || 'Perhatikan tombol utama pada layar ini.'}
-                    </div>
-                  )}
-
-                  {demoOpen && config.demoAccount.enabled && (
-                    <div className="bg-ios-fill-secondary border border-ios-sep rounded-xl px-3 py-2 text-xs space-y-1.5">
-                      {config.demoAccount.note && (
-                        <div className="text-[11px] text-ios-secondary">{config.demoAccount.note}</div>
-                      )}
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-ios-secondary">Email</span>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await navigator.clipboard?.writeText(config.demoAccount.email);
-                            setCopiedDemoField('email');
-                            window.setTimeout(() => setCopiedDemoField(null), 1500);
-                          }}
-                          className={`px-2 py-0.5 rounded-lg border font-mono text-[11px] cursor-pointer ${
-                            copiedDemoField === 'email'
-                              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-ios-surface border-ios-sep text-ios-ink hover:bg-ios-fill'
-                          }`}
-                        >
-                          {copiedDemoField === 'email' ? '✓ Tersalin' : config.demoAccount.email}
-                        </button>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-ios-secondary">Password</span>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await navigator.clipboard?.writeText(config.demoAccount.password);
-                            setCopiedDemoField('pass');
-                            window.setTimeout(() => setCopiedDemoField(null), 1500);
-                          }}
-                          className={`px-2 py-0.5 rounded-lg border font-mono text-[11px] cursor-pointer ${
-                            copiedDemoField === 'pass'
-                              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-ios-surface border-ios-sep text-ios-ink hover:bg-ios-fill'
-                          }`}
-                        >
-                          {copiedDemoField === 'pass' ? '✓ Tersalin' : config.demoAccount.password}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {nearTop && toastBanner}
-            {nearTop && coachmarkVisible && !toastMsg && effectiveMode === 'card' && (
-              <button
-                type="button"
-                onClick={() => setCoachmarkVisible(false)}
-                className="mt-2 mx-3 sm:mx-0 w-[calc(100%-24px)] sm:w-full bg-ios-primary text-ios-primary-fg text-[11px] font-medium px-3 py-1.5 rounded-xl shadow-[var(--ios-shadow-sheet)] flex items-center justify-between gap-2 cursor-pointer utest-pressable"
-              >
-                <span>Geser atau sematkan ke tepi jika menutupi layar</span>
-                <span aria-hidden="true" className="opacity-70">×</span>
-              </button>
-            )}
-          </aside>
-        );
-      })()}
 
       {activeMission && (
         <PrototypePostTaskModal

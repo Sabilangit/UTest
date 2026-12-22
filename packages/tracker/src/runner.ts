@@ -1128,6 +1128,7 @@ async function fetchWithRetry(
     guardrail,
     {
       getActiveMissionId: () => activeMission.id,
+      getRailOffsetPx: () => ui.getRailOffsetPx(),
       onValidClick: ({ target, isWrong, isRage, isDead }) => {
         if (stateLocked || !mState.briefingStarted) return;
         mState.clickCount += 1;

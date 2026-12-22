@@ -17,9 +17,11 @@ export class SpotlightOverlay {
   private hideTimer: number | null = null;
   private rafId: number | null = null;
   private boundClick: ((e: MouseEvent) => void) | null = null;
+  private getMinLeft: () => number;
 
-  constructor(shadow: ShadowRoot) {
+  constructor(shadow: ShadowRoot, getMinLeft?: () => number) {
     this.shadow = shadow;
+    this.getMinLeft = getMinLeft ?? (() => 0);
     this.box = document.createElement('div');
     this.box.className = 'spotlight-box is-hidden';
 
@@ -146,9 +148,10 @@ export class SpotlightOverlay {
       }
 
       const vw = window.innerWidth;
+      const minLeft = Math.max(12, this.getMinLeft() + 12);
       const calloutW = Math.min(240, this.callout.getBoundingClientRect().width || 180);
       const desiredLeft = Math.max(
-        12,
+        minLeft,
         Math.min(vw - calloutW - 12, boxLeft + boxWidth / 2 - calloutW / 2),
       );
       const calloutRelLeft = Math.round(desiredLeft - boxLeft);

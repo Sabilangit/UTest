@@ -21,6 +21,7 @@ export const ICONS = {
   x: svg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', 12),
   panelLeft: svg('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>', 12),
   panelRight: svg('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>', 12),
+  floatCard: svg('<rect width="18" height="18" x="3" y="3" rx="2"/><rect width="7" height="6" x="11" y="12" rx="1"/>', 12),
   dodge: svg('<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>', 11),
   copy: svg('<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>', 11),
   check: svg('<path d="M20 6 9 17l-5-5"/>', 12),

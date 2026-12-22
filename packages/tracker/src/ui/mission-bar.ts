@@ -68,6 +68,10 @@ const POS_STORAGE_KEY = '__utest_panel_pos';
 const MOBILE_DOCK_STORAGE_KEY = '__utest_mobile_dock';
 const EDGE_TAB_STORAGE_KEY = '__utest_edge_tab';
 const COACHMARK_STORAGE_KEY = '__utest_coachmark_seen';
+const LAYOUT_STORAGE_KEY = '__utest_layout_mode';
+const SPLIT_MIN_VIEWPORT_PX = 1180;
+
+type BarLayoutPref = 'split' | 'floating';
 
 function getCornerLabelAndIcon(corner: DockCorner): { label: string; icon: string } {
   switch (corner) {
@@ -95,6 +99,14 @@ export class MissionBarUI {
   private mission: RunnerMission | null = null;
   private totalMissions = 1;
   private dockCorner: DockCorner = 'bottom-right';
+  private layoutPref: BarLayoutPref = 'split';
+  private appliedRailOffsetPx = 0;
+  private savedHtmlStyles: {
+    marginLeft: [string, string];
+    width: [string, string];
+    maxWidth: [string, string];
+  } | null = null;
+  private lastSplitEligible = false;
   private mobileDock: MobileDockEdge = 'top';
   private mobileCompactY: number | null = null;
   private displayMode: FloatingDisplayMode = 'card';
@@ -168,6 +180,9 @@ export class MissionBarUI {
     this.callbacks = callbacks;
 
     this.dockCorner = parseDockCorner(sessionStorage.getItem(DOCK_STORAGE_KEY));
+    this.layoutPref =
+      sessionStorage.getItem(LAYOUT_STORAGE_KEY) === 'floating' ? 'floating' : 'split';
+    this.lastSplitEligible = this.isSplitEligible();
     this.mobileDock = parseMobileDockEdge(sessionStorage.getItem(MOBILE_DOCK_STORAGE_KEY));
     this.persistedNormPos = parsePersistedPosition(sessionStorage.getItem(POS_STORAGE_KEY));
     this.edgeTab = parseEdgeTabState(sessionStorage.getItem(EDGE_TAB_STORAGE_KEY));
@@ -176,7 +191,7 @@ export class MissionBarUI {
     this.host.id = 'utest-root';
     this.shadow = this.host.attachShadow({ mode: 'open' });
     this.injectStyles();
-    this.spotlight = new SpotlightOverlay(this.shadow);
+    this.spotlight = new SpotlightOverlay(this.shadow, () => this.getRailOffsetPx());
     this.topLayer = new TopLayerHostManager(this.host);
     this.topLayer.mount();
 
@@ -198,6 +213,7 @@ export class MissionBarUI {
       getPanelRect: () => this.getWrapRectBox(),
       isEligible: () =>
         window.innerWidth >= 640 &&
+        !this.isSplitActive() &&
         !this.isDragging &&
         this.displayMode !== 'edge-tab' &&
         !this.modalVisible &&
@@ -246,6 +262,7 @@ export class MissionBarUI {
         return;
       }
       if (this.modalVisible || this.briefingPending || this.successFeedbackVisible) return;
+      if (this.isSplitActive()) return;
       ev.preventDefault();
       this.dismissCoachmark(false);
       this.displayMode = this.displayMode === 'card' ? 'pill' : 'card';
@@ -255,6 +272,18 @@ export class MissionBarUI {
 
     this.boundWindowResize = () => {
       const isMobile = window.innerWidth < 640;
+      const splitEligible = this.isSplitEligible();
+      if (splitEligible !== this.lastSplitEligible) {
+        this.lastSplitEligible = splitEligible;
+        this.syncPageOffset();
+        this.render();
+        return;
+      }
+      if (this.isSplitActive()) {
+        this.syncPageOffset();
+        this.applyDynamicStyles(this.getProgressPct(), null, null, null);
+        return;
+      }
       if (isMobile !== this.lastIsMobile) {
         this.lastIsMobile = isMobile;
         if (isMobile && this.displayMode === 'edge-tab') {
@@ -1392,6 +1421,141 @@ export class MissionBarUI {
       .modal-actions { margin-top: 14px; display: flex; justify-content: flex-end; }
       .footer-left { display: flex; gap: 6px; align-items: center; }
 
+      .split-scroll { display: contents; }
+      .split-task-title { display: none; }
+      .mobile-grab-handle { display: none; }
+      .footer-dock { padding: 0 12px 12px; flex-shrink: 0; }
+      .footer-dock .footer { margin-top: 0; }
+      .footer-dock .briefing-footer { justify-content: flex-end; gap: 10px; }
+      .btn-detach {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 26px;
+        padding: 0 8px;
+        border-radius: 7px;
+        border: 1px solid var(--ut-divider);
+        background: var(--ut-btn-bg);
+        color: var(--ut-muted);
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      .btn-detach:hover { background: var(--ut-btn-hover); color: var(--ut-ink); }
+
+      @media (max-width: 1179px) {
+        .split-toggle-btn { display: none !important; }
+      }
+
+      @media (min-width: 1180px) {
+        .wrap.split-side,
+        .wrap.split-side.bottom-right,
+        .wrap.split-side.bottom-left,
+        .wrap.split-side.top-left,
+        .wrap.split-side.top-right {
+          left: 0 !important;
+          top: 0 !important;
+          bottom: 0 !important;
+          right: auto !important;
+          width: var(--ut-rail-w, 340px) !important;
+          max-width: var(--ut-rail-w, 340px) !important;
+          height: 100dvh !important;
+        }
+        .wrap.split-side .card {
+          display: flex;
+          flex-direction: column;
+          height: 100%;
+          border: none;
+          border-right: 1px solid var(--ut-divider);
+          border-radius: 0;
+          background: var(--ut-bg-solid);
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
+          box-shadow: 1px 0 24px rgba(0, 0, 0, 0.04);
+        }
+        .wrap.split-side .header {
+          padding: 14px 20px 8px;
+          border-bottom: none;
+          cursor: default;
+        }
+        .wrap.split-side .header .drag-grip,
+        .wrap.split-side .header .title,
+        .wrap.split-side .header .dock-toggle,
+        .wrap.split-side .header .edge-tab-btn-desktop,
+        .wrap.split-side .header #utest-min-btn {
+          display: none !important;
+        }
+        .wrap.split-side .split-scroll {
+          display: block;
+          flex: 1 1 auto;
+          overflow-y: auto;
+          overscroll-behavior: contain;
+          padding: 8px 24px 24px;
+        }
+        .wrap.split-side .split-task-title {
+          display: block;
+          font-size: 20px;
+          font-weight: 600;
+          letter-spacing: -0.02em;
+          line-height: 1.3;
+          color: var(--ut-ink);
+          margin: 0 0 14px;
+        }
+        .wrap.split-side .ctx-box {
+          margin: 0 0 14px;
+          border: 1px solid var(--ut-divider);
+          border-left: 3px solid var(--ut-ctx-accent);
+          border-radius: 0 8px 8px 0;
+          padding: 10px 12px;
+        }
+        .wrap.split-side .body {
+          padding: 0;
+        }
+        .wrap.split-side .instruction {
+          font-size: 14.5px;
+          line-height: 1.6;
+          font-weight: 400;
+          color: var(--ut-muted);
+        }
+        .wrap.split-side .toast {
+          margin: 0 24px 12px;
+          box-shadow: none;
+          flex-shrink: 0;
+        }
+        .wrap.split-side .footer-dock {
+          padding: 14px 24px;
+          border-top: 1px solid var(--ut-divider);
+          background: var(--ut-bg-solid);
+        }
+        .wrap.split-side .footer-dock .btn-primary,
+        .wrap.split-side .footer-dock .btn-secondary {
+          min-height: 34px;
+          padding: 6px 12px;
+        }
+        .wrap.split-side .footer-dock .briefing-footer {
+          justify-content: space-between;
+        }
+        .wrap.split-side .footer-dock .briefing-footer .btn-primary {
+          padding: 8px 18px;
+          font-size: 13px;
+        }
+        .wrap.split-side .success-flash {
+          flex: 1 1 auto;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 16px;
+        }
+        .wrap.split-side .single-done {
+          flex: 1 1 auto;
+          display: flex;
+          flex-direction: column;
+          justify-content: center;
+          padding: 24px;
+        }
+      }
+
       @media (min-width: 640px) {
         .mobile-dock-toggle { display: none !important; }
       }
@@ -1427,14 +1591,41 @@ export class MissionBarUI {
           box-shadow: 0 6px 20px rgba(0,0,0,0.10);
         }
         .card {
-          max-height: 40dvh;
+          display: flex;
+          flex-direction: column;
+          max-height: 36dvh;
+          overflow: hidden;
+        }
+        .card.is-briefing {
+          max-height: 76dvh;
+        }
+        .mobile-grab-handle {
+          display: block;
+          width: 36px;
+          height: 4px;
+          border-radius: 999px;
+          background: var(--ut-divider);
+          margin: 6px auto 2px;
+          flex-shrink: 0;
+        }
+        .wrap.mobile-top .mobile-grab-handle {
+          order: 99;
+          margin: 2px auto 6px;
+        }
+        .split-scroll {
+          display: block;
+          flex: 1 1 auto;
           overflow-y: auto;
           overscroll-behavior: contain;
         }
-        .header { padding: 7px 10px; }
+        .header { padding: 7px 10px; flex-shrink: 0; }
         .ctx-box { padding: 6px 10px; }
         .body { padding: 8px 10px; }
-        .footer { margin-top: 8px; }
+        .footer-dock {
+          padding: 7px 10px;
+          border-top: 1px solid var(--ut-divider);
+          background: var(--ut-bg-solid);
+        }
         .dock-toggle { display: none !important; }
         .wrap.minimized {
           left: 12px !important;
@@ -1467,6 +1658,86 @@ export class MissionBarUI {
       style.textContent = css;
       this.shadow.appendChild(style);
     }
+  }
+
+  private isSplitEligible(): boolean {
+    return typeof window !== 'undefined' && window.innerWidth >= SPLIT_MIN_VIEWPORT_PX;
+  }
+
+  private isSplitActive(): boolean {
+    return this.layoutPref === 'split' && this.isSplitEligible();
+  }
+
+  private getSplitRailWidthPx(): number {
+    return Math.round(Math.min(380, Math.max(300, window.innerWidth * 0.26)));
+  }
+
+  getRailOffsetPx(): number {
+    return this.isSplitActive() ? this.getSplitRailWidthPx() : 0;
+  }
+
+  private syncPageOffset() {
+    if (typeof document === 'undefined') return;
+    const targetPx = this.isSplitActive() && this.mission ? this.getSplitRailWidthPx() : 0;
+    if (targetPx === this.appliedRailOffsetPx) return;
+    const root = document.documentElement;
+    if (targetPx > 0) {
+      if (!this.savedHtmlStyles) {
+        this.savedHtmlStyles = {
+          marginLeft: [
+            root.style.getPropertyValue('margin-left'),
+            root.style.getPropertyPriority('margin-left'),
+          ],
+          width: [root.style.getPropertyValue('width'), root.style.getPropertyPriority('width')],
+          maxWidth: [
+            root.style.getPropertyValue('max-width'),
+            root.style.getPropertyPriority('max-width'),
+          ],
+        };
+      }
+      root.style.setProperty('margin-left', `${targetPx}px`, 'important');
+      root.style.setProperty('width', `calc(100% - ${targetPx}px)`, 'important');
+      root.style.setProperty('max-width', `calc(100% - ${targetPx}px)`, 'important');
+      this.appliedRailOffsetPx = targetPx;
+    } else {
+      this.restorePageOffset();
+    }
+  }
+
+  private restorePageOffset() {
+    if (typeof document === 'undefined' || this.appliedRailOffsetPx === 0) return;
+    const root = document.documentElement;
+    if (this.savedHtmlStyles) {
+      const restore = (prop: string, [val, prio]: [string, string]) => {
+        if (val) root.style.setProperty(prop, val, prio);
+        else root.style.removeProperty(prop);
+      };
+      restore('margin-left', this.savedHtmlStyles.marginLeft);
+      restore('width', this.savedHtmlStyles.width);
+      restore('max-width', this.savedHtmlStyles.maxWidth);
+      this.savedHtmlStyles = null;
+    } else {
+      root.style.removeProperty('margin-left');
+      root.style.removeProperty('width');
+      root.style.removeProperty('max-width');
+    }
+    this.appliedRailOffsetPx = 0;
+  }
+
+  private toggleSplitLayout() {
+    this.dismissCoachmark(false);
+    this.layoutPref = this.layoutPref === 'split' ? 'floating' : 'split';
+    try {
+      sessionStorage.setItem(LAYOUT_STORAGE_KEY, this.layoutPref);
+    } catch {
+      // ignore storage quota
+    }
+    this.displayMode = 'card';
+    this.lastManualMoveAt = Date.now();
+    this.syncPageOffset();
+    this.render();
+    this.adaptiveTheme.refresh(this.getWrapRectBox());
+    this.autoDodge.checkTargets(250);
   }
 
   private getContextOpen(missionId: string): boolean {
@@ -1522,7 +1793,8 @@ export class MissionBarUI {
     }
     this.spotlight.hide();
     this.autoDodge.resetMemory();
-    if (!sessionStorage.getItem(COACHMARK_STORAGE_KEY)) {
+    this.syncPageOffset();
+    if (!this.isSplitActive() && !sessionStorage.getItem(COACHMARK_STORAGE_KEY)) {
       this.coachmarkVisible = true;
       try {
         sessionStorage.setItem(COACHMARK_STORAGE_KEY, '1');
@@ -1757,11 +2029,11 @@ export class MissionBarUI {
   }
 
   private captureWrapRect(): RectBox | null {
-    return this.getWrapRectBox();
+    return this.isSplitActive() ? null : this.getWrapRectBox();
   }
 
   private animateMorphFromCapture(fromRect: RectBox | null) {
-    if (!fromRect) return;
+    if (!fromRect || this.isSplitActive()) return;
     const wrap = this.shadow.querySelector<HTMLElement>('.wrap');
     if (!wrap || typeof wrap.animate !== 'function') return;
 
@@ -1835,6 +2107,14 @@ export class MissionBarUI {
   ) {
     if (!this.dynamicSheet) return;
     const rules: string[] = [`.progress-fill { width: ${progressPct}%; }`];
+    if (this.isSplitActive()) {
+      const railW = this.getSplitRailWidthPx();
+      rules.push(
+        `@media (min-width: ${SPLIT_MIN_VIEWPORT_PX}px) { .wrap.split-side { --ut-rail-w: ${railW}px; width: ${railW}px; } }`,
+      );
+      this.dynamicSheet.replaceSync(rules.join(' '));
+      return;
+    }
     if (dragPos) {
       rules.push(
         `@media (min-width: 640px) { .wrap.dragged { left: ${dragPos.x}px; top: ${dragPos.y}px; right: auto; bottom: auto; } }`,
@@ -1947,6 +2227,7 @@ export class MissionBarUI {
       this.livePulseTimer = null;
     }
     this.setDragTransform(null, null);
+    this.restorePageOffset();
     if (this.boundWindowResize) {
       nativeRemoveListener(window, 'resize', this.boundWindowResize);
       this.boundWindowResize = null;
@@ -2071,7 +2352,13 @@ export class MissionBarUI {
     existing.forEach((el) => el.remove());
     this.spotlight.ensureMounted();
 
-    if (!this.mission) return;
+    if (!this.mission) {
+      this.syncPageOffset();
+      return;
+    }
+
+    const splitActive = this.isSplitActive();
+    this.syncPageOffset();
 
     if (this.modalVisible) {
       const backdrop = document.createElement('div');
@@ -2171,23 +2458,30 @@ export class MissionBarUI {
 
     const wrap = document.createElement('div');
     const isMobile = window.innerWidth < 640;
-    const effectiveMode: FloatingDisplayMode =
-      isMobile && this.displayMode === 'edge-tab' ? 'pill' : this.displayMode;
+    const effectiveMode: FloatingDisplayMode = splitActive
+      ? 'card'
+      : isMobile && this.displayMode === 'edge-tab'
+        ? 'pill'
+        : this.displayMode;
     const isDragged =
-      !isMobile && effectiveMode !== 'edge-tab' && Boolean(this.dragPos || this.persistedNormPos);
+      !splitActive &&
+      !isMobile &&
+      effectiveMode !== 'edge-tab' &&
+      Boolean(this.dragPos || this.persistedNormPos);
     const mobileCustomClass =
-      isMobile && effectiveMode === 'pill' && this.mobileCompactY !== null
+      !splitActive && isMobile && effectiveMode === 'pill' && this.mobileCompactY !== null
         ? 'mobile-compact-custom'
         : '';
     const edgeClass =
-      effectiveMode === 'edge-tab'
+      !splitActive && effectiveMode === 'edge-tab'
         ? `edge-tab-mode edge-${this.edgeTab?.edge ?? 'right'}`
         : '';
-    const themeClass = this.surfaceTone === 'dark' ? 'theme-dark' : '';
-    const ghostClass = this.ghosted ? 'is-ghosted' : '';
+    const splitClass = splitActive ? 'split-side' : '';
+    const themeClass = !splitActive && this.surfaceTone === 'dark' ? 'theme-dark' : '';
+    const ghostClass = !splitActive && this.ghosted ? 'is-ghosted' : '';
     wrap.className = `wrap ${this.dockCorner} mobile-${this.mobileDock} ${
       effectiveMode === 'pill' ? 'minimized' : ''
-    } ${edgeClass} ${isDragged ? 'dragged' : ''} ${mobileCustomClass} ${themeClass} ${ghostClass}`
+    } ${edgeClass} ${splitClass} ${isDragged ? 'dragged' : ''} ${mobileCustomClass} ${themeClass} ${ghostClass}`
       .replace(/\s+/g, ' ')
       .trim();
 
@@ -2210,6 +2504,12 @@ export class MissionBarUI {
       const nextRect = wrap.getBoundingClientRect();
       const nextSize: FloatingRect = { width: nextRect.width, height: nextRect.height };
       const viewport = { width: window.innerWidth, height: window.innerHeight };
+
+      if (splitActive) {
+        this.applyDynamicStyles(progressPct, null, null, null);
+        this.lastWrapSize = nextSize;
+        return;
+      }
 
       if (!isMobile) {
         if (mode === 'edge-tab') {
@@ -2350,6 +2650,7 @@ export class MissionBarUI {
               ? `<button type="button" class="compact-icon-btn ${this.hintOpen ? 'hint-active' : ''}" id="utest-compact-hint-btn" title="Petunjuk" aria-label="Buka petunjuk">${ICONS.lightbulb}</button>`
               : ''
           }
+          <button type="button" class="compact-icon-btn split-toggle-btn" id="utest-compact-split-btn" title="Sematkan ke split-screen kiri" aria-label="Sematkan ke split-screen kiri">${ICONS.panelLeft}</button>
           <button type="button" class="compact-icon-btn edge-tab-btn-desktop" id="utest-compact-edge-btn" title="Sematkan ke tepi layar" aria-label="Sematkan ke tepi layar">${
             this.dockCorner.endsWith('left') ? ICONS.panelLeft : ICONS.panelRight
           }</button>
@@ -2395,6 +2696,10 @@ export class MissionBarUI {
         this.pinCapturedAtMs = Date.now();
         this.render();
         this.animateMorphFromCapture(fromRect);
+      });
+
+      compactBar.querySelector('#utest-compact-split-btn')?.addEventListener('click', () => {
+        this.toggleSplitLayout();
       });
 
       compactBar.querySelector('#utest-compact-edge-btn')?.addEventListener('click', () => {
@@ -2446,7 +2751,9 @@ export class MissionBarUI {
     }
 
     const card = document.createElement('div');
-    card.className = `card ${this.shakeActive ? 'shake' : ''}`;
+    card.className = `card ${this.shakeActive ? 'shake' : ''} ${
+      this.briefingPending ? 'is-briefing' : ''
+    }`.trim();
 
     if (this.successFeedbackVisible) {
       card.innerHTML = `<div class="success-flash">${ICONS.check} Task Selesai!</div>`;
@@ -2496,6 +2803,7 @@ export class MissionBarUI {
     const preferredEdge: SideTabEdge = this.dockCorner.endsWith('left') ? 'left' : 'right';
 
     card.innerHTML = `
+      <div class="mobile-grab-handle" aria-hidden="true"></div>
       <div class="progress-track" aria-hidden="true"><div class="progress-fill"></div></div>
       ${
         this.isPreview
@@ -2519,7 +2827,9 @@ export class MissionBarUI {
             }`
           : ''
       }
-      <div class="header" id="utest-drag-handle" title="Geser panel (klik 2x untuk reset posisi)">
+      <div class="header" id="utest-drag-handle" title="${
+        splitActive ? 'Panel tugas tersemat di kiri' : 'Geser panel (klik 2x untuk reset posisi)'
+      }">
         <div class="header-left">
           <span class="drag-grip" aria-hidden="true">${ICONS.gripVertical}</span>
           <span class="badge">Task ${m.orderIndex}/${this.totalMissions}</span>
@@ -2536,6 +2846,11 @@ export class MissionBarUI {
               ? `<button type="button" class="icon-btn" id="utest-demo-btn" title="Akun Demo" aria-label="Akun Demo">${ICONS.key}</button>`
               : ''
           }
+          ${
+            splitActive
+              ? `<button type="button" class="btn-detach split-toggle-btn" id="utest-split-toggle-btn" title="Lepas ke panel mengambang" aria-label="Lepas ke panel mengambang">${ICONS.floatCard} Mengambang</button>`
+              : `<button type="button" class="icon-btn split-toggle-btn" id="utest-split-toggle-btn" title="Sematkan ke split-screen kiri" aria-label="Sematkan ke split-screen kiri">${ICONS.panelLeft}</button>`
+          }
           <button type="button" class="icon-btn dock-toggle" id="utest-dock-btn" title="${nextCornerUi.label}" aria-label="${nextCornerUi.label}">${nextCornerUi.icon}</button>
           <button type="button" class="icon-btn edge-tab-btn-desktop" id="utest-edge-btn" title="Sematkan ke tepi layar" aria-label="Sematkan ke tepi layar">${
             preferredEdge === 'left' ? ICONS.panelLeft : ICONS.panelRight
@@ -2549,6 +2864,8 @@ export class MissionBarUI {
         </div>
       </div>
 
+      <div class="split-scroll">
+        <div class="split-task-title">${this.escapeHtml(m.title)}</div>
       ${
         hasCtx
           ? `
@@ -2570,12 +2887,7 @@ export class MissionBarUI {
 
         ${
           this.briefingPending
-            ? `
-          <div class="footer">
-            <span class="briefing-note">Baca skenario dulu, lalu mulai.</span>
-            <button type="button" class="btn-primary" id="utest-start-briefing">Mulai Task</button>
-          </div>
-        `
+            ? ''
             : `
           ${
             cfg.checkpoints.length > 0 && cfg.showCheckpointsInBar
@@ -2689,6 +3001,21 @@ export class MissionBarUI {
               : ''
           }
 
+        `
+        }
+      </div>
+      </div>
+
+      <div class="footer-dock">
+        ${
+          this.briefingPending
+            ? `
+          <div class="footer briefing-footer">
+            <span class="briefing-note">Baca skenario dulu, lalu mulai.</span>
+            <button type="button" class="btn-primary" id="utest-start-briefing">Mulai Task</button>
+          </div>
+        `
+            : `
           <div class="footer">
             <div class="footer-left">
               ${
@@ -2716,7 +3043,7 @@ export class MissionBarUI {
 
     const toastBelow = this.isPanelNearTop();
     const coachmarkEl =
-      this.coachmarkVisible && !this.toastMessage && !this.briefingPending
+      !splitActive && this.coachmarkVisible && !this.toastMessage && !this.briefingPending
         ? document.createElement('button')
         : null;
     if (coachmarkEl) {
@@ -2727,13 +3054,23 @@ export class MissionBarUI {
       coachmarkEl.addEventListener('click', () => this.dismissCoachmark(true));
     }
 
-    if (toastEl && !toastBelow) wrap.appendChild(toastEl);
-    if (coachmarkEl && !toastBelow) wrap.appendChild(coachmarkEl);
-    wrap.appendChild(card);
-    if (toastEl && toastBelow) wrap.appendChild(toastEl);
-    if (coachmarkEl && toastBelow) wrap.appendChild(coachmarkEl);
+    if (splitActive && toastEl) {
+      const footerDock = card.querySelector('.footer-dock');
+      card.insertBefore(toastEl, footerDock);
+      wrap.appendChild(card);
+    } else {
+      if (toastEl && !toastBelow) wrap.appendChild(toastEl);
+      if (coachmarkEl && !toastBelow) wrap.appendChild(coachmarkEl);
+      wrap.appendChild(card);
+      if (toastEl && toastBelow) wrap.appendChild(toastEl);
+      if (coachmarkEl && toastBelow) wrap.appendChild(coachmarkEl);
+    }
     this.shadow.appendChild(wrap);
     syncWrapPositionAfterMount('card');
+
+    card.querySelector('#utest-split-toggle-btn')?.addEventListener('click', () => {
+      this.toggleSplitLayout();
+    });
 
     card.querySelector('#utest-exit-preview')?.addEventListener('click', () => {
       this.callbacks.onExitPreview();
@@ -2958,7 +3295,7 @@ export class MissionBarUI {
     });
 
     const dragHandle = card.querySelector<HTMLElement>('#utest-drag-handle');
-    if (dragHandle) {
+    if (dragHandle && !splitActive) {
       dragHandle.addEventListener('dblclick', (ev) => {
         if ((ev.target as HTMLElement).closest('.header-actions button')) return;
         if (window.innerWidth < 640) return;

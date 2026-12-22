@@ -8,6 +8,7 @@ const INTERACTIVE_SELECTOR =
 
 export interface ClickStatsCallbacks {
   getActiveMissionId: () => string | null;
+  getRailOffsetPx?: () => number;
   onValidClick: (info: {
     target: Element;
     selector: string;
@@ -53,7 +54,8 @@ export class ClickTracker {
   }
 
   private getViewportBucket(): 'desktop' | 'tablet' | 'mobile' {
-    const w = window.innerWidth;
+    const railOffset = this.callbacks.getRailOffsetPx?.() ?? 0;
+    const w = Math.max(1, window.innerWidth - railOffset);
     if (w <= 767) return 'mobile';
     if (w <= 1023) return 'tablet';
     return 'desktop';
@@ -120,9 +122,11 @@ export class ClickTracker {
 
     if (!this.enabled) return;
 
-    const docW = Math.max(document.documentElement.scrollWidth, window.innerWidth, 1);
+    const railOffset = this.callbacks.getRailOffsetPx?.() ?? 0;
+    const effectiveVw = Math.max(1, window.innerWidth - railOffset);
+    const docW = Math.max(document.documentElement.scrollWidth, effectiveVw, 1);
     const docH = Math.max(document.documentElement.scrollHeight, window.innerHeight, 1);
-    const pageX = Math.round(e.pageX);
+    const pageX = Math.max(0, Math.round(e.pageX - railOffset));
     const pageY = Math.round(e.pageY);
     const xPct = Math.min(100, Math.max(0, Math.round((pageX / docW) * 10000) / 100));
     const yPct = Math.min(100, Math.max(0, Math.round((pageY / docH) * 10000) / 100));
