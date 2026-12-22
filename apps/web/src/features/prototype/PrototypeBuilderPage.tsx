@@ -202,10 +202,11 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
     }
   }, [studyQuery.data, studyDirty, missionDirty, questionsDirty, selectedMissionId]);
 
-  const refreshPrototype = () => {
-    queryClient.invalidateQueries({ queryKey: ['prototype-data', studyId] });
-    queryClient.invalidateQueries({ queryKey: ['study', studyId] });
-  };
+  const refreshPrototype = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['prototype-data', studyId] }),
+      queryClient.invalidateQueries({ queryKey: ['study', studyId] }),
+    ]);
 
   const saveStudyMutation = useMutation({
     mutationFn: (draft: StudyDetail) =>

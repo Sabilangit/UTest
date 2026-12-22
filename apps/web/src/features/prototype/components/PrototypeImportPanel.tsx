@@ -30,7 +30,7 @@ interface PrototypeImportPanelProps {
   studyId: string;
   existingTaskCount?: number;
   lastDiagnostics?: FigmaImportDiagnostic[];
-  onImported: () => void;
+  onImported: () => void | Promise<unknown>;
 }
 
 interface OfflineSyncBundle {
@@ -149,6 +149,27 @@ export function PrototypeImportPanel({
   const { toast } = useToast();
   const [tab, setTab] = useState<'plugin' | 'rest' | 'manual'>('plugin');
   const [importDiagnostics, setImportDiagnostics] = useState<FigmaImportDiagnostic[] | null>(null);
+  const [clearingDiagnostics, setClearingDiagnostics] = useState(false);
+
+  const handleClearDiagnostics = async () => {
+    setClearingDiagnostics(true);
+    try {
+      await apiFetch(`/api/studies/${studyId}/prototype/config`, {
+        method: 'PATCH',
+        body: JSON.stringify({ lastImportDiagnostics: [] }),
+      });
+      setImportDiagnostics(null);
+      await onImported();
+      toast('Notifikasi diagnostik dibersihkan');
+    } catch (err) {
+      toast(
+        err instanceof ApiError ? err.message : 'Gagal membersihkan notifikasi diagnostik',
+        'error',
+      );
+    } finally {
+      setClearingDiagnostics(false);
+    }
+  };
 
   // Plugin sync state
   const [syncToken, setSyncToken] = useState('');
@@ -1391,7 +1412,11 @@ export function PrototypeImportPanel({
         </p>
       )}
 
-      <FigmaDiagnosticsBox diagnostics={importDiagnostics ?? lastDiagnostics} />
+      <FigmaDiagnosticsBox
+        diagnostics={importDiagnostics ?? lastDiagnostics}
+        onClear={() => void handleClearDiagnostics()}
+        clearing={clearingDiagnostics}
+      />
     </div>
   );
 }
