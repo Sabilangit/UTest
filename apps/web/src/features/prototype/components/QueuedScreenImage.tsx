@@ -105,11 +105,12 @@ export function QueuedScreenImage({ src, alt, className = '' }: QueuedScreenImag
     };
   }, [inView, src, retryCount, manualTick]);
 
+  const retrySep = src.includes('?') ? '&' : '?';
   const effectiveSrc =
     manualTick > 0
-      ? `${src}?r=${manualTick}`
+      ? `${src}${retrySep}r=${manualTick}`
       : retryCount > 0
-        ? `${src}?r=${retryCount}`
+        ? `${src}${retrySep}r=${retryCount}`
         : src;
 
   const handleLoad = () => {

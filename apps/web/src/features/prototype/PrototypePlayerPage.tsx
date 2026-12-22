@@ -254,6 +254,7 @@ export function PrototypePlayerPage() {
   const [missionIdx, setMissionIdx] = useState(0);
   const [currentScreenId, setCurrentScreenId] = useState<string | null>(null);
   const [overlayScreenId, setOverlayScreenId] = useState<string | null>(null);
+  const [overlayPos, setOverlayPos] = useState<'center' | 'bottom' | 'top_left'>('center');
   const [historyStack, setHistoryStack] = useState<string[]>([]);
   const [transitionClass, setTransitionClass] = useState('');
 
@@ -298,7 +299,9 @@ export function PrototypePlayerPage() {
   const [singlePreviewDone, setSinglePreviewDone] = useState(false);
   const [missRipple, setMissRipple] = useState<{ x: number; y: number; key: number } | null>(null);
   const [screenImgRetry, setScreenImgRetry] = useState(0);
+  const [screenImgFailed, setScreenImgFailed] = useState(false);
   const [overlayImgRetry, setOverlayImgRetry] = useState(0);
+  const [overlayImgFailed, setOverlayImgFailed] = useState(false);
   const [skipConfirm, setSkipConfirm] = useState(false);
   const [copiedDemoField, setCopiedDemoField] = useState<'email' | 'pass' | null>(null);
   const [coachmarkVisible, setCoachmarkVisible] = useState(false);
@@ -606,10 +609,12 @@ export function PrototypePlayerPage() {
 
   useEffect(() => {
     setScreenImgRetry(0);
+    setScreenImgFailed(false);
   }, [currentScreenId]);
 
   useEffect(() => {
     setOverlayImgRetry(0);
+    setOverlayImgFailed(false);
   }, [overlayScreenId]);
 
   useEffect(() => {
@@ -660,26 +665,42 @@ export function PrototypePlayerPage() {
 
     const durationMs = Math.max(0, Date.now() - missionStartMsRef.current);
     if (!config.isPreview) {
-      await apiFetch('/api/public/sessions/mission-state', {
-        method: 'POST',
-        body: JSON.stringify({
-          sessionToken: config.sessionToken,
-          missionId: activeMission.id,
-          status,
-          durationMs,
-          clickCount: clickCountRef.current,
-          wrongClickCount: wrongClickCountRef.current,
-          offPathCount: offPathCountRef.current,
-          rageClickCount: rageClickCountRef.current,
-          deadClickCount: deadClickCountRef.current,
-          usedHint: usedHintRef.current,
-          hintSource: hintSourceRef.current,
-          hintUsedAtMs: hintUsedAtRef.current,
-          seqScore: seq,
-          feedbackText: feedback,
-          feedbackTags: tags,
-        }),
-      }).catch(() => {});
+      let saved = false;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await apiFetch('/api/public/sessions/mission-state', {
+            method: 'POST',
+            body: JSON.stringify({
+              sessionToken: config.sessionToken,
+              missionId: activeMission.id,
+              status,
+              durationMs,
+              clickCount: clickCountRef.current,
+              wrongClickCount: wrongClickCountRef.current,
+              offPathCount: offPathCountRef.current,
+              rageClickCount: rageClickCountRef.current,
+              deadClickCount: deadClickCountRef.current,
+              usedHint: usedHintRef.current,
+              hintSource: hintSourceRef.current,
+              hintUsedAtMs: hintUsedAtRef.current,
+              seqScore: seq,
+              feedbackText: feedback,
+              feedbackTags: tags,
+            }),
+          });
+          saved = true;
+          break;
+        } catch {
+          if (attempt < 2) {
+            await new Promise((resolve) => window.setTimeout(resolve, 600 * (attempt + 1)));
+          }
+        }
+      }
+      if (!saved) {
+        setSubmittingState(false);
+        showToast('Gagal menyimpan hasil task. Periksa koneksi lalu coba kirim lagi.');
+        return;
+      }
     }
 
     setSubmittingState(false);
@@ -1348,6 +1369,7 @@ export function PrototypePlayerPage() {
     if (hs.actionType === 'navigate' && hs.targetScreenId) {
       navigateToScreen(hs.targetScreenId, hs.transitionType);
     } else if (hs.actionType === 'overlay' && hs.targetScreenId && screensById.has(hs.targetScreenId)) {
+      setOverlayPos(hs.overlayPosition || 'center');
       setOverlayScreenId(hs.targetScreenId);
       if (
         activeMission.successType === 'screen_reached' &&
@@ -1362,6 +1384,12 @@ export function PrototypePlayerPage() {
         const prevId = historyStack[historyStack.length - 1];
         setHistoryStack((st) => st.slice(0, -1));
         setCurrentScreenId(prevId);
+        if (
+          activeMission.successType === 'screen_reached' &&
+          activeMission.successValue === prevId
+        ) {
+          triggerTaskFinish('success');
+        }
       }
     } else if (hs.actionType === 'close_overlay') {
       setOverlayScreenId(null);
@@ -1477,25 +1505,46 @@ export function PrototypePlayerPage() {
             className="relative w-full"
             style={{ aspectRatio: `${activeScreen.width} / ${activeScreen.height}` }}
           >
-            <img
-              src={
-                screenImgRetry > 0
-                  ? `${activeScreen.imageUrl}?r=${screenImgRetry}`
-                  : activeScreen.imageUrl
-              }
-              alt={activeScreen.name}
-              width={activeScreen.width}
-              height={activeScreen.height}
-              fetchPriority="high"
-              decoding="async"
-              draggable={false}
-              onError={() => {
-                if (screenImgRetry < 1) {
-                  window.setTimeout(() => setScreenImgRetry((r) => r + 1), 800);
+            {screenImgFailed ? (
+              <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-zinc-50 text-zinc-600 p-4 text-center">
+                <ShieldAlert className="w-6 h-6 text-amber-500" aria-hidden="true" />
+                <p className="text-xs font-medium">Gambar screen gagal dimuat</p>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setScreenImgFailed(false);
+                    setScreenImgRetry((r) => r + 1);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 text-white text-xs font-medium cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Muat Ulang
+                </button>
+              </div>
+            ) : (
+              <img
+                src={
+                  screenImgRetry > 0
+                    ? `${activeScreen.imageUrl}${activeScreen.imageUrl.includes('?') ? '&' : '?'}r=${screenImgRetry}`
+                    : activeScreen.imageUrl
                 }
-              }}
-              className="w-full h-full object-fill block select-none"
-            />
+                alt={activeScreen.name}
+                width={activeScreen.width}
+                height={activeScreen.height}
+                fetchPriority="high"
+                decoding="async"
+                draggable={false}
+                onError={() => {
+                  if (screenImgRetry < 1) {
+                    window.setTimeout(() => setScreenImgRetry((r) => r + 1), 800);
+                  } else {
+                    setScreenImgFailed(true);
+                  }
+                }}
+                className="w-full h-full object-fill block select-none"
+              />
+            )}
 
             {activeHotspots.map((hs) => {
               const isSpotlit = spotlightHotspotId === hs.id;
@@ -1572,39 +1621,64 @@ export function PrototypePlayerPage() {
                 setOverlayScreenId(null);
               }}
               className={`absolute inset-0 z-20 bg-zinc-950/45 flex p-3 ${
-                activeHotspots.find((h) => h.targetScreenId === overlayScreen.id)?.overlayPosition ===
-                'bottom'
+                overlayPos === 'bottom'
                   ? 'items-end justify-center'
-                  : 'items-center justify-center'
+                  : overlayPos === 'top_left'
+                    ? 'items-start justify-start'
+                    : 'items-center justify-center'
               }`}
             >
               <div
-                onClick={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleStageMissClick(e);
+                }}
                 className="relative bg-white rounded-xl overflow-hidden shadow-lg max-w-full"
                 style={{
                   width: `${Math.min(100, Math.round((overlayScreen.width / activeScreen.width) * 100))}%`,
                   aspectRatio: `${overlayScreen.width} / ${overlayScreen.height}`,
                 }}
               >
-                <img
-                  src={
-                    overlayImgRetry > 0
-                      ? `${overlayScreen.imageUrl}?r=${overlayImgRetry}`
-                      : overlayScreen.imageUrl
-                  }
-                  alt={overlayScreen.name}
-                  width={overlayScreen.width}
-                  height={overlayScreen.height}
-                  loading="lazy"
-                  decoding="async"
-                  draggable={false}
-                  onError={() => {
-                    if (overlayImgRetry < 1) {
-                      window.setTimeout(() => setOverlayImgRetry((r) => r + 1), 800);
+                {overlayImgFailed ? (
+                  <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-zinc-50 text-zinc-600 p-4 text-center">
+                    <ShieldAlert className="w-5 h-5 text-amber-500" aria-hidden="true" />
+                    <p className="text-xs font-medium">Overlay gagal dimuat</p>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOverlayImgFailed(false);
+                        setOverlayImgRetry((r) => r + 1);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 text-white text-xs font-medium cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                      Muat Ulang
+                    </button>
+                  </div>
+                ) : (
+                  <img
+                    src={
+                      overlayImgRetry > 0
+                        ? `${overlayScreen.imageUrl}${overlayScreen.imageUrl.includes('?') ? '&' : '?'}r=${overlayImgRetry}`
+                        : overlayScreen.imageUrl
                     }
-                  }}
-                  className="w-full h-full object-fill block select-none"
-                />
+                    alt={overlayScreen.name}
+                    width={overlayScreen.width}
+                    height={overlayScreen.height}
+                    loading="lazy"
+                    decoding="async"
+                    draggable={false}
+                    onError={() => {
+                      if (overlayImgRetry < 1) {
+                        window.setTimeout(() => setOverlayImgRetry((r) => r + 1), 800);
+                      } else {
+                        setOverlayImgFailed(true);
+                      }
+                    }}
+                    className="w-full h-full object-fill block select-none"
+                  />
+                )}
                 {overlayHotspots.map((hs) => (
                   <button
                     key={hs.id}

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "pnpm --parallel --filter @utest/api --filter @utest/web dev",
     "dev:api": "pnpm --filter @utest/api dev",
-    "build": "pnpm --filter @utest/shared build && pnpm --filter @utest/tracker build && pnpm --filter @utest/web build && pnpm --filter @utest/api build",
+    "build": "pnpm --filter @utest/shared build && pnpm --filter @utest/figma-plugin build && pnpm --filter @utest/tracker build && pnpm --filter @utest/web build && pnpm --filter @utest/api build",
     "build:vercel": "node scripts/vercel-build.mjs",
     "db:migrate": "pnpm --filter @utest/api db:migrate",
     "typecheck": "pnpm -r typecheck",

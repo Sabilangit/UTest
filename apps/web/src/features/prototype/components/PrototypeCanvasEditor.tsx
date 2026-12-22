@@ -475,7 +475,11 @@ export function PrototypeCanvasEditor({
           }}
         >
           <img
-            src={imgRetry > 0 ? `${activeScreen.imageUrl}?r=${imgRetry}` : activeScreen.imageUrl}
+            src={
+              imgRetry > 0
+                ? `${activeScreen.imageUrl}${activeScreen.imageUrl.includes('?') ? '&' : '?'}r=${imgRetry}`
+                : activeScreen.imageUrl
+            }
             alt={activeScreen.name}
             width={activeScreen.width}
             height={activeScreen.height}

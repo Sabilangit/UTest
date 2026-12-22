@@ -260,6 +260,9 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
   const addMissionMutation = useMutation({
     mutationFn: () => {
       const startScreenId = screens[0]?.id ?? '';
+      if (!startScreenId) {
+        throw new Error('Impor atau unggah minimal 1 screen terlebih dahulu.');
+      }
       const targetScreenId = screens[1]?.id ?? startScreenId;
       return apiFetch<{ mission: MissionItem }>(`/api/studies/${studyId}/missions`, {
         method: 'POST',
@@ -269,7 +272,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
           instruction: 'Selesaikan alur pada prototype sesuai instruksi.',
           hintText: '',
           guardrailConfig: DEFAULT_GUARDRAIL_CONFIG,
-          startUrl: startScreenId || 'screen-1',
+          startUrl: startScreenId,
           successType: targetScreenId ? 'screen_reached' : 'manual',
           successValue: targetScreenId || '',
         }),
@@ -286,7 +289,14 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
       toast('Task baru ditambahkan');
     },
     onError: (err) => {
-      toast(err instanceof ApiError ? err.message : 'Gagal menambahkan task', 'error');
+      toast(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Gagal menambahkan task',
+        'error',
+      );
     },
   });
 
@@ -988,7 +998,16 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                 <button
                   type="button"
                   disabled={addMissionMutation.isPending}
-                  onClick={() => addMissionMutation.mutate()}
+                  onClick={async () => {
+                    if (screens.length === 0) {
+                      toast('Impor atau unggah minimal 1 screen terlebih dahulu', 'error');
+                      return;
+                    }
+                    if (missionDirty && missionDraft) {
+                      await saveMissionMutation.mutateAsync(missionDraft);
+                    }
+                    addMissionMutation.mutate();
+                  }}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-xl border border-dashed border-ios-sep-strong text-ios-secondary hover:bg-ios-fill-secondary hover:text-ios-ink disabled:opacity-50 cursor-pointer utest-pressable"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -1028,7 +1047,12 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                         </button>
                         <button
                           type="button"
-                          onClick={() => duplicateMissionMutation.mutate(missionDraft.id)}
+                          onClick={async () => {
+                            if (missionDirty && missionDraft) {
+                              await saveMissionMutation.mutateAsync(missionDraft);
+                            }
+                            duplicateMissionMutation.mutate(missionDraft.id);
+                          }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill cursor-pointer utest-pressable"
                         >
                           <CopyPlus className="w-3 h-3" />
@@ -1788,7 +1812,11 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
               screens: prevProto.screens
                 .filter((s) => s.id !== target.id)
                 .map((s, i) => ({ ...s, orderIndex: i + 1 })),
-              hotspots: prevProto.hotspots.filter((h) => h.screenId !== target.id),
+              hotspots: prevProto.hotspots
+                .filter((h) => h.screenId !== target.id)
+                .map((h) =>
+                  h.targetScreenId === target.id ? { ...h, targetScreenId: null } : h,
+                ),
             });
           }
           try {
@@ -1816,6 +1844,8 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
         study={studyDraft}
         publishing={statusMutation.isPending}
         prototypeScreenCount={screens.length}
+        prototypeScreens={screens}
+        prototypeHotspots={hotspots}
         onClose={() => setPreFlightOpen(false)}
         onPublish={() => statusMutation.mutate('active')}
       />

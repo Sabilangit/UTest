@@ -455,7 +455,7 @@ export const prototypeSyncScreenSchema = z.object({
   syncMode: prototypeSyncModeSchema.optional().default('replace'),
   figmaNodeId: z.string().min(1).max(120),
   name: z.string().min(1).max(200),
-  orderIndex: z.number().int().min(1).max(500),
+  orderIndex: z.number().int().min(1).max(2000),
   width: z.number().int().min(100).max(4096),
   height: z.number().int().min(100).max(16000),
   scrollDirection: prototypeScrollDirectionSchema.optional().default('none'),

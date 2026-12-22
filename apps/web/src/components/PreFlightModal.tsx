@@ -60,6 +60,8 @@ interface PreFlightModalProps {
   study: StudyDetail;
   publishing: boolean;
   prototypeScreenCount?: number;
+  prototypeScreens?: { id: string }[];
+  prototypeHotspots?: { id: string }[];
   onClose: () => void;
   onPublish: () => void;
   onTestTask?: (missionId: string) => void;
@@ -70,6 +72,8 @@ export function PreFlightModal({
   study,
   publishing,
   prototypeScreenCount,
+  prototypeScreens,
+  prototypeHotspots,
   onClose,
   onPublish,
   onTestTask,
@@ -84,6 +88,10 @@ export function PreFlightModal({
 
   const errorTasks: string[] = [];
   const warningTasks: string[] = [];
+  const validScreenIds = prototypeScreens ? new Set(prototypeScreens.map((s) => s.id)) : null;
+  const validHotspotIds = prototypeHotspots ? new Set(prototypeHotspots.map((h) => h.id)) : null;
+  const brokenProtoRefTasks: string[] = [];
+
   for (const m of study.missions) {
     const issues = validateMissionConfig(m);
     const errors = issues.filter((i) => i.severity === 'error');
@@ -93,6 +101,15 @@ export function PreFlightModal({
     }
     if (warnings.length > 0) {
       warningTasks.push(`Task ${m.orderIndex} (${warnings[0].message})`);
+    }
+    if (isPrototype && validScreenIds && validHotspotIds) {
+      if (!validScreenIds.has(m.startUrl)) {
+        brokenProtoRefTasks.push(`Task ${m.orderIndex} (Screen Mulai tidak ditemukan)`);
+      } else if (m.successType === 'screen_reached' && !validScreenIds.has(m.successValue)) {
+        brokenProtoRefTasks.push(`Task ${m.orderIndex} (Screen Tujuan tidak ditemukan)`);
+      } else if (m.successType === 'hotspot_click' && !validHotspotIds.has(m.successValue)) {
+        brokenProtoRefTasks.push(`Task ${m.orderIndex} (Hotspot Target tidak ditemukan)`);
+      }
     }
   }
 
@@ -136,6 +153,18 @@ export function PreFlightModal({
           ok: Boolean(study.verifiedAt),
           required: false,
         },
+    ...(isPrototype && prototypeScreens
+      ? [
+          {
+            label:
+              brokenProtoRefTasks.length === 0
+                ? 'Semua referensi screen & hotspot valid'
+                : `Referensi terputus: ${brokenProtoRefTasks.join('; ')}`,
+            ok: brokenProtoRefTasks.length === 0,
+            required: true,
+          },
+        ]
+      : []),
     ...(isPrototype ? [{
       label: 'Mode Preview sudah dicoba',
       ok: Boolean(study.previewRunAt),

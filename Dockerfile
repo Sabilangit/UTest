@@ -4,6 +4,7 @@ WORKDIR /app
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.base.json ./
 COPY packages/shared/package.json packages/shared/
+COPY packages/figma-plugin/package.json packages/figma-plugin/
 COPY packages/tracker/package.json packages/tracker/
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
@@ -12,6 +13,7 @@ RUN pnpm install --frozen-lockfile || pnpm install
 COPY . .
 
 RUN pnpm --filter @utest/shared build
+RUN pnpm --filter @utest/figma-plugin build
 RUN pnpm --filter @utest/tracker build
 RUN pnpm --filter @utest/web build
 RUN pnpm --filter @utest/api build

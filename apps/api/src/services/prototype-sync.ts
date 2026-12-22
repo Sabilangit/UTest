@@ -78,7 +78,7 @@ export function serializeScreenRow(
     fixedTopPx: row.fixedTopPx,
     fixedBottomPx: row.fixedBottomPx,
     mimeType: row.mimeType,
-    imageUrl: `/api/public/prototype/screens/${row.id}/image`,
+    imageUrl: `/api/public/prototype/screens/${row.id}/image?v=${row.updatedAt.getTime()}`,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

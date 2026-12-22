@@ -143,11 +143,28 @@
       downloadLink.download = lastFilename;
     });
 
+    const HOTSPOT_CHUNK_SIZE = 500;
+
+    function savePrefs() {
+      parent.postMessage({
+        pluginMessage: {
+          type: 'SAVE_PREFS',
+          serverUrl: serverInput.value.trim(),
+          syncMode: syncModeSelect.value === 'replace' ? 'replace' : 'merge',
+        },
+      }, '*');
+    }
+
+    serverInput.addEventListener('change', savePrefs);
+    syncModeSelect.addEventListener('change', savePrefs);
+    parent.postMessage({ pluginMessage: { type: 'LOAD_PREFS' } }, '*');
+
     syncBtn.addEventListener('click', () => {
       if (!serverInput.value.trim() || !tokenInput.value.trim()) {
         setStatus('URL Server dan Token Sync wajib diisi.', 'err');
         return;
       }
+      savePrefs();
       mode = 'sync';
       hideDownloadBox();
       setBusy(true);
@@ -167,6 +184,16 @@
       const msg = event.data && event.data.pluginMessage;
       if (!msg) return;
 
+      if (msg.type === 'PREFS' && msg.prefs) {
+        if (typeof msg.prefs.serverUrl === 'string' && msg.prefs.serverUrl) {
+          serverInput.value = msg.prefs.serverUrl;
+        }
+        if (msg.prefs.syncMode === 'replace' || msg.prefs.syncMode === 'merge') {
+          syncModeSelect.value = msg.prefs.syncMode;
+        }
+        return;
+      }
+
       if (msg.type === 'ERROR') {
         setBusy(false);
         setStatus(msg.message, 'err');
@@ -180,6 +207,12 @@
 
       if (msg.type === 'EXTRACTED') {
         const bundle = msg.bundle;
+        const skipped = Array.isArray(msg.skippedFrames) ? msg.skippedFrames : [];
+        const skippedSuffix =
+          skipped.length > 0
+            ? ` (${skipped.length} dilewati: ${skipped.map((f) => f.name).slice(0, 3).join(', ')})`
+            : '';
+
         if (mode === 'download') {
           try {
             if (lastObjectUrl) {
@@ -195,7 +228,7 @@
             downloadLink.download = lastFilename;
             const sizeKb = Math.max(1, Math.round(blob.size / 1024));
             const sizeLabel = sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`;
-            downloadMeta.textContent = `${lastFilename} (${sizeLabel}) — ${bundle.screens.length} screen & ${bundle.hotspots.length} hotspot.`;
+            downloadMeta.textContent = `${lastFilename} (${sizeLabel}) — ${bundle.screens.length} screen & ${bundle.hotspots.length} hotspot${skippedSuffix}.`;
             downloadBox.className = 'download-box show';
 
             // Try auto-download via DOM-attached anchor; Figma may block async clicks
@@ -233,6 +266,8 @@
           });
           if (!initRes.ok) throw new Error('Token Sync tidak valid atau kedaluwarsa.');
 
+          const uploadedNodeIds = [];
+          const uploadErrors = [];
           for (let i = 0; i < bundle.screens.length; i++) {
             setStatus(`Mengunggah screen ${i + 1}/${bundle.screens.length}...`);
             const scrRes = await fetch(base + '/api/public/prototype/sync/screen', {
@@ -240,25 +275,60 @@
               headers,
               body: JSON.stringify({ ...bundle.screens[i], syncMode }),
             });
-            if (!scrRes.ok) throw new Error('Gagal mengunggah screen ' + bundle.screens[i].name);
+            if (!scrRes.ok) {
+              uploadErrors.push(bundle.screens[i].name);
+              continue;
+            }
+            uploadedNodeIds.push(bundle.screens[i].figmaNodeId);
           }
 
-          if (bundle.hotspots.length > 0 || syncMode === 'merge') {
-            setStatus('Menyimpan hotspot interaksi...');
+          if (uploadedNodeIds.length === 0) {
+            throw new Error('Semua screen gagal diunggah ke server.');
+          }
+
+          const uploadedSet = new Set(uploadedNodeIds);
+          const validHotspots = bundle.hotspots.filter((h) => uploadedSet.has(h.screenFigmaNodeId));
+
+          if (validHotspots.length === 0 && syncMode === 'merge') {
+            setStatus('Membersihkan hotspot lama...');
             const hsRes = await fetch(base + '/api/public/prototype/sync/hotspots', {
               method: 'POST',
               headers,
               body: JSON.stringify({
                 syncMode,
-                replaceHotspotScreenNodeIds:
-                  syncMode === 'merge' ? bundle.screens.map((s) => s.figmaNodeId) : undefined,
-                hotspots: bundle.hotspots,
+                replaceHotspotScreenNodeIds: uploadedNodeIds,
+                hotspots: [],
               }),
             });
             if (!hsRes.ok) throw new Error('Gagal menyimpan hotspot.');
+          } else {
+            for (let i = 0; i < validHotspots.length; i += HOTSPOT_CHUNK_SIZE) {
+              const slice = validHotspots.slice(i, i + HOTSPOT_CHUNK_SIZE);
+              setStatus(
+                `Menyimpan hotspot ${Math.min(validHotspots.length, i + slice.length)}/${validHotspots.length}...`,
+              );
+              const hsRes = await fetch(base + '/api/public/prototype/sync/hotspots', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                  syncMode,
+                  replaceHotspotScreenNodeIds:
+                    syncMode === 'merge' && i === 0 ? uploadedNodeIds : undefined,
+                  hotspots: slice,
+                }),
+              });
+              if (!hsRes.ok) throw new Error('Gagal menyimpan hotspot.');
+            }
           }
 
-          setStatus(`Sinkronisasi selesai: ${bundle.screens.length} screen & ${bundle.hotspots.length} hotspot.`, 'ok');
+          const failedSuffix =
+            uploadErrors.length > 0
+              ? ` (${uploadErrors.length} gagal: ${uploadErrors.slice(0, 3).join(', ')})`
+              : '';
+          setStatus(
+            `Sinkronisasi selesai: ${uploadedNodeIds.length} screen & ${validHotspots.length} hotspot${skippedSuffix}${failedSuffix}.`,
+            uploadErrors.length > 0 || skipped.length > 0 ? '' : 'ok',
+          );
         } catch (err) {
           setStatus(err && err.message ? err.message : 'Gagal sinkronisasi ke UTest.', 'err');
         } finally {

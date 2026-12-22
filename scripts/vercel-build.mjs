@@ -19,6 +19,9 @@ if (!fs.existsSync(path.join(rootDir, 'packages/shared/dist/index.js'))) {
   run('pnpm --filter @utest/shared build');
 }
 
+if (fs.existsSync(path.join(rootDir, 'packages/figma-plugin/build.mjs'))) {
+  run('pnpm --filter @utest/figma-plugin build');
+}
 run('pnpm --filter @utest/tracker build');
 run('pnpm --filter @utest/web build');
 

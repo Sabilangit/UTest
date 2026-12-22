@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  Download,
   FileJson,
   KeyRound,
   Link2,
@@ -112,6 +113,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
   const [importingPlan, setImportingPlan] = useState(false);
   const [syncMode, setSyncMode] = useState<'merge' | 'replace'>('merge');
   const [importProgress, setImportProgress] = useState<{ pct: number; label: string } | null>(null);
+  const [canCancelImport, setCanCancelImport] = useState(true);
   const [restError, setRestError] = useState<{ code: string; message: string } | null>(null);
   const cancelImportRef = useRef(false);
 
@@ -175,6 +177,8 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
       });
       if (!initRes.ok) throw new Error('Gagal memulai sync bundle.');
 
+      const uploadedNodeIds: string[] = [];
+      const failedScreenNames: string[] = [];
       for (let i = 0; i < parsed.screens.length; i++) {
         const scr = parsed.screens[i];
         setBundleProgress(`Mengunggah screen ${i + 1}/${parsed.screens.length}...`);
@@ -184,26 +188,58 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
           body: JSON.stringify({ ...scr, syncMode }),
         });
         if (!scrRes.ok) {
-          throw new Error(`Gagal mengunggah screen "${scr.name}".`);
+          failedScreenNames.push(scr.name);
+          continue;
         }
+        uploadedNodeIds.push(scr.figmaNodeId);
       }
 
-      if ((Array.isArray(parsed.hotspots) && parsed.hotspots.length > 0) || syncMode === 'merge') {
-        setBundleProgress('Menyimpan hotspot...');
+      if (uploadedNodeIds.length === 0) {
+        throw new Error('Semua screen di file JSON gagal diunggah.');
+      }
+
+      const uploadedSet = new Set(uploadedNodeIds);
+      const validHotspots = (Array.isArray(parsed.hotspots) ? parsed.hotspots : []).filter((h) =>
+        uploadedSet.has(h.screenFigmaNodeId),
+      );
+
+      if (validHotspots.length === 0 && syncMode === 'merge') {
+        setBundleProgress('Membersihkan hotspot lama...');
         const hsRes = await fetch('/api/public/prototype/sync/hotspots', {
           method: 'POST',
           headers: authHeaders,
           body: JSON.stringify({
             syncMode,
-            replaceHotspotScreenNodeIds:
-              syncMode === 'merge' ? parsed.screens.map((s) => s.figmaNodeId) : undefined,
-            hotspots: Array.isArray(parsed.hotspots) ? parsed.hotspots : [],
+            replaceHotspotScreenNodeIds: uploadedNodeIds,
+            hotspots: [],
           }),
         });
         if (!hsRes.ok) throw new Error('Gagal menyimpan hotspot.');
+      } else {
+        for (let i = 0; i < validHotspots.length; i += FINALIZE_HOTSPOT_CHUNK) {
+          const slice = validHotspots.slice(i, i + FINALIZE_HOTSPOT_CHUNK);
+          setBundleProgress(
+            `Menyimpan hotspot ${Math.min(validHotspots.length, i + slice.length)}/${validHotspots.length}...`,
+          );
+          const hsRes = await fetch('/api/public/prototype/sync/hotspots', {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({
+              syncMode,
+              replaceHotspotScreenNodeIds:
+                syncMode === 'merge' && i === 0 ? uploadedNodeIds : undefined,
+              hotspots: slice,
+            }),
+          });
+          if (!hsRes.ok) throw new Error('Gagal menyimpan hotspot.');
+        }
       }
 
-      toast(`${parsed.screens.length} screen berhasil diimpor`);
+      toast(
+        failedScreenNames.length > 0
+          ? `${uploadedNodeIds.length} screen diimpor (${failedScreenNames.length} gagal: ${failedScreenNames.slice(0, 3).join(', ')})`
+          : `${uploadedNodeIds.length} screen berhasil diimpor`,
+      );
       onImported();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'File bundle tidak valid', 'error');
@@ -304,12 +340,14 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
     }
 
     cancelImportRef.current = false;
+    setCanCancelImport(true);
     setRestError(null);
     setImportingPlan(true);
     setImportProgress({ pct: 2, label: 'Memulai ekstraksi hotspot...' });
 
     let totalImported = 0;
     let totalFailed = 0;
+    const failedNames: string[] = [];
 
     try {
       // Phase 1 (0–20%): extract hotspots & detect overlay targets only for selected frames
@@ -432,6 +470,10 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
 
       // Phase 3 (40–90%): init + save screen batches
       if (cancelImportRef.current) throw new CancelledImportError();
+      if (syncMode === 'replace') {
+        // Once old screens are deleted in replace mode, cancelling mid-flight would leave a partial study
+        setCanCancelImport(false);
+      }
       setImportProgress({ pct: 41, label: 'Menyiapkan studi...' });
 
       await apiFetch(`/api/studies/${studyId}/prototype/import/figma-init`, {
@@ -446,7 +488,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
 
       const sendBatchWithRetry = async (
         batch: typeof renderable,
-      ): Promise<{ importedCount: number; failedNodeIds: string[] }> => {
+      ): Promise<{ importedCount: number; failedNodeIds: string[]; failedFrameNames?: string[] }> => {
         const payload = JSON.stringify({
           syncMode,
           frames: batch.map(({ frame, orderIndex, imageUrl }) => ({
@@ -475,11 +517,14 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
       };
 
       for (let i = 0; i < renderable.length; i += BATCH_SAVE_SIZE) {
-        if (cancelImportRef.current) throw new CancelledImportError();
+        if (syncMode === 'merge' && cancelImportRef.current) throw new CancelledImportError();
         const batch = renderable.slice(i, i + BATCH_SAVE_SIZE);
         const batchRes = await sendBatchWithRetry(batch);
         totalImported += batchRes.importedCount;
         totalFailed += batchRes.failedNodeIds.length;
+        if (Array.isArray(batchRes.failedFrameNames)) {
+          failedNames.push(...batchRes.failedFrameNames);
+        }
 
         const processed = Math.min(renderable.length, i + batch.length);
         setImportProgress({
@@ -548,11 +593,13 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
       setImportProgress({ pct: 100, label: 'Selesai' });
       setFigmaPlan(null);
       setPageFramesMap({});
-      toast(
-        totalFailed > 0
-          ? `Impor ${finalScreenCount} screen & ${savedHotspotCount} hotspot (${totalFailed} gagal)`
-          : `Berhasil impor ${finalScreenCount} screen & ${savedHotspotCount} hotspot`,
-      );
+      const failedSummary =
+        failedNames.length > 0
+          ? ` (${totalFailed} gagal: ${failedNames.slice(0, 3).join(', ')})`
+          : totalFailed > 0
+            ? ` (${totalFailed} gagal)`
+            : '';
+      toast(`Berhasil impor ${finalScreenCount} screen & ${savedHotspotCount} hotspot${failedSummary}`);
       onImported();
     } catch (err) {
       if (err instanceof CancelledImportError) {
@@ -568,6 +615,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
       }
     } finally {
       setImportingPlan(false);
+      setCanCancelImport(true);
       setImportProgress(null);
     }
   };
@@ -575,6 +623,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
   const handleManualFiles = async (files: FileList) => {
     setUploadingFiles(true);
     let successCount = 0;
+    const failedFiles: string[] = [];
     try {
       for (const file of Array.from(files)) {
         if (file.size > 3 * 1024 * 1024) {
@@ -588,18 +637,32 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
         form.append('width', String(dims.width));
         form.append('height', String(dims.height));
 
-        const res = await fetch(`/api/studies/${studyId}/prototype/screens`, {
-          method: 'POST',
-          credentials: 'include',
-          body: form,
-        });
-        if (res.ok) {
-          successCount++;
+        try {
+          const res = await fetch(`/api/studies/${studyId}/prototype/screens`, {
+            method: 'POST',
+            credentials: 'include',
+            body: form,
+          });
+          if (res.ok) {
+            successCount++;
+          } else {
+            const errBody = await res.json().catch(() => null);
+            const msg =
+              typeof errBody?.message === 'string'
+                ? errBody.message
+                : `HTTP ${res.status}`;
+            failedFiles.push(`${file.name} (${msg})`);
+          }
+        } catch {
+          failedFiles.push(`${file.name} (gagal jaringan)`);
         }
       }
       if (successCount > 0) {
         toast(`${successCount} screen diunggah`);
         onImported();
+      }
+      if (failedFiles.length > 0) {
+        toast(`Gagal unggah: ${failedFiles.slice(0, 2).join(', ')}`, 'error');
       }
     } finally {
       setUploadingFiles(false);
@@ -737,9 +800,19 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-ios-sep">
-            <span className="text-[11px] text-ios-secondary font-mono">
-              Figma: Plugins → Development → Import plugin from manifest (packages/figma-plugin/manifest.json)
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href="/downloads/utest-figma-plugin.zip"
+                download="utest-figma-plugin.zip"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-ios-primary text-ios-primary-fg hover:bg-ios-primary-hover font-medium utest-pressable"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Unduh Plugin Figma (.zip)
+              </a>
+              <span className="text-[11px] text-ios-secondary">
+                Ekstrak lalu impor <code className="font-mono">manifest.json</code> di Figma Desktop
+              </span>
+            </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <select
@@ -767,17 +840,18 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                 type="button"
                 disabled={importingBundle}
                 onClick={() => jsonInputRef.current?.click()}
+                title="Unggah file .utest-proto.json hasil ekspor dari Plugin Figma"
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill font-medium cursor-pointer disabled:opacity-50 utest-pressable"
               >
                 {importingBundle ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    {bundleProgress || 'Mengimpor...'}
+                    {bundleProgress || 'Mengunggah...'}
                   </>
                 ) : (
                   <>
                     <FileJson className="w-3.5 h-3.5" />
-                    Impor File (.utest-proto.json)
+                    Unggah File JSON
                   </>
                 )}
               </button>
@@ -993,15 +1067,17 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
                     <span className="font-medium text-ios-ink tabular-nums">
                       {importProgress.label}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        cancelImportRef.current = true;
-                      }}
-                      className="text-ios-secondary hover:text-ios-ink underline cursor-pointer"
-                    >
-                      Batalkan
-                    </button>
+                    {canCancelImport && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          cancelImportRef.current = true;
+                        }}
+                        className="text-ios-secondary hover:text-ios-ink underline cursor-pointer"
+                      >
+                        Batalkan
+                      </button>
+                    )}
                   </div>
                   <div className="h-1.5 w-full bg-ios-fill rounded-full overflow-hidden">
                     <div

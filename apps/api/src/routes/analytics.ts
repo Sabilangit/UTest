@@ -171,6 +171,7 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
             width: prototypeScreens.width,
             height: prototypeScreens.height,
             orderIndex: prototypeScreens.orderIndex,
+            updatedAt: prototypeScreens.updatedAt,
           })
           .from(prototypeScreens)
           .where(eq(prototypeScreens.studyId, studyId))
@@ -200,7 +201,7 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
     const matchedScreenId = extractScreenId(selectedUrl);
     const matchedScreen = screens.find((s) => s.id === matchedScreenId);
     if (matchedScreen) {
-      prototypeScreenImageUrl = `/api/public/prototype/screens/${matchedScreen.id}/image`;
+      prototypeScreenImageUrl = `/api/public/prototype/screens/${matchedScreen.id}/image?v=${matchedScreen.updatedAt.getTime()}`;
       prototypeScreenDims = { w: matchedScreen.width, h: matchedScreen.height };
       matchedScreenIdForHotspots = matchedScreen.id;
     }

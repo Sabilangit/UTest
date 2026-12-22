@@ -56,6 +56,10 @@ declare const figma: {
   };
   base64Encode: (bytes: Uint8Array) => string;
   closePlugin: (message?: string) => void;
+  clientStorage?: {
+    getAsync: (key: string) => Promise<unknown>;
+    setAsync: (key: string, value: unknown) => Promise<void>;
+  };
 };
 
 declare const __html__: string;

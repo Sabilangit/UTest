@@ -196,6 +196,9 @@ async function extractCurrentPage() {
 
   const screens: ExportedScreen[] = [];
   const hotspots: ExportedHotspot[] = [];
+  const skippedFrames: { name: string; reason: string }[] = [];
+  const MAX_SCREEN_BYTES = 2.9 * 1024 * 1024;
+  const exportScales = [1.5, 1, 0.75, 0.5];
 
   for (let i = 0; i < frames.length; i++) {
     const frame = frames[i];
@@ -207,16 +210,36 @@ async function extractCurrentPage() {
       label: `Mengekspor ${frame.name}...`,
     });
 
-    if (!frame.exportAsync) continue;
-    let bytes = await frame.exportAsync({
-      format: 'JPG',
-      constraint: { type: 'SCALE', value: 1.5 },
-    });
-    if (bytes.length > 1.5 * 1024 * 1024) {
-      bytes = await frame.exportAsync({
-        format: 'JPG',
-        constraint: { type: 'SCALE', value: 1 },
-      });
+    if (!frame.exportAsync) {
+      skippedFrames.push({ name: frame.name || `Screen ${i + 1}`, reason: 'tidak dapat diekspor' });
+      continue;
+    }
+
+    let bytes: Uint8Array | null = null;
+    try {
+      for (let s = 0; s < exportScales.length; s++) {
+        const candidate = await frame.exportAsync({
+          format: 'JPG',
+          constraint: { type: 'SCALE', value: exportScales[s] },
+        });
+        if (candidate.length > 0 && candidate.length <= MAX_SCREEN_BYTES) {
+          bytes = candidate;
+          break;
+        }
+        // Keep last candidate only if it fits server limit; otherwise keep downscaling
+        if (s === 0 && candidate.length <= 1.5 * 1024 * 1024) {
+          bytes = candidate;
+          break;
+        }
+      }
+    } catch {
+      skippedFrames.push({ name: frame.name || `Screen ${i + 1}`, reason: 'gagal render di Figma' });
+      continue;
+    }
+
+    if (!bytes || bytes.length === 0 || bytes.length > MAX_SCREEN_BYTES) {
+      skippedFrames.push({ name: frame.name || `Screen ${i + 1}`, reason: 'ukuran > 3 MB' });
+      continue;
     }
 
     const scrollDirection: 'none' | 'vertical' =
@@ -228,7 +251,7 @@ async function extractCurrentPage() {
     screens.push({
       figmaNodeId: frame.id,
       name: (frame.name || `Screen ${i + 1}`).slice(0, 200),
-      orderIndex: i + 1,
+      orderIndex: screens.length + 1,
       width: Math.max(100, Math.round(box.width)),
       height: Math.max(100, Math.round(box.height)),
       scrollDirection,
@@ -241,6 +264,17 @@ async function extractCurrentPage() {
     collectHotspots(frame, frame.id, box, hotspots);
   }
 
+  if (screens.length === 0) {
+    figma.ui.postMessage({
+      type: 'ERROR',
+      message:
+        skippedFrames.length > 0
+          ? `Semua frame gagal diekspor (${skippedFrames.map((f) => `${f.name}: ${f.reason}`).slice(0, 3).join(', ')}).`
+          : 'Tidak ada frame yang berhasil diekspor.',
+    });
+    return;
+  }
+
   figma.ui.postMessage({
     type: 'EXTRACTED',
     bundle: {
@@ -249,10 +283,34 @@ async function extractCurrentPage() {
       screens,
       hotspots,
     },
+    skippedFrames,
   });
 }
 
+async function loadSavedPrefs() {
+  if (!figma.clientStorage) return;
+  try {
+    const prefs = await figma.clientStorage.getAsync('utest_prefs');
+    if (prefs && typeof prefs === 'object') {
+      figma.ui.postMessage({ type: 'PREFS', prefs });
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 figma.ui.onmessage = (msg) => {
+  if (msg.type === 'LOAD_PREFS') {
+    loadSavedPrefs().catch(() => {});
+    return;
+  }
+  if (msg.type === 'SAVE_PREFS' && figma.clientStorage) {
+    figma.clientStorage.setAsync('utest_prefs', {
+      serverUrl: typeof msg.serverUrl === 'string' ? msg.serverUrl : '',
+      syncMode: msg.syncMode === 'replace' ? 'replace' : 'merge',
+    }).catch(() => {});
+    return;
+  }
   if (msg.type === 'EXTRACT') {
     extractCurrentPage().catch((err) => {
       figma.ui.postMessage({

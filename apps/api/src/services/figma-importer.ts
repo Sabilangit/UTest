@@ -532,7 +532,7 @@ export async function importFigmaScreenBatch(params: {
     scrollDirection: PrototypeScrollDirection;
     imageUrl: string;
   }[];
-}): Promise<{ importedCount: number; failedNodeIds: string[] }> {
+}): Promise<{ importedCount: number; failedNodeIds: string[]; failedFrameNames: string[] }> {
   const downloaded = await Promise.all(
     params.frames.map(async (frame) => {
       try {
@@ -561,18 +561,22 @@ export async function importFigmaScreenBatch(params: {
           ),
         );
       for (const row of existing) {
-        if (row.figmaNodeId) existingByNodeId.set(row.figmaNodeId, row.id);
+        if (row.figmaNodeId && !existingByNodeId.has(row.figmaNodeId)) {
+          existingByNodeId.set(row.figmaNodeId, row.id);
+        }
       }
     }
   }
 
   const rows: (typeof prototypeScreens.$inferInsert)[] = [];
   const failedNodeIds: string[] = [];
+  const failedFrameNames: string[] = [];
   let updatedCount = 0;
 
   for (const item of downloaded) {
     if (!item.asset) {
       failedNodeIds.push(item.frame.figmaNodeId);
+      failedFrameNames.push(item.frame.name);
       continue;
     }
     const existingId = existingByNodeId.get(item.frame.figmaNodeId);
@@ -613,7 +617,7 @@ export async function importFigmaScreenBatch(params: {
       .returning({ id: prototypeScreens.id, figmaNodeId: prototypeScreens.figmaNodeId });
   }
 
-  return { importedCount: rows.length + updatedCount, failedNodeIds };
+  return { importedCount: rows.length + updatedCount, failedNodeIds, failedFrameNames };
 }
 
 export async function finalizeFigmaImport(params: {
