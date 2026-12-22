@@ -2,12 +2,15 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   analyzePrototypeFlow,
+  clipHotspotBounds,
   detectStartSuccessConflict,
   extractScreenId,
   findShortestScreenPath,
   isAllowedFigmaImageUrl,
+  mapFigmaOverlayPosition,
   normalizeHotspotBounds,
   parseFigmaUrl,
+  sanitizeFigmaNodeId,
   screenPageUrl,
 } from '../index.js';
 
@@ -98,5 +101,60 @@ describe('Figma prototype shared helpers', () => {
     assert.deepEqual(findShortestScreenPath(screens, hotspots, 's2', 's2'), ['s2']);
     assert.equal(findShortestScreenPath(screens, hotspots, 's1', 's4'), null);
     assert.equal(findShortestScreenPath(screens, hotspots, 's1', 'missing'), null);
+  });
+
+  it('parses Figma branch URLs using branchKey as fileKey', () => {
+    assert.deepEqual(
+      parseFigmaUrl('https://www.figma.com/design/MainKey1/App/branch/BranchKey9/V2?node-id=4-5'),
+      { fileKey: 'BranchKey9', nodeId: '4:5', isBranch: true },
+    );
+  });
+
+  it('clips off-frame hotspots safely and never yields wPct/hPct < 0.5', () => {
+    const frame = { x: 0, y: 0, width: 390, height: 844 };
+    assert.equal(clipHotspotBounds({ x: 450, y: 100, width: 100, height: 50 }, frame), null);
+    assert.equal(clipHotspotBounds({ x: -200, y: 100, width: 100, height: 50 }, frame), null);
+    assert.equal(clipHotspotBounds({ x: 10, y: 900, width: 100, height: 50 }, frame), null);
+
+    const sliver = clipHotspotBounds({ x: 389.5, y: 843.5, width: 10, height: 10 }, frame);
+    assert.ok(sliver);
+    assert.ok(sliver.wPct >= 0.5 && sliver.xPct + sliver.wPct <= 100);
+    assert.ok(sliver.hPct >= 0.5 && sliver.yPct + sliver.hPct <= 100);
+  });
+
+  it('deterministically sanitizes long nested Figma INSTANCE node IDs to <= 120 chars', () => {
+    const longId = `I${Array.from({ length: 30 }, (_, i) => `${i + 1}:${i + 10}`).join(';')}`;
+    assert.ok(longId.length > 120);
+    const a = sanitizeFigmaNodeId(longId);
+    const b = sanitizeFigmaNodeId(longId);
+    assert.equal(a, b);
+    assert.ok(a.length <= 120);
+    assert.equal(sanitizeFigmaNodeId('12:34'), '12:34');
+  });
+
+  it('maps Figma overlay positions accurately', () => {
+    assert.equal(mapFigmaOverlayPosition('BOTTOM_CENTER'), 'bottom');
+    assert.equal(mapFigmaOverlayPosition('BOTTOM_LEFT'), 'bottom');
+    assert.equal(mapFigmaOverlayPosition('TOP_LEFT'), 'top_left');
+    assert.equal(mapFigmaOverlayPosition('CENTER'), 'center');
+    assert.equal(mapFigmaOverlayPosition(undefined), 'center');
+  });
+
+  it('handles overlays, self-loops, hotspot_click goals, and multiple flow starts in flow health', () => {
+    const health = analyzePrototypeFlow(
+      [{ id: 's1' }, { id: 's2' }, { id: 'ov' }, { id: 'start2' }, { id: 'loop' }],
+      [
+        { id: 'h1', screenId: 's1', actionType: 'overlay', targetScreenId: 'ov' },
+        { id: 'h2', screenId: 's1', actionType: 'navigate', targetScreenId: 's2' },
+        { id: 'h3', screenId: 'loop', actionType: 'navigate', targetScreenId: 'loop' },
+        { id: 'h4', screenId: 'start2', actionType: 'navigate', targetScreenId: 's2' },
+      ],
+      [{ startUrl: 's1', successType: 'hotspot_click', successValue: 'h2' }],
+      { flowStartScreenIds: ['start2'] },
+    );
+    assert.deepEqual(health.deadEndScreenIds, ['loop']);
+    assert.deepEqual(health.orphanScreenIds, ['loop']);
+    assert.deepEqual(health.overlayWithoutCloseScreenIds, ['ov']);
+    assert.deepEqual(health.selfLoopHotspotIds, ['h3']);
   });
 });

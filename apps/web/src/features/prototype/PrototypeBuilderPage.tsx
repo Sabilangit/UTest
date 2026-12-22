@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -43,7 +43,8 @@ import { AppHeader } from '../../components/AppHeader.js';
 import { CollapsibleSection } from '../../components/CollapsibleSection.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { MissionBarPreview } from '../../components/MissionBarPreview.js';
-import { PreFlightModal } from '../../components/PreFlightModal.js';
+import { PreFlightModal, PrototypeTaskPreFlight } from '../../components/PreFlightModal.js';
+import { finalizePreviewTab, openPendingPreviewTab } from '../../utils/open-preview.js';
 import { RichInstructionToolbar } from '../../components/RichInstructionToolbar.js';
 import { ShareKitModal } from '../../components/ShareKitModal.js';
 import { BuilderSkeleton } from '../../components/Skeletons.js';
@@ -148,6 +149,17 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
     figmaFileName: null,
     lastSyncedAt: null,
   };
+
+  const flowHealth = useMemo(() => {
+    const startNodeSet = new Set(prototypeConfig.flowStartFigmaNodeIds ?? []);
+    const flowStartScreenIds =
+      startNodeSet.size > 0
+        ? screens.filter((s) => s.figmaNodeId && startNodeSet.has(s.figmaNodeId)).map((s) => s.id)
+        : [];
+    return analyzePrototypeFlow(screens, hotspots, studyDraft?.missions ?? [], {
+      flowStartScreenIds,
+    });
+  }, [screens, hotspots, studyDraft?.missions, prototypeConfig.flowStartFigmaNodeIds]);
 
   useEffect(() => {
     if (screens.length > 0 && (!activeScreenId || !screens.some((s) => s.id === activeScreenId))) {
@@ -523,6 +535,51 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
     setMissionDirty(true);
   };
 
+  const handleOpenLiveWalk = (missionId: string) => {
+    const target = studyDraft.missions.find((m) => m.id === missionId);
+    if (!target) return;
+    if (missionDirty && missionDraft) {
+      saveMissionMutation.mutate(missionDraft);
+    }
+    setSelectedMissionId(target.id);
+    setMissionDraft({
+      ...target,
+      guardrailConfig: normalizeGuardrailConfig(target.guardrailConfig),
+    });
+    setMissionDirty(false);
+    if (screens.some((s) => s.id === target.startUrl)) {
+      setActiveScreenId(target.startUrl);
+    }
+    setPreFlightOpen(false);
+    setStep(2);
+    setRightPanelTab('live');
+  };
+
+  const handleTestSingleMission = async (missionId = missionDraft?.id) => {
+    if (!missionId) return;
+    if (screens.length === 0) {
+      toast('Impor atau unggah minimal 1 screen terlebih dahulu', 'error');
+      return;
+    }
+    const win = openPendingPreviewTab();
+    try {
+      if (studyDirty && studyDraft) await saveStudyMutation.mutateAsync(studyDraft);
+      if (missionDirty && missionDraft) await saveMissionMutation.mutateAsync(missionDraft);
+      const res = await apiFetch<{ directTargetUrl?: string; welcomePreviewUrl: string }>(
+        `/api/studies/${studyId}/preview`,
+        { method: 'POST', body: JSON.stringify({ missionId }) },
+      );
+      finalizePreviewTab(win, res.directTargetUrl || res.welcomePreviewUrl, {
+        sameApp: true,
+        onBlocked: () =>
+          toast('Pop-up diblokir browser — link Uji Task disalin ke clipboard', 'error'),
+      });
+    } catch (err) {
+      win?.close();
+      toast(err instanceof ApiError ? err.message : 'Gagal membuka Uji Task', 'error');
+    }
+  };
+
   const screenNameById = new Map(screens.map((s) => [s.id, `${s.orderIndex}. ${s.name}`]));
   const hotspotById = new Map(hotspots.map((h) => [h.id, h]));
 
@@ -712,14 +769,24 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
             toast('Tambahkan minimal 1 task sebelum membuka Preview', 'error');
             return;
           }
+          if (screens.length === 0) {
+            toast('Impor atau unggah minimal 1 screen terlebih dahulu', 'error');
+            return;
+          }
+          const win = openPendingPreviewTab();
           try {
             if (anyDirty) await handleSaveAll();
             const res = await apiFetch<{ welcomePreviewUrl: string }>(
               `/api/studies/${studyId}/preview`,
               { method: 'POST' },
             );
-            window.open(res.welcomePreviewUrl, '_blank', 'noopener');
+            finalizePreviewTab(win, res.welcomePreviewUrl, {
+              sameApp: true,
+              onBlocked: () =>
+                toast('Pop-up diblokir browser — link Preview disalin ke clipboard', 'error'),
+            });
           } catch (err) {
+            win?.close();
             toast(
               err instanceof ApiError ? err.message : 'Gagal memulai Mode Preview',
               'error',
@@ -917,7 +984,12 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
               </div>
             </div>
 
-            <PrototypeImportPanel studyId={studyId} onImported={refreshPrototype} />
+            <PrototypeImportPanel
+              studyId={studyId}
+              existingTaskCount={studyDraft.missions.length}
+              lastDiagnostics={prototypeConfig.lastImportDiagnostics ?? []}
+              onImported={refreshPrototype}
+            />
 
             {/* Screen Gallery */}
             {screens.length > 0 && (
@@ -1132,21 +1204,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={async () => {
-                            try {
-                              if (missionDirty) await saveMissionMutation.mutateAsync(missionDraft);
-                              const res = await apiFetch<{ directTargetUrl?: string; welcomePreviewUrl: string }>(
-                                `/api/studies/${studyId}/preview`,
-                                { method: 'POST', body: JSON.stringify({ missionId: missionDraft.id }) },
-                              );
-                              window.open(res.directTargetUrl || res.welcomePreviewUrl, '_blank', 'noopener');
-                            } catch (err) {
-                              toast(
-                                err instanceof ApiError ? err.message : 'Gagal membuka Uji Task',
-                                'error',
-                              );
-                            }
-                          }}
+                          onClick={() => void handleTestSingleMission(missionDraft.id)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-violet-200 dark:border-violet-800/60 bg-violet-50/70 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 hover:bg-violet-100/70 dark:hover:bg-violet-950/60 cursor-pointer utest-pressable"
                         >
                           <Play className="w-3 h-3" />
@@ -1770,7 +1828,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                   onPickHotspot={handleCanvasHotspotPick}
                   onCancelPick={() => setPickMode(null)}
                   highlightedHotspotIds={highlightedHotspotIds}
-                  flowHealth={analyzePrototypeFlow(screens, hotspots, studyDraft.missions)}
+                  flowHealth={flowHealth}
                   onOpenBulkFix={() => setBulkFixOpen(true)}
                   onCreateHotspot={async (input) => {
                     await queryClient.cancelQueries({ queryKey: ['prototype-data', studyId] });
@@ -1940,36 +1998,50 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
 
         {/* STEP 4: SEBAR & PUBLIKASI */}
         {step === 4 && (
-          <SharePublishStepSection
-            heading="Kesiapan Studi Prototype"
-            subtitle={`${screens.length} screen • ${studyDraft.missions.length} task`}
-            status={studyDraft.status}
-            statusPending={statusMutation.isPending}
-            shareUrl={studyDraft.shareUrl}
-            studyTitle={studyDraft.title}
-            missionCount={studyDraft.missions.length}
-            waTargetLabel="prototype"
-            onPause={() => statusMutation.mutate('paused')}
-            onOpenPreFlight={() => setPreFlightOpen(true)}
-            onOpenShare={() => setShareOpen(true)}
-            onToast={(msg) => toast(msg)}
-            checks={[
-              {
-                label: 'Minimal 1 screen prototype tersedia',
-                ok: screens.length > 0,
-                required: true,
-                actionLabel: 'Impor',
-                onAction: () => setStep(1),
-              },
-              {
-                label: 'Minimal 1 task tersedia',
-                ok: studyDraft.missions.length > 0,
-                required: true,
-                actionLabel: 'Buat Task',
-                onAction: () => setStep(2),
-              },
-            ]}
-          />
+          <div className="space-y-4">
+            <SharePublishStepSection
+              heading="Kesiapan Studi Prototype"
+              subtitle={`${screens.length} screen • ${studyDraft.missions.length} task`}
+              status={studyDraft.status}
+              statusPending={statusMutation.isPending}
+              shareUrl={studyDraft.shareUrl}
+              studyTitle={studyDraft.title}
+              missionCount={studyDraft.missions.length}
+              waTargetLabel="prototype"
+              onPause={() => statusMutation.mutate('paused')}
+              onOpenPreFlight={() => setPreFlightOpen(true)}
+              onOpenShare={() => setShareOpen(true)}
+              onToast={(msg) => toast(msg)}
+              checks={[
+                {
+                  label: 'Minimal 1 screen prototype tersedia',
+                  ok: screens.length > 0,
+                  required: true,
+                  actionLabel: 'Impor',
+                  onAction: () => setStep(1),
+                },
+                {
+                  label: 'Minimal 1 task tersedia',
+                  ok: studyDraft.missions.length > 0,
+                  required: true,
+                  actionLabel: 'Buat Task',
+                  onAction: () => setStep(2),
+                },
+              ]}
+            />
+            {studyDraft.missions.length > 0 && (
+              <div className="max-w-2xl bg-ios-surface border border-ios-sep rounded-2xl p-5 space-y-2 shadow-[var(--ios-shadow-card)]">
+                <h3 className="text-sm font-semibold text-ios-ink">Uji Live per Task</h3>
+                <PrototypeTaskPreFlight
+                  study={studyDraft}
+                  screens={screens}
+                  hotspots={hotspots}
+                  onOpenLiveWalk={handleOpenLiveWalk}
+                  onTestTask={(id) => void handleTestSingleMission(id)}
+                />
+              </div>
+            )}
+          </div>
         )}
 
         <BuilderFooterAndDirtyBar
@@ -2054,6 +2126,8 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
         prototypeHotspots={hotspots}
         onClose={() => setPreFlightOpen(false)}
         onPublish={() => statusMutation.mutate('active')}
+        onOpenLiveWalk={handleOpenLiveWalk}
+        onTestTask={(id) => void handleTestSingleMission(id)}
       />
 
       <ShareKitModal

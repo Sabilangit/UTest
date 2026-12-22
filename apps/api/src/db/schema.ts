@@ -503,7 +503,12 @@ export const prototypeScreens = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index('prototype_screens_study_order_idx').on(table.studyId, table.orderIndex)],
+  (table) => [
+    index('prototype_screens_study_order_idx').on(table.studyId, table.orderIndex),
+    uniqueIndex('prototype_screens_study_figma_node_uidx')
+      .on(table.studyId, table.figmaNodeId)
+      .where(sql`${table.figmaNodeId} <> ''`),
+  ],
 );
 
 export const prototypeHotspots = pgTable(
@@ -526,6 +531,7 @@ export const prototypeHotspots = pgTable(
     targetScreenId: uuid('target_screen_id').references(() => prototypeScreens.id, {
       onDelete: 'set null',
     }),
+    targetFigmaNodeId: varchar('target_figma_node_id', { length: 120 }).default('').notNull(),
     transitionType: varchar('transition_type', { length: 24 }).default('instant').notNull(),
     overlayPosition: varchar('overlay_position', { length: 24 }).default('center').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -536,6 +542,9 @@ export const prototypeHotspots = pgTable(
     index('prototype_hotspots_target_screen_idx')
       .on(table.targetScreenId)
       .where(sql`${table.targetScreenId} IS NOT NULL`),
+    index('prototype_hotspots_study_target_figma_idx')
+      .on(table.studyId, table.targetFigmaNodeId)
+      .where(sql`${table.targetScreenId} IS NULL AND ${table.targetFigmaNodeId} <> ''`),
   ],
 );
 

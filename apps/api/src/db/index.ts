@@ -116,6 +116,10 @@ export function ensurePrototypeSchema(): Promise<void> {
           SELECT (
             to_regclass('public.prototype_screens') IS NOT NULL
             AND to_regclass('public.prototype_hotspots') IS NOT NULL
+            AND EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'prototype_hotspots' AND column_name = 'target_figma_node_id'
+            )
           ) AS ready
         `);
         await ensureMissionEnumValues();
@@ -162,12 +166,23 @@ export function ensurePrototypeSchema(): Promise<void> {
             "h_pct" real NOT NULL,
             "action_type" varchar(24) DEFAULT 'navigate' NOT NULL,
             "target_screen_id" uuid REFERENCES "prototype_screens"("id") ON DELETE SET NULL,
+            "target_figma_node_id" varchar(120) DEFAULT '' NOT NULL,
             "transition_type" varchar(24) DEFAULT 'instant' NOT NULL,
             "overlay_position" varchar(24) DEFAULT 'center' NOT NULL,
             "created_at" timestamp with time zone DEFAULT now() NOT NULL
           );
+          ALTER TABLE "prototype_hotspots" ADD COLUMN IF NOT EXISTS "target_figma_node_id" varchar(120) DEFAULT '' NOT NULL;
           CREATE INDEX IF NOT EXISTS "prototype_screens_study_order_idx" ON "prototype_screens" ("study_id", "order_index");
           CREATE INDEX IF NOT EXISTS "prototype_hotspots_study_screen_idx" ON "prototype_hotspots" ("study_id", "screen_id");
+          CREATE INDEX IF NOT EXISTS "prototype_hotspots_study_target_figma_idx" ON "prototype_hotspots" ("study_id", "target_figma_node_id") WHERE "target_screen_id" IS NULL AND "target_figma_node_id" <> '';
+        `);
+        await pool.query(`
+          DO $$ BEGIN
+            CREATE UNIQUE INDEX IF NOT EXISTS "prototype_screens_study_figma_node_uidx"
+              ON "prototype_screens" ("study_id", "figma_node_id")
+              WHERE "figma_node_id" <> '';
+          EXCEPTION WHEN unique_violation THEN NULL;
+          END $$;
         `);
       } catch {
         // Ignore if DB user lacks DDL privilege; migration SQL covers this

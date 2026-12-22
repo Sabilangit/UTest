@@ -14,11 +14,43 @@ export type PrototypeTransitionType =
   | 'slide_down';
 export type PrototypeOverlayPosition = 'center' | 'bottom' | 'top_left';
 
+export type FigmaDiagnosticSeverity = 'error' | 'warning' | 'info';
+
+export type FigmaDiagnosticCode =
+  | 'render_null'
+  | 'download_failed'
+  | 'oversize_frame'
+  | 'dimension_clamped'
+  | 'off_frame_hotspot'
+  | 'trigger_unsupported'
+  | 'conditional_action'
+  | 'action_unsupported'
+  | 'broken_destination_in_figma'
+  | 'root_frame_hotspot'
+  | 'swap_overlay_mapped'
+  | 'multi_action_prioritized'
+  | 'target_not_imported'
+  | 'target_missing_after_sync'
+  | 'partial_selection'
+  | 'nested_container_skipped'
+  | 'hotspot_rejected'
+  | 'relinked_hotspots';
+
+export interface FigmaImportDiagnostic {
+  code: FigmaDiagnosticCode;
+  severity: FigmaDiagnosticSeverity;
+  count: number;
+  message: string;
+  frames?: string[];
+}
+
 export interface PrototypeConfig {
   viewportPreset: PrototypeViewportPreset;
   figmaFileKey: string | null;
   figmaFileName: string | null;
   lastSyncedAt: string | null;
+  flowStartFigmaNodeIds?: string[];
+  lastImportDiagnostics?: FigmaImportDiagnostic[];
 }
 
 export interface PrototypeScreenDto {
@@ -50,6 +82,7 @@ export interface PrototypeHotspotDto {
   hPct: number;
   actionType: PrototypeActionType;
   targetScreenId: string | null;
+  targetFigmaNodeId?: string;
   transitionType: PrototypeTransitionType;
   overlayPosition: PrototypeOverlayPosition;
 }
@@ -84,6 +117,8 @@ export interface FigmaPlanPage {
 export interface FigmaPageFramesResult {
   pageId: string;
   frames: FigmaPlanFrame[];
+  flowStartFigmaNodeIds?: string[];
+  diagnostics?: FigmaImportDiagnostic[];
 }
 
 export interface FigmaImportPlan {
@@ -92,6 +127,8 @@ export interface FigmaImportPlan {
   defaultPageId: string;
   pages: FigmaPlanPage[];
   initialPageFrames: FigmaPlanFrame[];
+  flowStartFigmaNodeIds?: string[];
+  diagnostics?: FigmaImportDiagnostic[];
 }
 
 export type MissionSuccessType =

@@ -55,16 +55,92 @@ export function TaskPreFlight({
   );
 }
 
+export function PrototypeTaskPreFlight({
+  study,
+  screens,
+  hotspots,
+  onTestTask,
+  onOpenLiveWalk,
+}: {
+  study: StudyDetail;
+  screens: { id: string; name?: string; orderIndex?: number }[];
+  hotspots?: { id: string }[];
+  onTestTask?: (missionId: string) => void;
+  onOpenLiveWalk?: (missionId: string) => void;
+}) {
+  if (!study.missions.length) return null;
+  const screenById = new Map(screens.map((s) => [s.id, s]));
+  const hotspotIds = hotspots ? new Set(hotspots.map((h) => h.id)) : null;
+
+  return (
+    <ul aria-label="Uji tugas prototype" className="divide-y divide-ios-sep text-sm">
+      {study.missions.map((mission) => {
+        const startScr = screenById.get(mission.startUrl);
+        const startLabel = startScr
+          ? `${startScr.orderIndex ?? ''}${startScr.orderIndex ? '. ' : ''}${startScr.name ?? 'Screen'}`
+          : 'Screen Mulai hilang';
+        const goalBroken =
+          (mission.successType === 'screen_reached' && !screenById.has(mission.successValue)) ||
+          (mission.successType === 'hotspot_click' &&
+            Boolean(hotspotIds) &&
+            !hotspotIds!.has(mission.successValue));
+        const goalScr =
+          mission.successType === 'screen_reached' ? screenById.get(mission.successValue) : null;
+        const goalLabel =
+          mission.successType === 'manual'
+            ? 'Manual'
+            : mission.successType === 'hotspot_click'
+              ? goalBroken
+                ? 'Hotspot target hilang'
+                : 'Klik Hotspot'
+              : goalScr
+                ? `${goalScr.orderIndex ?? ''}${goalScr.orderIndex ? '. ' : ''}${goalScr.name ?? 'Screen'}`
+                : 'Screen Tujuan hilang';
+
+        return (
+          <li key={mission.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <div className="min-w-0">
+              <div className="font-medium text-ios-ink">{mission.title}</div>
+              <div
+                className={`text-xs truncate tabular-nums ${
+                  !startScr || goalBroken
+                    ? 'text-amber-700 dark:text-amber-300'
+                    : 'text-ios-secondary'
+                }`}
+              >
+                {startLabel} → {goalLabel}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onOpenLiveWalk && (
+                <Button size="sm" variant="secondary" onClick={() => onOpenLiveWalk(mission.id)}>
+                  Uji Live
+                </Button>
+              )}
+              {onTestTask && (
+                <Button size="sm" variant="secondary" onClick={() => onTestTask(mission.id)}>
+                  Uji Task
+                </Button>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 interface PreFlightModalProps {
   open: boolean;
   study: StudyDetail;
   publishing: boolean;
   prototypeScreenCount?: number;
-  prototypeScreens?: { id: string }[];
+  prototypeScreens?: { id: string; name?: string; orderIndex?: number }[];
   prototypeHotspots?: { id: string }[];
   onClose: () => void;
   onPublish: () => void;
   onTestTask?: (missionId: string) => void;
+  onOpenLiveWalk?: (missionId: string) => void;
 }
 
 export function PreFlightModal({
@@ -77,6 +153,7 @@ export function PreFlightModal({
   onClose,
   onPublish,
   onTestTask,
+  onOpenLiveWalk,
 }: PreFlightModalProps) {
   const isPrototype = study.targetType === 'prototype';
   const hasMissions = study.missions.length > 0;
@@ -205,6 +282,15 @@ export function PreFlightModal({
       </ul>
 
       {onTestTask && open && !isPrototype && <TaskPreFlight study={study} enabled={open} onTestTask={onTestTask} />}
+      {open && isPrototype && prototypeScreens && (onTestTask || onOpenLiveWalk) && (
+        <PrototypeTaskPreFlight
+          study={study}
+          screens={prototypeScreens}
+          hotspots={prototypeHotspots}
+          onTestTask={onTestTask}
+          onOpenLiveWalk={onOpenLiveWalk}
+        />
+      )}
 
       <div className="flex items-center justify-end gap-2 pt-3 border-t border-ios-sep">
         <Button variant="secondary" size="sm" onClick={onClose}>

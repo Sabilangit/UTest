@@ -26,8 +26,10 @@ interface PluginSceneNode {
   name: string;
   type: string;
   visible: boolean;
+  overlayPositionType?: string;
   absoluteBoundingBox?: PluginRect | null;
   overflowDirection?: string;
+  parent?: { id: string; type: string } | null;
   reactions?: readonly PluginReaction[];
   children?: readonly PluginSceneNode[];
   exportAsync?: (settings: {

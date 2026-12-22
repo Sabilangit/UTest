@@ -18,10 +18,19 @@
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     button:focus-visible { outline: 2px solid #18181b; outline-offset: 2px; }
     @media (max-width: 360px) { body { padding: 12px; } .row { flex-direction: column; } }
-    .status { margin-top: 12px; padding: 8px 10px; border-radius: 6px; border: 1px solid #e4e4e7; background: #f4f4f5; color: #3f3f46; font-size: 11.5px; display: none; }
+    .status { margin-top: 12px; padding: 8px 10px; border-radius: 6px; border: 1px solid #e4e4e7; background: #f4f4f5; color: #3f3f46; font-size: 11.5px; display: none; line-height: 1.4; }
     .status.show { display: block; }
     .status.ok { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
+    .status.warn { background: #fffbeb; border-color: #fde68a; color: #92400e; }
     .status.err { background: #fff1f2; border-color: #fecdd3; color: #be123c; }
+    .diag-box { margin-top: 10px; border: 1px solid #e4e4e7; border-radius: 6px; background: #fafafa; max-height: 170px; overflow-y: auto; display: none; }
+    .diag-box.show { display: block; }
+    .diag-item { padding: 7px 9px; border-bottom: 1px solid #e4e4e7; font-size: 11px; line-height: 1.35; }
+    .diag-item:last-child { border-bottom: none; }
+    .diag-head { font-weight: 600; color: #18181b; display: flex; justify-content: space-between; gap: 6px; }
+    .diag-item.error .diag-head { color: #be123c; }
+    .diag-item.warning .diag-head { color: #b45309; }
+    .diag-frames { color: #52525b; margin-top: 2px; font-family: ui-monospace, monospace; font-size: 10px; word-break: break-word; }
     .download-box { margin-top: 10px; padding: 10px; border-radius: 6px; border: 1px solid #e4e4e7; background: #fafafa; display: none; }
     .download-box.show { display: block; }
     .download-meta { font-size: 11px; color: #52525b; margin-bottom: 8px; }
@@ -52,6 +61,7 @@
     </div>
 
     <div id="status" class="status"></div>
+    <div id="diagBox" class="diag-box"></div>
 
     <div id="downloadBox" class="download-box">
       <div id="downloadMeta" class="download-meta"></div>
@@ -69,6 +79,7 @@
     const syncBtn = document.getElementById('syncBtn');
     const exportBtn = document.getElementById('exportBtn');
     const statusEl = document.getElementById('status');
+    const diagBox = document.getElementById('diagBox');
     const downloadBox = document.getElementById('downloadBox');
     const downloadMeta = document.getElementById('downloadMeta');
     const downloadLink = document.getElementById('downloadLink');
@@ -78,6 +89,8 @@
     let lastObjectUrl = null;
     let lastJsonString = '';
     let lastFilename = 'prototype.utest-proto.json';
+
+    const HOTSPOT_CHUNK_SIZE = 500;
 
     function setStatus(msg, variant) {
       statusEl.textContent = msg;
@@ -91,6 +104,78 @@
 
     function hideDownloadBox() {
       downloadBox.className = 'download-box';
+    }
+
+    function renderDiagnostics(items) {
+      diagBox.innerHTML = '';
+      if (!Array.isArray(items) || items.length === 0) {
+        diagBox.className = 'diag-box';
+        return;
+      }
+      for (const item of items) {
+        const el = document.createElement('div');
+        el.className = 'diag-item ' + (item.severity || 'info');
+
+        const head = document.createElement('div');
+        head.className = 'diag-head';
+        const title = document.createElement('span');
+        title.textContent = item.message || item.code || 'Info';
+        const badge = document.createElement('span');
+        badge.textContent = item.count ? String(item.count) + '×' : '';
+        head.appendChild(title);
+        head.appendChild(badge);
+        el.appendChild(head);
+
+        if (Array.isArray(item.frames) && item.frames.length > 0) {
+          const frames = document.createElement('div');
+          frames.className = 'diag-frames';
+          frames.textContent = item.frames.join(', ');
+          el.appendChild(frames);
+        }
+        diagBox.appendChild(el);
+      }
+      diagBox.className = 'diag-box show';
+    }
+
+    // Group hotspot chunks by screen so cancelling/failing mid-flight never wipes a screen partially
+    function buildScreenGroupedChunks(screenIds, hotspots, maxPerChunk) {
+      const byScreen = new Map();
+      for (const id of screenIds) byScreen.set(id, []);
+      for (const h of hotspots) {
+        const list = byScreen.get(h.screenFigmaNodeId);
+        if (list) list.push(h);
+        else byScreen.set(h.screenFigmaNodeId, [h]);
+      }
+
+      const chunks = [];
+      let curHotspots = [];
+      let curScreenIds = [];
+
+      for (const [screenId, list] of byScreen.entries()) {
+        if (list.length > maxPerChunk) {
+          if (curScreenIds.length > 0) {
+            chunks.push({ screenIds: curScreenIds, hotspots: curHotspots });
+            curScreenIds = [];
+            curHotspots = [];
+          }
+          for (let i = 0; i < list.length; i += maxPerChunk) {
+            chunks.push({ screenIds: [], hotspots: list.slice(i, i + maxPerChunk) });
+          }
+          continue;
+        }
+        if (curHotspots.length > 0 && curHotspots.length + list.length > maxPerChunk) {
+          chunks.push({ screenIds: curScreenIds, hotspots: curHotspots });
+          curScreenIds = [];
+          curHotspots = [];
+        }
+        curScreenIds.push(screenId);
+        curHotspots.push(...list);
+      }
+
+      if (curScreenIds.length > 0 || curHotspots.length > 0) {
+        chunks.push({ screenIds: curScreenIds, hotspots: curHotspots });
+      }
+      return chunks;
     }
 
     function makeSafeFilename(rawName) {
@@ -143,8 +228,6 @@
       downloadLink.download = lastFilename;
     });
 
-    const HOTSPOT_CHUNK_SIZE = 500;
-
     function savePrefs() {
       parent.postMessage({
         pluginMessage: {
@@ -167,6 +250,7 @@
       savePrefs();
       mode = 'sync';
       hideDownloadBox();
+      renderDiagnostics([]);
       setBusy(true);
       setStatus('Membaca frame & hotspot dari Figma...');
       parent.postMessage({ pluginMessage: { type: 'EXTRACT' } }, '*');
@@ -175,6 +259,7 @@
     exportBtn.addEventListener('click', () => {
       mode = 'download';
       hideDownloadBox();
+      renderDiagnostics([]);
       setBusy(true);
       setStatus('Menyiapkan file .utest-proto.json...');
       parent.postMessage({ pluginMessage: { type: 'EXTRACT' } }, '*');
@@ -208,10 +293,10 @@
       if (msg.type === 'EXTRACTED') {
         const bundle = msg.bundle;
         const skipped = Array.isArray(msg.skippedFrames) ? msg.skippedFrames : [];
-        const skippedSuffix =
-          skipped.length > 0
-            ? ` (${skipped.length} dilewati: ${skipped.map((f) => f.name).slice(0, 3).join(', ')})`
-            : '';
+        const baseDiagnostics = Array.isArray(bundle.diagnostics) ? bundle.diagnostics : [];
+        const hasWarnOrErr =
+          skipped.length > 0 ||
+          baseDiagnostics.some((d) => d.severity === 'error' || d.severity === 'warning');
 
         if (mode === 'download') {
           try {
@@ -228,16 +313,18 @@
             downloadLink.download = lastFilename;
             const sizeKb = Math.max(1, Math.round(blob.size / 1024));
             const sizeLabel = sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`;
-            downloadMeta.textContent = `${lastFilename} (${sizeLabel}) — ${bundle.screens.length} screen & ${bundle.hotspots.length} hotspot${skippedSuffix}.`;
+            downloadMeta.textContent = `${lastFilename} (${sizeLabel}) — ${bundle.screens.length} screen & ${bundle.hotspots.length} hotspot${skipped.length > 0 ? ` (${skipped.length} dilewati)` : ''}.`;
             downloadBox.className = 'download-box show';
+            renderDiagnostics(baseDiagnostics);
 
-            // Try auto-download via DOM-attached anchor; Figma may block async clicks
-            // outside a user gesture, so the visible Simpan File JSON link stays ready.
             try {
               downloadLink.click();
             } catch {}
 
-            setStatus('File siap. Jika unduhan tidak mulai otomatis, klik "Simpan File JSON" di bawah.', 'ok');
+            setStatus(
+              'File siap. Jika unduhan tidak mulai otomatis, klik "Simpan File JSON" di bawah.',
+              hasWarnOrErr ? 'warn' : 'ok',
+            );
           } catch (err) {
             setStatus(err && err.message ? 'Gagal membuat file JSON: ' + err.message : 'Gagal membuat file JSON.', 'err');
           } finally {
@@ -262,6 +349,9 @@
               syncMode,
               figmaFileKey: bundle.figmaFileKey,
               figmaFileName: bundle.figmaFileName,
+              flowStartFigmaNodeIds: Array.isArray(bundle.flowStartFigmaNodeIds)
+                ? bundle.flowStartFigmaNodeIds
+                : [],
             }),
           });
           if (!initRes.ok) throw new Error('Token Sync tidak valid atau kedaluwarsa.');
@@ -276,36 +366,55 @@
               body: JSON.stringify({ ...bundle.screens[i], syncMode }),
             });
             if (!scrRes.ok) {
-              uploadErrors.push(bundle.screens[i].name);
+              let errText = 'HTTP ' + scrRes.status;
+              try {
+                const body = await scrRes.json();
+                if (body && body.message) errText = body.message;
+              } catch {}
+              uploadErrors.push(`${bundle.screens[i].name} (${errText})`);
               continue;
             }
             uploadedNodeIds.push(bundle.screens[i].figmaNodeId);
           }
 
           if (uploadedNodeIds.length === 0) {
-            throw new Error('Semua screen gagal diunggah ke server.');
+            throw new Error(
+              'Semua screen gagal diunggah: ' + uploadErrors.slice(0, 3).join('; '),
+            );
           }
 
           const uploadedSet = new Set(uploadedNodeIds);
           const validHotspots = bundle.hotspots.filter((h) => uploadedSet.has(h.screenFigmaNodeId));
+          const chunks = buildScreenGroupedChunks(uploadedNodeIds, validHotspots, HOTSPOT_CHUNK_SIZE);
 
-          if (validHotspots.length === 0 && syncMode === 'merge') {
-            setStatus('Membersihkan hotspot lama...');
+          let finalDiagnostics = baseDiagnostics.slice();
+          let relinkedCount = 0;
+          let sentHotspots = 0;
+
+          if (chunks.length === 0) {
             const hsRes = await fetch(base + '/api/public/prototype/sync/hotspots', {
               method: 'POST',
               headers,
               body: JSON.stringify({
                 syncMode,
-                replaceHotspotScreenNodeIds: uploadedNodeIds,
+                replaceHotspotScreenNodeIds: syncMode === 'merge' ? uploadedNodeIds : undefined,
                 hotspots: [],
+                finish: true,
+                flowStartFigmaNodeIds: bundle.flowStartFigmaNodeIds || [],
+                diagnostics: baseDiagnostics,
               }),
             });
             if (!hsRes.ok) throw new Error('Gagal menyimpan hotspot.');
+            const hsJson = await hsRes.json().catch(() => ({}));
+            if (Array.isArray(hsJson.diagnostics)) finalDiagnostics = hsJson.diagnostics;
+            relinkedCount = Number(hsJson.relinkedCount || 0);
           } else {
-            for (let i = 0; i < validHotspots.length; i += HOTSPOT_CHUNK_SIZE) {
-              const slice = validHotspots.slice(i, i + HOTSPOT_CHUNK_SIZE);
+            for (let i = 0; i < chunks.length; i++) {
+              const ch = chunks[i];
+              const isLast = i === chunks.length - 1;
+              sentHotspots += ch.hotspots.length;
               setStatus(
-                `Menyimpan hotspot ${Math.min(validHotspots.length, i + slice.length)}/${validHotspots.length}...`,
+                `Menyimpan hotspot ${Math.min(validHotspots.length, sentHotspots)}/${validHotspots.length}...`,
               );
               const hsRes = await fetch(base + '/api/public/prototype/sync/hotspots', {
                 method: 'POST',
@@ -313,21 +422,43 @@
                 body: JSON.stringify({
                   syncMode,
                   replaceHotspotScreenNodeIds:
-                    syncMode === 'merge' && i === 0 ? uploadedNodeIds : undefined,
-                  hotspots: slice,
+                    syncMode === 'merge' && ch.screenIds.length > 0 ? ch.screenIds : undefined,
+                  hotspots: ch.hotspots,
+                  finish: isLast,
+                  flowStartFigmaNodeIds: isLast ? bundle.flowStartFigmaNodeIds || [] : undefined,
+                  diagnostics: isLast ? baseDiagnostics : undefined,
                 }),
               });
-              if (!hsRes.ok) throw new Error('Gagal menyimpan hotspot.');
+              if (!hsRes.ok) throw new Error('Gagal menyimpan hotspot (chunk ' + (i + 1) + ').');
+              const hsJson = await hsRes.json().catch(() => ({}));
+              if (isLast) {
+                if (Array.isArray(hsJson.diagnostics)) finalDiagnostics = hsJson.diagnostics;
+                relinkedCount = Number(hsJson.relinkedCount || 0);
+              }
             }
           }
 
-          const failedSuffix =
-            uploadErrors.length > 0
-              ? ` (${uploadErrors.length} gagal: ${uploadErrors.slice(0, 3).join(', ')})`
-              : '';
+          if (uploadErrors.length > 0) {
+            finalDiagnostics = [
+              {
+                code: 'download_failed',
+                severity: 'error',
+                count: uploadErrors.length,
+                message: 'Sebagian screen gagal diunggah ke server UTest.',
+                frames: uploadErrors.slice(0, 25),
+              },
+              ...finalDiagnostics,
+            ];
+          }
+
+          renderDiagnostics(finalDiagnostics);
+          const finalWarnOrErr = finalDiagnostics.some(
+            (d) => d.severity === 'error' || d.severity === 'warning',
+          );
+          const relinkNote = relinkedCount > 0 ? ` · ${relinkedCount} hotspot tersambung ulang` : '';
           setStatus(
-            `Sinkronisasi selesai: ${uploadedNodeIds.length} screen & ${validHotspots.length} hotspot${skippedSuffix}${failedSuffix}.`,
-            uploadErrors.length > 0 || skipped.length > 0 ? '' : 'ok',
+            `Selesai: ${uploadedNodeIds.length} screen & ${validHotspots.length} hotspot${relinkNote}${uploadErrors.length > 0 ? ` (${uploadErrors.length} gagal unggah)` : ''}${skipped.length > 0 ? ` (${skipped.length} dilewati)` : ''}.`,
+            finalWarnOrErr ? 'warn' : 'ok',
           );
         } catch (err) {
           setStatus(err && err.message ? err.message : 'Gagal sinkronisasi ke UTest.', 'err');

@@ -360,11 +360,44 @@ export const updateQualitativeSchema = z.object({
   researcherNote: z.string().max(5000).optional(),
 });
 
+export const figmaDiagnosticSeveritySchema = z.enum(['error', 'warning', 'info']);
+
+export const figmaDiagnosticCodeSchema = z.enum([
+  'render_null',
+  'download_failed',
+  'oversize_frame',
+  'dimension_clamped',
+  'off_frame_hotspot',
+  'trigger_unsupported',
+  'conditional_action',
+  'action_unsupported',
+  'broken_destination_in_figma',
+  'root_frame_hotspot',
+  'swap_overlay_mapped',
+  'multi_action_prioritized',
+  'target_not_imported',
+  'target_missing_after_sync',
+  'partial_selection',
+  'nested_container_skipped',
+  'hotspot_rejected',
+  'relinked_hotspots',
+]);
+
+export const figmaImportDiagnosticSchema = z.object({
+  code: figmaDiagnosticCodeSchema,
+  severity: figmaDiagnosticSeveritySchema,
+  count: z.number().int().min(0).max(100000),
+  message: z.string().min(1).max(600),
+  frames: z.array(z.string().max(240)).max(25).optional(),
+});
+
 export const prototypeConfigSchema = z.object({
   viewportPreset: prototypeViewportPresetSchema.default('auto'),
   figmaFileKey: z.string().max(120).nullable().optional(),
   figmaFileName: z.string().max(200).nullable().optional(),
   lastSyncedAt: z.string().nullable().optional(),
+  flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
+  lastImportDiagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
 });
 
 export const updateScreenSchema = z.object({
@@ -434,8 +467,8 @@ export const figmaImportBatchFrameSchema = z.object({
   figmaNodeId: z.string().min(1).max(120),
   name: z.string().min(1).max(200),
   orderIndex: z.number().int().min(1).max(2000),
-  width: z.number().int().min(100).max(4096),
-  height: z.number().int().min(100).max(16000),
+  width: z.number().int().min(1).max(4096),
+  height: z.number().int().min(1).max(16000),
   scrollDirection: prototypeScrollDirectionSchema.optional().default('none'),
   imageUrl: z.string().url().max(4000),
 });
@@ -450,6 +483,7 @@ export const prototypeSyncInitSchema = z.object({
   syncMode: prototypeSyncModeSchema.optional().default('replace'),
   figmaFileKey: z.string().max(120).nullable().optional().default(null),
   figmaFileName: z.string().max(200).nullable().optional().default(null),
+  flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
 });
 
 export const prototypeSyncScreenSchema = z.object({
@@ -457,8 +491,8 @@ export const prototypeSyncScreenSchema = z.object({
   figmaNodeId: z.string().min(1).max(120),
   name: z.string().min(1).max(200),
   orderIndex: z.number().int().min(1).max(2000),
-  width: z.number().int().min(100).max(4096),
-  height: z.number().int().min(100).max(16000),
+  width: z.number().int().min(1).max(4096),
+  height: z.number().int().min(1).max(16000),
   scrollDirection: prototypeScrollDirectionSchema.optional().default('none'),
   fixedTopPx: z.number().int().min(0).max(500).optional().default(0),
   fixedBottomPx: z.number().int().min(0).max(500).optional().default(0),
@@ -484,6 +518,18 @@ export const prototypeSyncHotspotsSchema = z.object({
   syncMode: prototypeSyncModeSchema.optional().default('replace'),
   replaceHotspotScreenNodeIds: z.array(z.string().max(120)).max(2000).optional(),
   hotspots: z.array(prototypeSyncHotspotItemSchema).max(1000),
+  finish: z.boolean().optional().default(true),
+  flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
+  diagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
+});
+
+export const prototypeSyncHotspotsEnvelopeSchema = z.object({
+  syncMode: prototypeSyncModeSchema.optional().default('replace'),
+  replaceHotspotScreenNodeIds: z.array(z.string().max(120)).max(2000).optional(),
+  hotspots: z.array(z.unknown()).max(1000),
+  finish: z.boolean().optional().default(true),
+  flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
+  diagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
 });
 
 export const figmaImportFinalizeSchema = z.object({
@@ -493,6 +539,19 @@ export const figmaImportFinalizeSchema = z.object({
   replaceHotspotScreenNodeIds: z.array(z.string().max(120)).max(2000).optional(),
   hotspots: z.array(prototypeSyncHotspotItemSchema).max(1000),
   finish: z.boolean().optional().default(true),
+  flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
+  diagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
+});
+
+export const figmaImportFinalizeEnvelopeSchema = z.object({
+  figmaFileKey: z.string().min(1).max(120),
+  figmaFileName: z.string().max(200).nullable().optional().default(null),
+  syncMode: prototypeSyncModeSchema.optional().default('replace'),
+  replaceHotspotScreenNodeIds: z.array(z.string().max(120)).max(2000).optional(),
+  hotspots: z.array(z.unknown()).max(1000),
+  finish: z.boolean().optional().default(true),
+  flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
+  diagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
 });
 
 export const bulkDeleteSessionsSchema = z

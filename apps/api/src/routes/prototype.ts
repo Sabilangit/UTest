@@ -4,11 +4,12 @@ import {
   createHotspotSchema,
   figmaHotspotsChunkSchema,
   figmaImportBatchSchema,
-  figmaImportFinalizeSchema,
+  figmaImportFinalizeEnvelopeSchema,
   figmaImportInitSchema,
   figmaPageFramesSchema,
   figmaRenderUrlsSchema,
   figmaRestImportSchema,
+  mergeFigmaDiagnostics,
   prototypeConfigSchema,
   reorderScreensSchema,
   updateHotspotSchema,
@@ -30,6 +31,7 @@ import {
 } from '../services/figma-importer.js';
 import {
   PROTOTYPE_SCREEN_META_COLUMNS,
+  parseHotspotsPerItem,
   serializeHotspotRow,
   serializeScreenRow,
   signPrototypeSyncToken,
@@ -99,6 +101,14 @@ prototypeRoutes.patch('/:studyId/prototype/config', async (c) => {
       parsed.data.lastSyncedAt !== undefined
         ? parsed.data.lastSyncedAt
         : (study.prototypeConfig?.lastSyncedAt ?? null),
+    flowStartFigmaNodeIds:
+      parsed.data.flowStartFigmaNodeIds !== undefined
+        ? parsed.data.flowStartFigmaNodeIds
+        : (study.prototypeConfig?.flowStartFigmaNodeIds ?? []),
+    lastImportDiagnostics:
+      parsed.data.lastImportDiagnostics !== undefined
+        ? parsed.data.lastImportDiagnostics
+        : (study.prototypeConfig?.lastImportDiagnostics ?? []),
   };
 
   await db
@@ -280,6 +290,20 @@ prototypeRoutes.post('/:studyId/prototype/hotspots', async (c) => {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Data hotspot tidak valid.');
   }
 
+  const checkIds = [parsed.data.screenId];
+  if (parsed.data.targetScreenId) checkIds.push(parsed.data.targetScreenId);
+  const ownedScreens = await db
+    .select({ id: prototypeScreens.id })
+    .from(prototypeScreens)
+    .where(and(eq(prototypeScreens.studyId, study.id), inArray(prototypeScreens.id, checkIds)));
+  const ownedSet = new Set(ownedScreens.map((s) => s.id));
+  if (!ownedSet.has(parsed.data.screenId)) {
+    return apiError(c, 404, 'NOT_FOUND', 'Screen sumber tidak ditemukan pada studi ini.');
+  }
+  if (parsed.data.targetScreenId && !ownedSet.has(parsed.data.targetScreenId)) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Screen tujuan tidak berada pada studi ini.');
+  }
+
   const [created] = await db
     .insert(prototypeHotspots)
     .values({
@@ -303,6 +327,21 @@ prototypeRoutes.patch('/:studyId/prototype/hotspots/:hotspotId', async (c) => {
   const parsed = updateHotspotSchema.safeParse(body);
   if (!parsed.success) {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Pembaruan hotspot tidak valid.');
+  }
+
+  if (parsed.data.targetScreenId) {
+    const [target] = await db
+      .select({ id: prototypeScreens.id })
+      .from(prototypeScreens)
+      .where(
+        and(
+          eq(prototypeScreens.id, parsed.data.targetScreenId),
+          eq(prototypeScreens.studyId, study.id),
+        ),
+      );
+    if (!target) {
+      return apiError(c, 400, 'VALIDATION_ERROR', 'Screen tujuan tidak berada pada studi ini.');
+    }
   }
 
   const [updated] = await db
@@ -477,16 +516,28 @@ prototypeRoutes.post('/:studyId/prototype/import/figma-finalize', async (c) => {
   if (error || !study) return error;
 
   const body = await c.req.json().catch(() => null);
-  const parsed = figmaImportFinalizeSchema.safeParse(body);
+  const parsed = figmaImportFinalizeEnvelopeSchema.safeParse(body);
   if (!parsed.success) {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Payload finalisasi impor tidak valid.');
   }
 
+  const { valid: validHotspots, diagnostics: itemDiagnostics } = parseHotspotsPerItem(
+    parsed.data.hotspots,
+  );
   const result = await finalizeFigmaImport({
     studyId: study.id,
-    ...parsed.data,
+    figmaFileKey: parsed.data.figmaFileKey,
+    figmaFileName: parsed.data.figmaFileName,
+    syncMode: parsed.data.syncMode,
+    replaceHotspotScreenNodeIds: parsed.data.replaceHotspotScreenNodeIds,
+    hotspots: validHotspots,
+    finish: parsed.data.finish,
+    flowStartFigmaNodeIds: parsed.data.flowStartFigmaNodeIds,
+    diagnostics: mergeFigmaDiagnostics(parsed.data.diagnostics, itemDiagnostics),
   });
-  invalidateStudyCache(study.id, study.shortCode);
+  if (parsed.data.finish !== false) {
+    invalidateStudyCache(study.id, study.shortCode);
+  }
   invalidatePrototypeMetaCache(study.id);
   return c.json(result);
 });

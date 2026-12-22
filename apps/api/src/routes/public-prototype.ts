@@ -1,11 +1,14 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import {
+  mergeFigmaDiagnostics,
   normalizeGuardrailConfig,
-  prototypeSyncHotspotsSchema,
+  prototypeSyncHotspotsEnvelopeSchema,
   prototypeSyncInitSchema,
   prototypeSyncScreenSchema,
+  sanitizeFigmaNodeId,
+  type FigmaImportDiagnostic,
 } from '@utest/shared';
 import { env } from '../config/env.js';
 import { db, ensurePrototypeSchema, ensureResearchUpgradeSchema } from '../db/index.js';
@@ -27,6 +30,10 @@ import {
   invalidateStudyCache,
 } from '../services/cache.js';
 import {
+  collectUnresolvedTargetDiagnostics,
+  parseHotspotsPerItem,
+  relinkPrototypeHotspots,
+  savePrototypeHotspots,
   serializeHotspotRow,
   serializeScreenRow,
   verifyPrototypeSyncToken,
@@ -205,7 +212,12 @@ publicPrototypeRoutes.post('/sync/init', async (c) => {
         viewportPreset: study.prototypeConfig?.viewportPreset ?? 'auto',
         figmaFileKey: parsed.data.figmaFileKey ?? study.prototypeConfig?.figmaFileKey ?? null,
         figmaFileName: parsed.data.figmaFileName ?? study.prototypeConfig?.figmaFileName ?? null,
-        lastSyncedAt: new Date().toISOString(),
+        lastSyncedAt: study.prototypeConfig?.lastSyncedAt ?? null,
+        flowStartFigmaNodeIds:
+          parsed.data.flowStartFigmaNodeIds ??
+          study.prototypeConfig?.flowStartFigmaNodeIds ??
+          [],
+        lastImportDiagnostics: study.prototypeConfig?.lastImportDiagnostics ?? [],
       },
       updatedAt: new Date(),
     })
@@ -224,7 +236,25 @@ publicPrototypeRoutes.post('/sync/screen', async (c) => {
   }
 
   const body = await c.req.json().catch(() => null);
-  const parsed = prototypeSyncScreenSchema.safeParse(body);
+  const rawObj = body && typeof body === 'object' ? (body as Record<string, unknown>) : null;
+  const sanitizedBody = rawObj
+    ? {
+        ...rawObj,
+        figmaNodeId:
+          typeof rawObj.figmaNodeId === 'string'
+            ? sanitizeFigmaNodeId(rawObj.figmaNodeId)
+            : rawObj.figmaNodeId,
+        width:
+          typeof rawObj.width === 'number' && Number.isFinite(rawObj.width)
+            ? Math.max(1, Math.min(4096, Math.round(rawObj.width)))
+            : rawObj.width,
+        height:
+          typeof rawObj.height === 'number' && Number.isFinite(rawObj.height)
+            ? Math.max(1, Math.min(16000, Math.round(rawObj.height)))
+            : rawObj.height,
+      }
+    : body;
+  const parsed = prototypeSyncScreenSchema.safeParse(sanitizedBody);
   if (!parsed.success) {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Payload screen tidak valid.');
   }
@@ -235,35 +265,47 @@ publicPrototypeRoutes.post('/sync/screen', async (c) => {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Ukuran gambar screen harus <= 3 MB.');
   }
 
+  // Deduplicate by figmaNodeId even during retries in replace mode
+  const [existing] = await db
+    .select({
+      id: prototypeScreens.id,
+      figmaNodeId: prototypeScreens.figmaNodeId,
+      orderIndex: prototypeScreens.orderIndex,
+    })
+    .from(prototypeScreens)
+    .where(
+      and(
+        eq(prototypeScreens.studyId, claims.studyId),
+        eq(prototypeScreens.figmaNodeId, parsed.data.figmaNodeId),
+      ),
+    );
+  if (existing) {
+    await db
+      .update(prototypeScreens)
+      .set({
+        name: parsed.data.name,
+        orderIndex: parsed.data.syncMode === 'merge' ? existing.orderIndex : parsed.data.orderIndex,
+        width: parsed.data.width,
+        height: parsed.data.height,
+        scrollDirection: parsed.data.scrollDirection,
+        fixedTopPx: parsed.data.fixedTopPx,
+        fixedBottomPx: parsed.data.fixedBottomPx,
+        imageBytes: buf,
+        mimeType: parsed.data.mimeType,
+        updatedAt: new Date(),
+      })
+      .where(eq(prototypeScreens.id, existing.id));
+    invalidatePrototypeMetaCache(claims.studyId);
+    return c.json({ screenId: existing.id, figmaNodeId: existing.figmaNodeId, updated: true });
+  }
+
+  let orderIndex = parsed.data.orderIndex;
   if (parsed.data.syncMode === 'merge') {
-    const [existing] = await db
-      .select({ id: prototypeScreens.id, figmaNodeId: prototypeScreens.figmaNodeId })
+    const [maxRow] = await db
+      .select({ maxOrder: sql<number>`COALESCE(MAX(${prototypeScreens.orderIndex}), 0)::int` })
       .from(prototypeScreens)
-      .where(
-        and(
-          eq(prototypeScreens.studyId, claims.studyId),
-          eq(prototypeScreens.figmaNodeId, parsed.data.figmaNodeId),
-        ),
-      );
-    if (existing) {
-      await db
-        .update(prototypeScreens)
-        .set({
-          name: parsed.data.name,
-          orderIndex: parsed.data.orderIndex,
-          width: parsed.data.width,
-          height: parsed.data.height,
-          scrollDirection: parsed.data.scrollDirection,
-          fixedTopPx: parsed.data.fixedTopPx,
-          fixedBottomPx: parsed.data.fixedBottomPx,
-          imageBytes: buf,
-          mimeType: parsed.data.mimeType,
-          updatedAt: new Date(),
-        })
-        .where(eq(prototypeScreens.id, existing.id));
-      invalidatePrototypeMetaCache(claims.studyId);
-      return c.json({ screenId: existing.id, figmaNodeId: existing.figmaNodeId, updated: true });
-    }
+      .where(eq(prototypeScreens.studyId, claims.studyId));
+    orderIndex = Number(maxRow?.maxOrder ?? 0) + 1;
   }
 
   const [created] = await db
@@ -272,7 +314,7 @@ publicPrototypeRoutes.post('/sync/screen', async (c) => {
       studyId: claims.studyId,
       figmaNodeId: parsed.data.figmaNodeId,
       name: parsed.data.name,
-      orderIndex: parsed.data.orderIndex,
+      orderIndex,
       width: parsed.data.width,
       height: parsed.data.height,
       scrollDirection: parsed.data.scrollDirection,
@@ -295,90 +337,70 @@ publicPrototypeRoutes.post('/sync/hotspots', async (c) => {
   }
 
   const body = await c.req.json().catch(() => null);
-  const parsed = prototypeSyncHotspotsSchema.safeParse(body);
+  const parsed = prototypeSyncHotspotsEnvelopeSchema.safeParse(body);
   if (!parsed.success) {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Payload hotspot tidak valid.');
   }
 
-  const screens = await db
-    .select({ id: prototypeScreens.id, figmaNodeId: prototypeScreens.figmaNodeId })
-    .from(prototypeScreens)
-    .where(eq(prototypeScreens.studyId, claims.studyId));
+  const { valid: validHotspots, diagnostics: itemDiagnostics } = parseHotspotsPerItem(
+    parsed.data.hotspots,
+  );
+  const saved = await savePrototypeHotspots({
+    studyId: claims.studyId,
+    syncMode: parsed.data.syncMode,
+    replaceHotspotScreenNodeIds: parsed.data.replaceHotspotScreenNodeIds,
+    hotspots: validHotspots,
+  });
 
-  const nodeToScreenId = new Map<string, string>();
-  for (const s of screens) {
-    if (s.figmaNodeId) nodeToScreenId.set(s.figmaNodeId, s.id);
-  }
+  let relinkedCount = 0;
+  let finalDiagnostics = mergeFigmaDiagnostics(parsed.data.diagnostics, itemDiagnostics);
 
-  if (parsed.data.syncMode === 'merge') {
-    const nodeIdsToClear =
-      parsed.data.replaceHotspotScreenNodeIds && parsed.data.replaceHotspotScreenNodeIds.length > 0
-        ? parsed.data.replaceHotspotScreenNodeIds
-        : Array.from(new Set(parsed.data.hotspots.map((h) => h.screenFigmaNodeId)));
-    const targetScreenIds = nodeIdsToClear
-      .map((nodeId) => nodeToScreenId.get(nodeId))
-      .filter((id): id is string => Boolean(id));
-    if (targetScreenIds.length > 0) {
-      await db
-        .delete(prototypeHotspots)
-        .where(
-          and(
-            eq(prototypeHotspots.studyId, claims.studyId),
-            inArray(prototypeHotspots.screenId, targetScreenIds),
-            ne(prototypeHotspots.figmaNodeId, ''),
-          ),
-        );
+  if (parsed.data.finish !== false) {
+    relinkedCount = await relinkPrototypeHotspots(claims.studyId);
+    const unresolvedDiagnostics = await collectUnresolvedTargetDiagnostics(claims.studyId);
+    const extra: FigmaImportDiagnostic[] = [];
+    if (relinkedCount > 0) {
+      extra.push({
+        code: 'relinked_hotspots',
+        severity: 'info',
+        count: relinkedCount,
+        message: `${relinkedCount} hotspot lama otomatis tersambung ulang ke frame yang baru diimpor.`,
+      });
     }
+    finalDiagnostics = mergeFigmaDiagnostics(finalDiagnostics, unresolvedDiagnostics, extra);
+
+    const now = new Date();
+    const [study] = await db
+      .select({ prototypeConfig: studies.prototypeConfig })
+      .from(studies)
+      .where(eq(studies.id, claims.studyId));
+
+    await db
+      .update(studies)
+      .set({
+        verifiedAt: now,
+        updatedAt: now,
+        prototypeConfig: {
+          viewportPreset: study?.prototypeConfig?.viewportPreset ?? 'auto',
+          figmaFileKey: study?.prototypeConfig?.figmaFileKey ?? null,
+          figmaFileName: study?.prototypeConfig?.figmaFileName ?? null,
+          lastSyncedAt: now.toISOString(),
+          flowStartFigmaNodeIds:
+            parsed.data.flowStartFigmaNodeIds ??
+            study?.prototypeConfig?.flowStartFigmaNodeIds ??
+            [],
+          lastImportDiagnostics: finalDiagnostics.slice(0, 30),
+        },
+      })
+      .where(eq(studies.id, claims.studyId));
+    invalidateStudyCache(claims.studyId);
   }
-
-  const values = parsed.data.hotspots
-    .map((h) => {
-      const screenId = nodeToScreenId.get(h.screenFigmaNodeId);
-      if (!screenId) return null;
-      return {
-        studyId: claims.studyId,
-        screenId,
-        figmaNodeId: h.figmaNodeId,
-        label: h.label,
-        xPct: h.xPct,
-        yPct: h.yPct,
-        wPct: h.wPct,
-        hPct: h.hPct,
-        actionType: h.actionType,
-        targetScreenId: h.targetFigmaNodeId
-          ? (nodeToScreenId.get(h.targetFigmaNodeId) ?? null)
-          : null,
-        transitionType: h.transitionType,
-        overlayPosition: h.overlayPosition,
-      };
-    })
-    .filter((v): v is NonNullable<typeof v> => v !== null);
-
-  if (values.length > 0) {
-    await db.insert(prototypeHotspots).values(values);
-  }
-
-  const now = new Date();
-  const [study] = await db
-    .select({ prototypeConfig: studies.prototypeConfig })
-    .from(studies)
-    .where(eq(studies.id, claims.studyId));
-
-  await db
-    .update(studies)
-    .set({
-      verifiedAt: now,
-      updatedAt: now,
-      prototypeConfig: {
-        viewportPreset: study?.prototypeConfig?.viewportPreset ?? 'auto',
-        figmaFileKey: study?.prototypeConfig?.figmaFileKey ?? null,
-        figmaFileName: study?.prototypeConfig?.figmaFileName ?? null,
-        lastSyncedAt: now.toISOString(),
-      },
-    })
-    .where(eq(studies.id, claims.studyId));
-  invalidateStudyCache(claims.studyId);
   invalidatePrototypeMetaCache(claims.studyId);
 
-  return c.json({ ok: true, hotspotCount: values.length });
+  return c.json({
+    ok: true,
+    hotspotCount: saved.hotspotCount,
+    relinkedCount,
+    diagnostics: finalDiagnostics,
+  });
 });

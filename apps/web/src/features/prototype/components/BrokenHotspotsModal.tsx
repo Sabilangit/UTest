@@ -41,12 +41,13 @@ export function BrokenHotspotsModal({
 
   const screenById = new Map(screens.map((s) => [s.id, s]));
   const brokenHotspots = hotspots
-    .filter(
-      (hs) =>
-        (hs.actionType === 'navigate' || hs.actionType === 'overlay') &&
-        (!hs.targetScreenId || !screenById.has(hs.targetScreenId)) &&
-        screenById.has(hs.screenId),
-    )
+    .filter((hs) => {
+      if (hs.actionType !== 'navigate' && hs.actionType !== 'overlay') return false;
+      if (!screenById.has(hs.screenId)) return false;
+      const missingTarget = !hs.targetScreenId || !screenById.has(hs.targetScreenId);
+      const isSelfLoop = hs.targetScreenId === hs.screenId;
+      return missingTarget || isSelfLoop;
+    })
     .sort((a, b) => {
       const sa = screenById.get(a.screenId)?.orderIndex ?? 0;
       const sb = screenById.get(b.screenId)?.orderIndex ?? 0;
@@ -102,17 +103,32 @@ export function BrokenHotspotsModal({
                     <div className="font-medium text-ios-ink truncate">
                       {hs.label || 'Hotspot'}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onJumpToScreen(origin.id);
-                        onClose();
-                      }}
-                      className="inline-flex items-center gap-1 text-[11px] text-ios-secondary hover:text-ios-ink cursor-pointer tabular-nums"
-                    >
-                      {origin.orderIndex}. {origin.name}
-                      <ExternalLink className="w-2.5 h-2.5" />
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onJumpToScreen(origin.id);
+                          onClose();
+                        }}
+                        className="inline-flex items-center gap-1 text-ios-secondary hover:text-ios-ink cursor-pointer tabular-nums"
+                      >
+                        {origin.orderIndex}. {origin.name}
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </button>
+                      {hs.targetScreenId === hs.screenId ? (
+                        <span className="text-amber-700 dark:text-amber-300">
+                          · Self-loop (ke screen sendiri)
+                        </span>
+                      ) : hs.targetFigmaNodeId ? (
+                        <span className="text-amber-700 dark:text-amber-300 font-mono text-[10px]">
+                          · Target Figma {hs.targetFigmaNodeId} belum terimpor
+                        </span>
+                      ) : (
+                        <span className="text-amber-700 dark:text-amber-300">
+                          · Tujuan kosong
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">

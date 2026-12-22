@@ -12,24 +12,32 @@ import {
   Search,
   Upload,
 } from 'lucide-react';
-import type {
-  FigmaImportPlan,
-  FigmaPageFramesResult,
-  FigmaPlanFrame,
-  FigmaPlanHotspot,
+import {
+  mergeFigmaDiagnostics,
+  sanitizeFigmaNodeId,
+  type FigmaImportDiagnostic,
+  type FigmaImportPlan,
+  type FigmaPageFramesResult,
+  type FigmaPlanFrame,
+  type FigmaPlanHotspot,
 } from '@utest/shared';
 import { apiFetch, ApiError } from '../../../api/client.js';
 import { useToast } from '../../../components/ToastProvider.js';
 import { TabList } from '../../../components/ui/index.js';
+import { FigmaDiagnosticsBox } from './FigmaDiagnosticsBox.js';
 
 interface PrototypeImportPanelProps {
   studyId: string;
+  existingTaskCount?: number;
+  lastDiagnostics?: FigmaImportDiagnostic[];
   onImported: () => void;
 }
 
 interface OfflineSyncBundle {
   figmaFileKey?: string | null;
   figmaFileName?: string | null;
+  flowStartFigmaNodeIds?: string[];
+  diagnostics?: FigmaImportDiagnostic[];
   screens: {
     figmaNodeId: string;
     name: string;
@@ -55,6 +63,50 @@ interface OfflineSyncBundle {
     transitionType?: 'instant' | 'dissolve' | 'slide_left' | 'slide_right' | 'slide_up' | 'slide_down';
     overlayPosition?: 'center' | 'bottom' | 'top_left';
   }[];
+}
+
+function buildScreenGroupedChunks<T extends { screenFigmaNodeId: string }>(
+  screenIds: string[],
+  hotspots: T[],
+  maxPerChunk: number,
+): { screenIds: string[]; hotspots: T[] }[] {
+  const byScreen = new Map<string, T[]>();
+  for (const id of screenIds) byScreen.set(id, []);
+  for (const h of hotspots) {
+    const list = byScreen.get(h.screenFigmaNodeId);
+    if (list) list.push(h);
+    else byScreen.set(h.screenFigmaNodeId, [h]);
+  }
+
+  const chunks: { screenIds: string[]; hotspots: T[] }[] = [];
+  let curScreenIds: string[] = [];
+  let curHotspots: T[] = [];
+
+  for (const [screenId, list] of byScreen.entries()) {
+    if (list.length > maxPerChunk) {
+      if (curScreenIds.length > 0) {
+        chunks.push({ screenIds: curScreenIds, hotspots: curHotspots });
+        curScreenIds = [];
+        curHotspots = [];
+      }
+      for (let i = 0; i < list.length; i += maxPerChunk) {
+        chunks.push({ screenIds: [], hotspots: list.slice(i, i + maxPerChunk) });
+      }
+      continue;
+    }
+    if (curHotspots.length > 0 && curHotspots.length + list.length > maxPerChunk) {
+      chunks.push({ screenIds: curScreenIds, hotspots: curHotspots });
+      curScreenIds = [];
+      curHotspots = [];
+    }
+    curScreenIds.push(screenId);
+    curHotspots.push(...list);
+  }
+
+  if (curScreenIds.length > 0 || curHotspots.length > 0) {
+    chunks.push({ screenIds: curScreenIds, hotspots: curHotspots });
+  }
+  return chunks;
 }
 
 class CancelledImportError extends Error {}
@@ -88,9 +140,15 @@ function readImageDimensions(file: File): Promise<{ width: number; height: numbe
   });
 }
 
-export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPanelProps) {
+export function PrototypeImportPanel({
+  studyId,
+  existingTaskCount = 0,
+  lastDiagnostics = [],
+  onImported,
+}: PrototypeImportPanelProps) {
   const { toast } = useToast();
   const [tab, setTab] = useState<'plugin' | 'rest' | 'manual'>('plugin');
+  const [importDiagnostics, setImportDiagnostics] = useState<FigmaImportDiagnostic[] | null>(null);
 
   // Plugin sync state
   const [syncToken, setSyncToken] = useState('');
@@ -173,6 +231,9 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
           syncMode,
           figmaFileKey: parsed.figmaFileKey ?? null,
           figmaFileName: parsed.figmaFileName ?? file.name.replace(/\.json$/i, ''),
+          flowStartFigmaNodeIds: Array.isArray(parsed.flowStartFigmaNodeIds)
+            ? parsed.flowStartFigmaNodeIds
+            : [],
         }),
       });
       if (!initRes.ok) throw new Error('Gagal memulai sync bundle.');
@@ -181,17 +242,27 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
       const failedScreenNames: string[] = [];
       for (let i = 0; i < parsed.screens.length; i++) {
         const scr = parsed.screens[i];
+        const safeNodeId = sanitizeFigmaNodeId(scr.figmaNodeId);
         setBundleProgress(`Mengunggah screen ${i + 1}/${parsed.screens.length}...`);
         const scrRes = await fetch('/api/public/prototype/sync/screen', {
           method: 'POST',
           headers: authHeaders,
-          body: JSON.stringify({ ...scr, syncMode }),
+          body: JSON.stringify({
+            ...scr,
+            figmaNodeId: safeNodeId,
+            width: Math.max(1, Math.min(4096, Math.round(scr.width))),
+            height: Math.max(1, Math.min(16000, Math.round(scr.height))),
+            syncMode,
+          }),
         });
         if (!scrRes.ok) {
-          failedScreenNames.push(scr.name);
+          const errJson = await scrRes.json().catch(() => null);
+          const reason =
+            typeof errJson?.message === 'string' ? errJson.message : `HTTP ${scrRes.status}`;
+          failedScreenNames.push(`${scr.name} (${reason})`);
           continue;
         }
-        uploadedNodeIds.push(scr.figmaNodeId);
+        uploadedNodeIds.push(safeNodeId);
       }
 
       if (uploadedNodeIds.length === 0) {
@@ -199,27 +270,60 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
       }
 
       const uploadedSet = new Set(uploadedNodeIds);
-      const validHotspots = (Array.isArray(parsed.hotspots) ? parsed.hotspots : []).filter((h) =>
-        uploadedSet.has(h.screenFigmaNodeId),
-      );
+      const validHotspots = (Array.isArray(parsed.hotspots) ? parsed.hotspots : [])
+        .map((h) => {
+          const screenId = sanitizeFigmaNodeId(h.screenFigmaNodeId);
+          // Provide deterministic figmaNodeId fallback when legacy bundles omit it
+          const rawHsId =
+            h.figmaNodeId && h.figmaNodeId.trim()
+              ? h.figmaNodeId
+              : `bundle:${screenId}:${h.label || ''}:${h.xPct}:${h.yPct}:${h.wPct}:${h.hPct}`;
+          return {
+            ...h,
+            screenFigmaNodeId: screenId,
+            figmaNodeId: sanitizeFigmaNodeId(rawHsId),
+            targetFigmaNodeId: h.targetFigmaNodeId
+              ? sanitizeFigmaNodeId(h.targetFigmaNodeId)
+              : null,
+          };
+        })
+        .filter((h) => uploadedSet.has(h.screenFigmaNodeId));
 
-      if (validHotspots.length === 0 && syncMode === 'merge') {
-        setBundleProgress('Membersihkan hotspot lama...');
+      const baseDiagnostics = Array.isArray(parsed.diagnostics) ? parsed.diagnostics : [];
+      const chunks = buildScreenGroupedChunks(
+        uploadedNodeIds,
+        validHotspots,
+        FINALIZE_HOTSPOT_CHUNK,
+      );
+      let finalDiagnostics = baseDiagnostics;
+      let relinkedCount = 0;
+
+      if (chunks.length === 0) {
+        setBundleProgress('Menyimpan konfigurasi...');
         const hsRes = await fetch('/api/public/prototype/sync/hotspots', {
           method: 'POST',
           headers: authHeaders,
           body: JSON.stringify({
             syncMode,
-            replaceHotspotScreenNodeIds: uploadedNodeIds,
+            replaceHotspotScreenNodeIds: syncMode === 'merge' ? uploadedNodeIds : undefined,
             hotspots: [],
+            finish: true,
+            flowStartFigmaNodeIds: parsed.flowStartFigmaNodeIds ?? [],
+            diagnostics: baseDiagnostics,
           }),
         });
         if (!hsRes.ok) throw new Error('Gagal menyimpan hotspot.');
+        const hsJson = await hsRes.json().catch(() => ({}));
+        if (Array.isArray(hsJson.diagnostics)) finalDiagnostics = hsJson.diagnostics;
+        relinkedCount = Number(hsJson.relinkedCount ?? 0);
       } else {
-        for (let i = 0; i < validHotspots.length; i += FINALIZE_HOTSPOT_CHUNK) {
-          const slice = validHotspots.slice(i, i + FINALIZE_HOTSPOT_CHUNK);
+        let sentCount = 0;
+        for (let i = 0; i < chunks.length; i++) {
+          const ch = chunks[i];
+          const isLast = i === chunks.length - 1;
+          sentCount += ch.hotspots.length;
           setBundleProgress(
-            `Menyimpan hotspot ${Math.min(validHotspots.length, i + slice.length)}/${validHotspots.length}...`,
+            `Menyimpan hotspot ${Math.min(validHotspots.length, sentCount)}/${validHotspots.length}...`,
           );
           const hsRes = await fetch('/api/public/prototype/sync/hotspots', {
             method: 'POST',
@@ -227,18 +331,44 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
             body: JSON.stringify({
               syncMode,
               replaceHotspotScreenNodeIds:
-                syncMode === 'merge' && i === 0 ? uploadedNodeIds : undefined,
-              hotspots: slice,
+                syncMode === 'merge' && ch.screenIds.length > 0 ? ch.screenIds : undefined,
+              hotspots: ch.hotspots,
+              finish: isLast,
+              flowStartFigmaNodeIds: isLast ? (parsed.flowStartFigmaNodeIds ?? []) : undefined,
+              diagnostics: isLast ? baseDiagnostics : undefined,
             }),
           });
           if (!hsRes.ok) throw new Error('Gagal menyimpan hotspot.');
+          if (isLast) {
+            const hsJson = await hsRes.json().catch(() => ({}));
+            if (Array.isArray(hsJson.diagnostics)) finalDiagnostics = hsJson.diagnostics;
+            relinkedCount = Number(hsJson.relinkedCount ?? 0);
+          }
         }
       }
 
+      if (failedScreenNames.length > 0) {
+        finalDiagnostics = mergeFigmaDiagnostics(
+          [
+            {
+              code: 'download_failed',
+              severity: 'error',
+              count: failedScreenNames.length,
+              message: 'Sebagian screen di file JSON gagal diunggah ke server.',
+              frames: failedScreenNames.slice(0, 25),
+            },
+          ],
+          finalDiagnostics,
+        );
+      }
+      setImportDiagnostics(finalDiagnostics);
+
       toast(
         failedScreenNames.length > 0
-          ? `${uploadedNodeIds.length} screen diimpor (${failedScreenNames.length} gagal: ${failedScreenNames.slice(0, 3).join(', ')})`
-          : `${uploadedNodeIds.length} screen berhasil diimpor`,
+          ? `${uploadedNodeIds.length} screen diimpor (${failedScreenNames.length} gagal)`
+          : relinkedCount > 0
+            ? `${uploadedNodeIds.length} screen diimpor · ${relinkedCount} hotspot tersambung ulang`
+            : `${uploadedNodeIds.length} screen berhasil diimpor`,
       );
       onImported();
     } catch (err) {
@@ -353,6 +483,8 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
       // Phase 1 (0–20%): extract hotspots & detect overlay targets only for selected frames
       const allHotspots: FigmaPlanHotspot[] = [];
       const overlayTargetSet = new Set<string>();
+      let flowStartFigmaNodeIds: string[] = figmaPlan.flowStartFigmaNodeIds ?? [];
+      let collectedDiagnostics: FigmaImportDiagnostic[] = figmaPlan.diagnostics ?? [];
       const hotspotChunks = Math.ceil(selectedFrames.length / HOTSPOT_CHUNK_SIZE);
 
       for (let i = 0; i < selectedFrames.length; i += HOTSPOT_CHUNK_SIZE) {
@@ -362,6 +494,8 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
         const res = await apiFetch<{
           hotspots: FigmaPlanHotspot[];
           overlayTargetIds: string[];
+          flowStartFigmaNodeIds?: string[];
+          diagnostics?: FigmaImportDiagnostic[];
         }>(`/api/studies/${studyId}/prototype/import/figma-hotspots`, {
           method: 'POST',
           body: JSON.stringify({
@@ -373,6 +507,10 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
         });
         allHotspots.push(...res.hotspots);
         for (const id of res.overlayTargetIds) overlayTargetSet.add(id);
+        if (Array.isArray(res.flowStartFigmaNodeIds) && res.flowStartFigmaNodeIds.length > 0) {
+          flowStartFigmaNodeIds = res.flowStartFigmaNodeIds;
+        }
+        collectedDiagnostics = mergeFigmaDiagnostics(collectedDiagnostics, res.diagnostics);
 
         const done = Math.min(selectedFrames.length, i + chunk.length);
         setImportProgress({
@@ -418,6 +556,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
         0,
       );
       const imageUrlMap = new Map<string, string>();
+      const frameNameByNodeId = new Map(selectedFrames.map((f) => [f.figmaNodeId, f.name]));
       let renderedRequested = 0;
       let renderChunkSeq = 0;
 
@@ -427,7 +566,10 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
           if (renderChunkSeq > 0 && totalRenderChunks > 3) await pauseMs(200);
           renderChunkSeq++;
           const chunk = bucket.frames.slice(i, i + RENDER_CHUNK_SIZE);
-          const { images } = await apiFetch<{ images: Record<string, string> }>(
+          const { images, failedRenderIds } = await apiFetch<{
+            images: Record<string, string>;
+            failedRenderIds?: string[];
+          }>(
             `/api/studies/${studyId}/prototype/import/figma-render-urls`,
             {
               method: 'POST',
@@ -442,6 +584,23 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
           );
           for (const [nodeId, url] of Object.entries(images)) {
             imageUrlMap.set(nodeId, url);
+          }
+          if (Array.isArray(failedRenderIds) && failedRenderIds.length > 0) {
+            totalFailed += failedRenderIds.length;
+            const missedNames = failedRenderIds.map(
+              (id) => frameNameByNodeId.get(id) ?? id,
+            );
+            failedNames.push(...missedNames);
+            collectedDiagnostics = mergeFigmaDiagnostics(collectedDiagnostics, [
+              {
+                code: 'render_null',
+                severity: 'error',
+                count: failedRenderIds.length,
+                message:
+                  'Figma gagal merender sebagian frame (kemungkinan > 32 MP, vektor/font bermasalah, atau timeout di sisi Figma). Perkecil frame atau gunakan Plugin Figma.',
+                frames: missedNames.slice(0, 25),
+              },
+            ]);
           }
           renderedRequested += chunk.length;
           setImportProgress({
@@ -484,12 +643,18 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
           syncMode,
           figmaFileKey: figmaPlan.fileKey,
           figmaFileName: figmaPlan.fileName,
+          flowStartFigmaNodeIds,
         }),
       });
 
       const sendBatchWithRetry = async (
         batch: typeof renderable,
-      ): Promise<{ importedCount: number; failedNodeIds: string[]; failedFrameNames?: string[] }> => {
+      ): Promise<{
+        importedCount: number;
+        failedNodeIds: string[];
+        failedFrameNames?: string[];
+        diagnostics?: FigmaImportDiagnostic[];
+      }> => {
         const payload = JSON.stringify({
           syncMode,
           frames: batch.map(({ frame, orderIndex, imageUrl }) => ({
@@ -517,15 +682,18 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
         }
       };
 
+      const batchFailedNodeIds = new Set<string>();
       for (let i = 0; i < renderable.length; i += BATCH_SAVE_SIZE) {
         if (syncMode === 'merge' && cancelImportRef.current) throw new CancelledImportError();
         const batch = renderable.slice(i, i + BATCH_SAVE_SIZE);
         const batchRes = await sendBatchWithRetry(batch);
         totalImported += batchRes.importedCount;
         totalFailed += batchRes.failedNodeIds.length;
+        for (const id of batchRes.failedNodeIds) batchFailedNodeIds.add(id);
         if (Array.isArray(batchRes.failedFrameNames)) {
           failedNames.push(...batchRes.failedFrameNames);
         }
+        collectedDiagnostics = mergeFigmaDiagnostics(collectedDiagnostics, batchRes.diagnostics);
 
         const processed = Math.min(renderable.length, i + batch.length);
         setImportProgress({
@@ -534,63 +702,89 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
         });
       }
 
-      // Phase 4 (90–100%): finalize hotspots in chunks of 500
+      // Phase 4 (90–100%): finalize hotspots grouped by screen (UUID-safe merge & atomic chunks)
+      const importedNodeIds = renderable
+        .map((item) => item.frame.figmaNodeId)
+        .filter((id) => !batchFailedNodeIds.has(id));
+      const importedNodeSet = new Set(importedNodeIds);
       const filteredHotspots = allHotspots.filter((h) =>
-        selectedNodeIds.has(h.screenFigmaNodeId),
+        importedNodeSet.has(h.screenFigmaNodeId),
       );
+      const chunks = buildScreenGroupedChunks(
+        importedNodeIds,
+        filteredHotspots,
+        FINALIZE_HOTSPOT_CHUNK,
+      );
+
       let savedHotspotCount = 0;
       let finalScreenCount = totalImported;
+      let relinkedCount = 0;
+      let finalDiagnostics = collectedDiagnostics;
 
-      const importedNodeIds = renderable.map((item) => item.frame.figmaNodeId);
-
-      if (filteredHotspots.length === 0) {
+      if (chunks.length === 0) {
         if (cancelImportRef.current) throw new CancelledImportError();
         setImportProgress({ pct: 95, label: 'Menyelesaikan impor...' });
-        const finalRes = await apiFetch<{ screenCount: number; hotspotCount: number }>(
-          `/api/studies/${studyId}/prototype/import/figma-finalize`,
-          {
+        const finalRes = await apiFetch<{
+          screenCount: number;
+          hotspotCount: number;
+          relinkedCount?: number;
+          diagnostics?: FigmaImportDiagnostic[];
+        }>(`/api/studies/${studyId}/prototype/import/figma-finalize`, {
+          method: 'POST',
+          body: JSON.stringify({
+            figmaFileKey: figmaPlan.fileKey,
+            figmaFileName: figmaPlan.fileName,
+            syncMode,
+            replaceHotspotScreenNodeIds: syncMode === 'merge' ? importedNodeIds : undefined,
+            hotspots: [],
+            finish: true,
+            flowStartFigmaNodeIds,
+            diagnostics: collectedDiagnostics,
+          }),
+        });
+        finalScreenCount = finalRes.screenCount;
+        relinkedCount = Number(finalRes.relinkedCount ?? 0);
+        if (Array.isArray(finalRes.diagnostics)) finalDiagnostics = finalRes.diagnostics;
+      } else {
+        let done = 0;
+        for (let i = 0; i < chunks.length; i++) {
+          if (cancelImportRef.current) throw new CancelledImportError();
+          const ch = chunks[i];
+          const isLast = i === chunks.length - 1;
+          done += ch.hotspots.length;
+          setImportProgress({
+            pct: Math.round(90 + (Math.min(filteredHotspots.length, done) / Math.max(1, filteredHotspots.length)) * 10),
+            label: `Menyimpan hotspot ${Math.min(filteredHotspots.length, done)}/${filteredHotspots.length}...`,
+          });
+          const finalRes = await apiFetch<{
+            screenCount: number;
+            hotspotCount: number;
+            relinkedCount?: number;
+            diagnostics?: FigmaImportDiagnostic[];
+          }>(`/api/studies/${studyId}/prototype/import/figma-finalize`, {
             method: 'POST',
             body: JSON.stringify({
               figmaFileKey: figmaPlan.fileKey,
               figmaFileName: figmaPlan.fileName,
               syncMode,
-              replaceHotspotScreenNodeIds: syncMode === 'merge' ? importedNodeIds : undefined,
-              hotspots: [],
-              finish: true,
+              replaceHotspotScreenNodeIds:
+                syncMode === 'merge' && ch.screenIds.length > 0 ? ch.screenIds : undefined,
+              hotspots: ch.hotspots,
+              finish: isLast,
+              flowStartFigmaNodeIds: isLast ? flowStartFigmaNodeIds : undefined,
+              diagnostics: isLast ? collectedDiagnostics : undefined,
             }),
-          },
-        );
-        finalScreenCount = finalRes.screenCount;
-      } else {
-        for (let i = 0; i < filteredHotspots.length; i += FINALIZE_HOTSPOT_CHUNK) {
-          if (cancelImportRef.current) throw new CancelledImportError();
-          const slice = filteredHotspots.slice(i, i + FINALIZE_HOTSPOT_CHUNK);
-          const isLast = i + FINALIZE_HOTSPOT_CHUNK >= filteredHotspots.length;
-          const done = Math.min(filteredHotspots.length, i + slice.length);
-          setImportProgress({
-            pct: Math.round(90 + (done / filteredHotspots.length) * 10),
-            label: `Menyimpan hotspot ${done}/${filteredHotspots.length}...`,
           });
-          const finalRes = await apiFetch<{ screenCount: number; hotspotCount: number }>(
-            `/api/studies/${studyId}/prototype/import/figma-finalize`,
-            {
-              method: 'POST',
-              body: JSON.stringify({
-                figmaFileKey: figmaPlan.fileKey,
-                figmaFileName: figmaPlan.fileName,
-                syncMode,
-                replaceHotspotScreenNodeIds:
-                  syncMode === 'merge' && i === 0 ? importedNodeIds : undefined,
-                hotspots: slice,
-                finish: isLast,
-              }),
-            },
-          );
           finalScreenCount = finalRes.screenCount;
           savedHotspotCount += finalRes.hotspotCount;
+          if (isLast) {
+            relinkedCount = Number(finalRes.relinkedCount ?? 0);
+            if (Array.isArray(finalRes.diagnostics)) finalDiagnostics = finalRes.diagnostics;
+          }
         }
       }
 
+      setImportDiagnostics(finalDiagnostics);
       setImportProgress({ pct: 100, label: 'Selesai' });
       setFigmaPlan(null);
       setPageFramesMap({});
@@ -600,7 +794,10 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
           : totalFailed > 0
             ? ` (${totalFailed} gagal)`
             : '';
-      toast(`Berhasil impor ${finalScreenCount} screen & ${savedHotspotCount} hotspot${failedSummary}`);
+      const relinkSuffix = relinkedCount > 0 ? ` · ${relinkedCount} tersambung ulang` : '';
+      toast(
+        `Berhasil impor ${finalScreenCount} screen & ${savedHotspotCount} hotspot${relinkSuffix}${failedSummary}`,
+      );
       onImported();
     } catch (err) {
       if (err instanceof CancelledImportError) {
@@ -1175,6 +1372,26 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
           </button>
         </div>
       )}
+
+      {syncMode === 'replace' && existingTaskCount > 0 && tab !== 'manual' && (
+        <div
+          role="status"
+          className="px-3 py-2 rounded-xl bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-2"
+        >
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <span>
+            Mode <strong>Ganti semua screen</strong> akan menghapus screen lama dan memutus referensi pada {existingTaskCount} Task. Gunakan <strong>Perbarui</strong> agar Task tetap aman.
+          </span>
+        </div>
+      )}
+
+      {figmaPlan && tab === 'rest' && figmaPlan.pages.length > 1 && (
+        <p className="text-[11px] text-ios-secondary">
+          Impor REST memproses 1 halaman per aksi. Untuk alur lintas halaman, impor halaman lain memakai mode <strong>Perbarui</strong> agar hotspot otomatis tersambung ulang.
+        </p>
+      )}
+
+      <FigmaDiagnosticsBox diagnostics={importDiagnostics ?? lastDiagnostics} />
     </div>
   );
 }

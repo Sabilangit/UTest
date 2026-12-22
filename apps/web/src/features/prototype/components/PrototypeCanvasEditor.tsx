@@ -80,12 +80,21 @@ function isMissingHotspotTarget(
   );
 }
 
+function isSelfLoopHotspot(hs: PrototypeHotspotDto): boolean {
+  return (
+    (hs.actionType === 'navigate' || hs.actionType === 'overlay') &&
+    Boolean(hs.targetScreenId) &&
+    hs.targetScreenId === hs.screenId
+  );
+}
+
 function formatHotspotFlowTag(
   hs: PrototypeHotspotDto,
   screenMap: Map<string, PrototypeScreenDto>,
 ): string {
   if (hs.actionType === 'back') return '↩ Back';
   if (hs.actionType === 'close_overlay') return '× Tutup Overlay';
+  if (isSelfLoopHotspot(hs)) return '⚠ Self-loop';
   if (isMissingHotspotTarget(hs, screenMap)) {
     return hs.actionType === 'overlay' ? '⚠ Overlay tanpa tujuan' : '⚠ Pilih tujuan';
   }
@@ -270,13 +279,23 @@ export function PrototypeCanvasEditor({
   const orphans = (flowHealth?.orphanScreenIds ?? [])
     .map((id) => screenById.get(id))
     .filter((s): s is PrototypeScreenDto => Boolean(s));
-  const missingTargetMap = new Map<string, number>();
+  const overlaysWithoutClose = (flowHealth?.overlayWithoutCloseScreenIds ?? [])
+    .map((id) => screenById.get(id))
+    .filter((s): s is PrototypeScreenDto => Boolean(s));
+  const issueMap = new Map<string, number>();
+  const selfLoopMap = new Map<string, number>();
   for (const hs of hotspots) {
-    if (isMissingHotspotTarget(hs, screenById) && screenById.has(hs.screenId)) {
-      missingTargetMap.set(hs.screenId, (missingTargetMap.get(hs.screenId) ?? 0) + 1);
+    if (!screenById.has(hs.screenId)) continue;
+    if (isMissingHotspotTarget(hs, screenById)) {
+      issueMap.set(hs.screenId, (issueMap.get(hs.screenId) ?? 0) + 1);
+    } else if (isSelfLoopHotspot(hs)) {
+      selfLoopMap.set(hs.screenId, (selfLoopMap.get(hs.screenId) ?? 0) + 1);
     }
   }
-  const missingTargetScreens = Array.from(missingTargetMap.entries())
+  const missingTargetScreens = Array.from(issueMap.entries())
+    .map(([id, count]) => ({ screen: screenById.get(id)!, count }))
+    .sort((a, b) => a.screen.orderIndex - b.screen.orderIndex);
+  const selfLoopScreens = Array.from(selfLoopMap.entries())
     .map(([id, count]) => ({ screen: screenById.get(id)!, count }))
     .sort((a, b) => a.screen.orderIndex - b.screen.orderIndex);
 
@@ -389,12 +408,29 @@ export function PrototypeCanvasEditor({
       </div>
 
       {/* Flow Health Strip */}
-      {(deadEnds.length > 0 || orphans.length > 0 || missingTargetScreens.length > 0) && (
+      {(deadEnds.length > 0 ||
+        orphans.length > 0 ||
+        missingTargetScreens.length > 0 ||
+        selfLoopScreens.length > 0) && (
         <div className="px-3.5 py-2 border-b border-amber-200 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/40 flex flex-wrap items-center gap-1.5 text-[11px] text-amber-900 dark:text-amber-200">
           <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+          {(missingTargetScreens.length > 0 || selfLoopScreens.length > 0) && onOpenBulkFix && (
+            <button
+              type="button"
+              onClick={onOpenBulkFix}
+              className="px-1.5 py-0.5 rounded-md bg-amber-600 text-white hover:bg-amber-700 font-medium cursor-pointer"
+            >
+              Perbaiki Semua
+            </button>
+          )}
           {missingTargetScreens.length > 0 && (
             <span className="inline-flex flex-wrap items-center gap-1">
-              <span className="font-medium">Tanpa tujuan:</span>
+              <span
+                className="font-medium"
+                title="Hotspot navigasi/overlay belum punya tujuan (target di Figma kosong, gagal render, atau berada di halaman lain)."
+              >
+                Tanpa tujuan:
+              </span>
               {missingTargetScreens.map(({ screen: s, count }) => (
                 <button
                   key={`missing-${s.id}`}
@@ -405,20 +441,36 @@ export function PrototypeCanvasEditor({
                   {s.orderIndex}. {s.name} ({count})
                 </button>
               ))}
-              {onOpenBulkFix && (
+            </span>
+          )}
+          {selfLoopScreens.length > 0 && (
+            <span className="inline-flex flex-wrap items-center gap-1">
+              <span
+                className="font-medium"
+                title="Hotspot mengarah kembali ke screen yang sama (tidak memindahkan pengguna)."
+              >
+                Self-loop:
+              </span>
+              {selfLoopScreens.map(({ screen: s, count }) => (
                 <button
+                  key={`self-${s.id}`}
                   type="button"
-                  onClick={onOpenBulkFix}
-                  className="px-1.5 py-0.5 rounded-md bg-amber-600 text-white hover:bg-amber-700 font-medium cursor-pointer"
+                  onClick={() => onSelectScreen(s.id)}
+                  className="px-1.5 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 cursor-pointer tabular-nums"
                 >
-                  Perbaiki Semua
+                  {s.orderIndex}. {s.name} ({count})
                 </button>
-              )}
+              ))}
             </span>
           )}
           {deadEnds.length > 0 && (
             <span className="inline-flex flex-wrap items-center gap-1">
-              <span className="font-medium">Buntu:</span>
+              <span
+                className="font-medium"
+                title="Tidak punya hotspot keluar (bukan overlay, bukan tujuan Task). Cek apakah di Figma memakai trigger non-klik/Conditional atau belum diberi link."
+              >
+                Buntu:
+              </span>
               {deadEnds.map((s) => (
                 <button
                   key={`dead-${s.id}`}
@@ -433,7 +485,12 @@ export function PrototypeCanvasEditor({
           )}
           {orphans.length > 0 && (
             <span className="inline-flex flex-wrap items-center gap-1">
-              <span className="font-medium">Tak terhubung:</span>
+              <span
+                className="font-medium"
+                title="Tidak ada hotspot lain yang menuju ke screen ini (dan bukan Screen Mulai / Flow Starting Point)."
+              >
+                Tak terhubung:
+              </span>
               {orphans.map((s) => (
                 <button
                   key={`orphan-${s.id}`}
@@ -446,6 +503,21 @@ export function PrototypeCanvasEditor({
               ))}
             </span>
           )}
+        </div>
+      )}
+      {overlaysWithoutClose.length > 0 && (
+        <div className="px-3.5 py-1.5 border-b border-ios-sep bg-ios-fill-secondary flex flex-wrap items-center gap-1 text-[11px] text-ios-secondary">
+          <span>Overlay (klik luar untuk tutup):</span>
+          {overlaysWithoutClose.map((s) => (
+            <button
+              key={`ov-${s.id}`}
+              type="button"
+              onClick={() => onSelectScreen(s.id)}
+              className="px-1.5 py-0.5 rounded bg-ios-surface border border-ios-sep hover:text-ios-ink cursor-pointer"
+            >
+              {s.orderIndex}. {s.name}
+            </button>
+          ))}
         </div>
       )}
 
@@ -497,7 +569,8 @@ export function PrototypeCanvasEditor({
           {screenHotspots.map((hs) => {
             const isSelected = hs.id === selectedHotspotId;
             const isHighlighted = highlightedHotspotIds.includes(hs.id);
-            const isMissingTarget = isMissingHotspotTarget(hs, screenById);
+            const isMissingTarget =
+              isMissingHotspotTarget(hs, screenById) || isSelfLoopHotspot(hs);
             const activeBox =
               editState && editState.hotspotId === hs.id
                 ? editState.liveBox
@@ -705,21 +778,32 @@ export function PrototypeCanvasEditor({
                     })
                   }
                   className={`w-full px-2.5 py-1.5 border rounded-lg bg-ios-surface text-ios-ink ${
-                    isMissingHotspotTarget(selectedHotspot, screenById)
+                    isMissingHotspotTarget(selectedHotspot, screenById) ||
+                    isSelfLoopHotspot(selectedHotspot)
                       ? 'border-amber-500'
                       : 'border-ios-sep'
                   }`}
                 >
                   <option value="">Pilih screen tujuan...</option>
-                  {screens.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.orderIndex}. {s.name}
-                    </option>
-                  ))}
+                  {screens
+                    .filter((s) => s.id !== activeScreen.id || s.id === selectedHotspot.targetScreenId)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.orderIndex}. {s.name}
+                        {s.id === activeScreen.id ? ' (screen ini)' : ''}
+                      </option>
+                    ))}
                 </select>
+                {isSelfLoopHotspot(selectedHotspot) && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                    Mengarah ke screen sendiri (self-loop)
+                  </p>
+                )}
                 {isMissingHotspotTarget(selectedHotspot, screenById) && (
                   <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                    Tujuan belum terhubung
+                    {selectedHotspot.targetFigmaNodeId
+                      ? `Target Figma (${selectedHotspot.targetFigmaNodeId}) belum terimpor`
+                      : 'Tujuan belum terhubung'}
                   </p>
                 )}
               </div>

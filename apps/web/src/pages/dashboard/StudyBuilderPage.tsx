@@ -43,6 +43,7 @@ import {
 import { AppHeader } from '../../components/AppHeader.js';
 import { CollapsibleSection } from '../../components/CollapsibleSection.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
+import { finalizePreviewTab, openPendingPreviewTab } from '../../utils/open-preview.js';
 import { GuardrailEditor } from '../../components/GuardrailEditor.js';
 import { MissionBarPreview } from '../../components/MissionBarPreview.js';
 import { PreFlightModal, TaskPreFlight } from '../../components/PreFlightModal.js';
@@ -600,6 +601,7 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
 
   const handleTestSingleMission = async (missionId = missionDraft?.id) => {
     if (!missionId) return;
+    const win = openPendingPreviewTab();
     try {
       if (studyDirty && studyDraft) await saveStudyMutation.mutateAsync(studyDraft);
       if (missionDirty && missionDraft) {
@@ -612,8 +614,14 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
           body: JSON.stringify({ missionId }),
         },
       );
-      window.open(res.directTargetUrl || res.welcomePreviewUrl, '_blank', 'noopener');
+      const targetUrl = res.directTargetUrl || res.welcomePreviewUrl;
+      finalizePreviewTab(win, targetUrl, {
+        sameApp: !res.directTargetUrl,
+        onBlocked: () =>
+          toast('Pop-up diblokir browser — link Uji Task disalin ke clipboard', 'error'),
+      });
     } catch {
+      win?.close();
       toast('Gagal membuka Uji Task Ini', 'error');
     }
   };
@@ -766,13 +774,19 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
         ]}
         onSelectStep={setStep}
         onPreview={async () => {
+          const win = openPendingPreviewTab();
           try {
             const res = await apiFetch<{ welcomePreviewUrl: string }>(
               `/api/studies/${studyId}/preview`,
               { method: 'POST' },
             );
-            window.open(res.welcomePreviewUrl, '_blank', 'noopener');
+            finalizePreviewTab(win, res.welcomePreviewUrl, {
+              sameApp: true,
+              onBlocked: () =>
+                toast('Pop-up diblokir browser — link Preview disalin ke clipboard', 'error'),
+            });
           } catch {
+            win?.close();
             toast('Gagal memulai Mode Preview', 'error');
           }
         }}
