@@ -23,6 +23,7 @@ import {
 import { db } from '../db/index.js';
 import { prototypeScreens, studies } from '../db/schema.js';
 import type { ApiErrorCode } from '../utils/api-error.js';
+import { compressScreenImage } from '../utils/compress-image.js';
 import {
   collectUnresolvedTargetDiagnostics,
   relinkPrototypeHotspots,
@@ -1123,13 +1124,14 @@ export async function importFigmaScreenBatch(params: {
       continue;
     }
 
+    const compressed = await compressScreenImage(item.result.buf, item.result.mimeType);
     const existing = existingByNodeId.get(safeNodeId);
     if (existing) {
       updates.push({
         id: existing.id,
         frame: { ...item.frame, figmaNodeId: safeNodeId },
-        buf: item.result.buf,
-        mimeType: item.result.mimeType,
+        buf: compressed.buf,
+        mimeType: compressed.mimeType,
         orderIndex: params.syncMode === 'merge' ? existing.orderIndex : item.frame.orderIndex,
       });
       continue;
@@ -1145,8 +1147,8 @@ export async function importFigmaScreenBatch(params: {
       width: Math.max(1, Math.min(4096, item.frame.width)),
       height: Math.max(1, Math.min(16000, item.frame.height)),
       scrollDirection: item.frame.scrollDirection,
-      imageBytes: item.result.buf,
-      mimeType: item.result.mimeType,
+      imageBytes: compressed.buf,
+      mimeType: compressed.mimeType,
     });
   }
 

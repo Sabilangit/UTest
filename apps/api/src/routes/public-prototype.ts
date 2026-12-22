@@ -11,6 +11,7 @@ import {
   type FigmaImportDiagnostic,
 } from '@utest/shared';
 import { env } from '../config/env.js';
+import { compressScreenImage } from '../utils/compress-image.js';
 import { db, ensurePrototypeSchema, ensureResearchUpgradeSchema } from '../db/index.js';
 import {
   missionResults,
@@ -280,6 +281,7 @@ publicPrototypeRoutes.post('/sync/screen', async (c) => {
       ),
     );
   if (existing) {
+    const compressed = await compressScreenImage(buf, parsed.data.mimeType);
     await db
       .update(prototypeScreens)
       .set({
@@ -290,8 +292,8 @@ publicPrototypeRoutes.post('/sync/screen', async (c) => {
         scrollDirection: parsed.data.scrollDirection,
         fixedTopPx: parsed.data.fixedTopPx,
         fixedBottomPx: parsed.data.fixedBottomPx,
-        imageBytes: buf,
-        mimeType: parsed.data.mimeType,
+        imageBytes: compressed.buf,
+        mimeType: compressed.mimeType,
         updatedAt: new Date(),
       })
       .where(eq(prototypeScreens.id, existing.id));
@@ -308,6 +310,7 @@ publicPrototypeRoutes.post('/sync/screen', async (c) => {
     orderIndex = Number(maxRow?.maxOrder ?? 0) + 1;
   }
 
+  const compressed = await compressScreenImage(buf, parsed.data.mimeType);
   const [created] = await db
     .insert(prototypeScreens)
     .values({
@@ -320,8 +323,8 @@ publicPrototypeRoutes.post('/sync/screen', async (c) => {
       scrollDirection: parsed.data.scrollDirection,
       fixedTopPx: parsed.data.fixedTopPx,
       fixedBottomPx: parsed.data.fixedBottomPx,
-      imageBytes: buf,
-      mimeType: parsed.data.mimeType,
+      imageBytes: compressed.buf,
+      mimeType: compressed.mimeType,
     })
     .returning({ id: prototypeScreens.id, figmaNodeId: prototypeScreens.figmaNodeId });
   invalidatePrototypeMetaCache(claims.studyId);

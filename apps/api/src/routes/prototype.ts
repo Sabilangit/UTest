@@ -18,6 +18,7 @@ import {
 import { db, ensurePrototypeSchema } from '../db/index.js';
 import { prototypeHotspots, prototypeScreens, studies } from '../db/schema.js';
 import { requireAuth, type AuthVariables } from '../middleware/auth.js';
+import { compressScreenImage } from '../utils/compress-image.js';
 import {
   FigmaImportError,
   buildFigmaImportPlan,
@@ -147,7 +148,8 @@ prototypeRoutes.post('/:studyId/prototype/screens', async (c) => {
   const height = Math.max(100, Math.min(16000, Number(form?.get('height')) || 844));
   const scrollDirection = String(form?.get('scrollDirection')) === 'vertical' ? 'vertical' : 'none';
   const figmaNodeId = String(form?.get('figmaNodeId') || '').slice(0, 120);
-  const buf = Buffer.from(await file.arrayBuffer());
+  const rawBuf = Buffer.from(await file.arrayBuffer());
+  const compressed = await compressScreenImage(rawBuf, file.type || 'image/png');
 
   const [created] = await db
     .insert(prototypeScreens)
@@ -159,8 +161,8 @@ prototypeRoutes.post('/:studyId/prototype/screens', async (c) => {
       width,
       height,
       scrollDirection,
-      imageBytes: buf,
-      mimeType: file.type || 'image/png',
+      imageBytes: compressed.buf,
+      mimeType: compressed.mimeType,
     })
     .returning(PROTOTYPE_SCREEN_META_COLUMNS);
 
