@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import {
   normalizeGuardrailConfig,
   prototypeSyncHotspotsSchema,
@@ -192,7 +192,7 @@ publicPrototypeRoutes.post('/sync/init', async (c) => {
     return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
   }
 
-  if (parsed.data.replaceExisting) {
+  if (parsed.data.syncMode !== 'merge' && parsed.data.replaceExisting) {
     await db.delete(prototypeScreens).where(eq(prototypeScreens.studyId, study.id));
   }
 
@@ -231,6 +231,37 @@ publicPrototypeRoutes.post('/sync/screen', async (c) => {
   const buf = Buffer.from(rawB64, 'base64');
   if (buf.length === 0 || buf.length > 3 * 1024 * 1024) {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Ukuran gambar screen harus <= 3 MB.');
+  }
+
+  if (parsed.data.syncMode === 'merge') {
+    const [existing] = await db
+      .select({ id: prototypeScreens.id, figmaNodeId: prototypeScreens.figmaNodeId })
+      .from(prototypeScreens)
+      .where(
+        and(
+          eq(prototypeScreens.studyId, claims.studyId),
+          eq(prototypeScreens.figmaNodeId, parsed.data.figmaNodeId),
+        ),
+      );
+    if (existing) {
+      await db
+        .update(prototypeScreens)
+        .set({
+          name: parsed.data.name,
+          orderIndex: parsed.data.orderIndex,
+          width: parsed.data.width,
+          height: parsed.data.height,
+          scrollDirection: parsed.data.scrollDirection,
+          fixedTopPx: parsed.data.fixedTopPx,
+          fixedBottomPx: parsed.data.fixedBottomPx,
+          imageBytes: buf,
+          mimeType: parsed.data.mimeType,
+          updatedAt: new Date(),
+        })
+        .where(eq(prototypeScreens.id, existing.id));
+      invalidatePrototypeMetaCache(claims.studyId);
+      return c.json({ screenId: existing.id, figmaNodeId: existing.figmaNodeId, updated: true });
+    }
   }
 
   const [created] = await db
@@ -275,6 +306,27 @@ publicPrototypeRoutes.post('/sync/hotspots', async (c) => {
   const nodeToScreenId = new Map<string, string>();
   for (const s of screens) {
     if (s.figmaNodeId) nodeToScreenId.set(s.figmaNodeId, s.id);
+  }
+
+  if (parsed.data.syncMode === 'merge') {
+    const nodeIdsToClear =
+      parsed.data.replaceHotspotScreenNodeIds && parsed.data.replaceHotspotScreenNodeIds.length > 0
+        ? parsed.data.replaceHotspotScreenNodeIds
+        : Array.from(new Set(parsed.data.hotspots.map((h) => h.screenFigmaNodeId)));
+    const targetScreenIds = nodeIdsToClear
+      .map((nodeId) => nodeToScreenId.get(nodeId))
+      .filter((id): id is string => Boolean(id));
+    if (targetScreenIds.length > 0) {
+      await db
+        .delete(prototypeHotspots)
+        .where(
+          and(
+            eq(prototypeHotspots.studyId, claims.studyId),
+            inArray(prototypeHotspots.screenId, targetScreenIds),
+            ne(prototypeHotspots.figmaNodeId, ''),
+          ),
+        );
+    }
   }
 
   const values = parsed.data.hotspots

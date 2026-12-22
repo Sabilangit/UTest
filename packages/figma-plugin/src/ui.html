@@ -9,8 +9,9 @@
     h1 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
     p { margin: 0 0 12px; color: #52525b; line-height: 1.4; }
     label { display: block; font-size: 11px; font-weight: 500; color: #3f3f46; margin-bottom: 4px; }
-    input { width: 100%; padding: 8px 10px; border: 1px solid #e4e4e7; border-radius: 6px; font-size: 12px; margin-bottom: 10px; font-family: ui-monospace, monospace; }
-    input:focus-visible { outline: 2px solid #18181b; outline-offset: 2px; border-color: #18181b; }
+    input, select { width: 100%; padding: 8px 10px; border: 1px solid #e4e4e7; border-radius: 6px; font-size: 12px; margin-bottom: 10px; background: #fff; color: #18181b; }
+    input { font-family: ui-monospace, monospace; }
+    input:focus-visible, select:focus-visible { outline: 2px solid #18181b; outline-offset: 2px; border-color: #18181b; }
     .row { display: flex; gap: 8px; }
     button { flex: 1; padding: 9px 12px; border-radius: 6px; font-size: 12px; font-weight: 500; cursor: pointer; border: 1px solid #e4e4e7; background: #fff; color: #18181b; }
     button.primary { background: #18181b; color: #fff; border-color: #18181b; }
@@ -21,6 +22,11 @@
     .status.show { display: block; }
     .status.ok { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
     .status.err { background: #fff1f2; border-color: #fecdd3; color: #be123c; }
+    .download-box { margin-top: 10px; padding: 10px; border-radius: 6px; border: 1px solid #e4e4e7; background: #fafafa; display: none; }
+    .download-box.show { display: block; }
+    .download-meta { font-size: 11px; color: #52525b; margin-bottom: 8px; }
+    .btn-link { flex: 1; display: inline-flex; align-items: center; justify-content: center; padding: 8px 10px; border-radius: 6px; font-size: 12px; font-weight: 500; text-decoration: none; cursor: pointer; border: 1px solid #18181b; background: #18181b; color: #fff; }
+    .btn-link:focus-visible { outline: 2px solid #18181b; outline-offset: 2px; }
   </style>
 </head>
 <body>
@@ -34,22 +40,44 @@
     <label for="syncToken">Token Sync (dari Step 1 UTest)</label>
     <input id="syncToken" type="text" placeholder="Tempel token sync..." />
 
+    <label for="syncMode">Mode Sinkronisasi</label>
+    <select id="syncMode">
+      <option value="merge">Perbarui (aman untuk Task & hotspot manual)</option>
+      <option value="replace">Ganti semua screen</option>
+    </select>
+
     <div class="row">
       <button id="syncBtn" class="primary" type="button">Sync ke UTest</button>
       <button id="exportBtn" type="button">Unduh JSON</button>
     </div>
 
     <div id="status" class="status"></div>
+
+    <div id="downloadBox" class="download-box">
+      <div id="downloadMeta" class="download-meta"></div>
+      <div class="row">
+        <a id="downloadLink" class="btn-link" href="#" download="prototype.utest-proto.json">Simpan File JSON</a>
+        <button id="copyJsonBtn" type="button">Salin JSON</button>
+      </div>
+    </div>
   </div>
 
   <script>
     const serverInput = document.getElementById('serverUrl');
     const tokenInput = document.getElementById('syncToken');
+    const syncModeSelect = document.getElementById('syncMode');
     const syncBtn = document.getElementById('syncBtn');
     const exportBtn = document.getElementById('exportBtn');
     const statusEl = document.getElementById('status');
+    const downloadBox = document.getElementById('downloadBox');
+    const downloadMeta = document.getElementById('downloadMeta');
+    const downloadLink = document.getElementById('downloadLink');
+    const copyJsonBtn = document.getElementById('copyJsonBtn');
 
     let mode = 'sync';
+    let lastObjectUrl = null;
+    let lastJsonString = '';
+    let lastFilename = 'prototype.utest-proto.json';
 
     function setStatus(msg, variant) {
       statusEl.textContent = msg;
@@ -61,12 +89,67 @@
       exportBtn.disabled = busy;
     }
 
+    function hideDownloadBox() {
+      downloadBox.className = 'download-box';
+    }
+
+    function makeSafeFilename(rawName) {
+      const base = String(rawName || 'prototype')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 60);
+      return (base || 'prototype') + '.utest-proto.json';
+    }
+
+    function copyTextFallback(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    }
+
+    copyJsonBtn.addEventListener('click', async () => {
+      if (!lastJsonString) return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(lastJsonString);
+        } else if (!copyTextFallback(lastJsonString)) {
+          throw new Error('copy_failed');
+        }
+        setStatus('JSON disalin ke clipboard. Tempel ke file .utest-proto.json lalu impor di UTest.', 'ok');
+      } catch {
+        try {
+          if (copyTextFallback(lastJsonString)) {
+            setStatus('JSON disalin ke clipboard. Tempel ke file .utest-proto.json lalu impor di UTest.', 'ok');
+            return;
+          }
+        } catch {}
+        setStatus('Gagal menyalin JSON ke clipboard.', 'err');
+      }
+    });
+
+    downloadLink.addEventListener('click', (e) => {
+      if (!lastObjectUrl) {
+        e.preventDefault();
+        return;
+      }
+      downloadLink.download = lastFilename;
+    });
+
     syncBtn.addEventListener('click', () => {
       if (!serverInput.value.trim() || !tokenInput.value.trim()) {
         setStatus('URL Server dan Token Sync wajib diisi.', 'err');
         return;
       }
       mode = 'sync';
+      hideDownloadBox();
       setBusy(true);
       setStatus('Membaca frame & hotspot dari Figma...');
       parent.postMessage({ pluginMessage: { type: 'EXTRACT' } }, '*');
@@ -74,6 +157,7 @@
 
     exportBtn.addEventListener('click', () => {
       mode = 'download';
+      hideDownloadBox();
       setBusy(true);
       setStatus('Menyiapkan file .utest-proto.json...');
       parent.postMessage({ pluginMessage: { type: 'EXTRACT' } }, '*');
@@ -97,13 +181,35 @@
       if (msg.type === 'EXTRACTED') {
         const bundle = msg.bundle;
         if (mode === 'download') {
-          const blob = new Blob([JSON.stringify(bundle)], { type: 'application/json' });
-          const a = document.createElement('a');
-          a.href = URL.createObjectURL(blob);
-          a.download = 'prototype.utest-proto.json';
-          a.click();
-          setBusy(false);
-          setStatus(`Berhasil mengekspor ${bundle.screens.length} screen & ${bundle.hotspots.length} hotspot.`, 'ok');
+          try {
+            if (lastObjectUrl) {
+              URL.revokeObjectURL(lastObjectUrl);
+              lastObjectUrl = null;
+            }
+            lastJsonString = JSON.stringify(bundle);
+            lastFilename = makeSafeFilename(bundle.figmaFileName);
+            const blob = new Blob([lastJsonString], { type: 'application/json' });
+            lastObjectUrl = URL.createObjectURL(blob);
+
+            downloadLink.href = lastObjectUrl;
+            downloadLink.download = lastFilename;
+            const sizeKb = Math.max(1, Math.round(blob.size / 1024));
+            const sizeLabel = sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`;
+            downloadMeta.textContent = `${lastFilename} (${sizeLabel}) — ${bundle.screens.length} screen & ${bundle.hotspots.length} hotspot.`;
+            downloadBox.className = 'download-box show';
+
+            // Try auto-download via DOM-attached anchor; Figma may block async clicks
+            // outside a user gesture, so the visible Simpan File JSON link stays ready.
+            try {
+              downloadLink.click();
+            } catch {}
+
+            setStatus('File siap. Jika unduhan tidak mulai otomatis, klik "Simpan File JSON" di bawah.', 'ok');
+          } catch (err) {
+            setStatus(err && err.message ? 'Gagal membuat file JSON: ' + err.message : 'Gagal membuat file JSON.', 'err');
+          } finally {
+            setBusy(false);
+          }
           return;
         }
 
@@ -114,11 +220,13 @@
             'Authorization': 'Bearer ' + tokenInput.value.trim(),
           };
 
+          const syncMode = syncModeSelect.value === 'replace' ? 'replace' : 'merge';
           const initRes = await fetch(base + '/api/public/prototype/sync/init', {
             method: 'POST',
             headers,
             body: JSON.stringify({
-              replaceExisting: true,
+              replaceExisting: syncMode === 'replace',
+              syncMode,
               figmaFileKey: bundle.figmaFileKey,
               figmaFileName: bundle.figmaFileName,
             }),
@@ -130,17 +238,22 @@
             const scrRes = await fetch(base + '/api/public/prototype/sync/screen', {
               method: 'POST',
               headers,
-              body: JSON.stringify(bundle.screens[i]),
+              body: JSON.stringify({ ...bundle.screens[i], syncMode }),
             });
             if (!scrRes.ok) throw new Error('Gagal mengunggah screen ' + bundle.screens[i].name);
           }
 
-          if (bundle.hotspots.length > 0) {
+          if (bundle.hotspots.length > 0 || syncMode === 'merge') {
             setStatus('Menyimpan hotspot interaksi...');
             const hsRes = await fetch(base + '/api/public/prototype/sync/hotspots', {
               method: 'POST',
               headers,
-              body: JSON.stringify({ hotspots: bundle.hotspots }),
+              body: JSON.stringify({
+                syncMode,
+                replaceHotspotScreenNodeIds:
+                  syncMode === 'merge' ? bundle.screens.map((s) => s.figmaNodeId) : undefined,
+                hotspots: bundle.hotspots,
+              }),
             });
             if (!hsRes.ok) throw new Error('Gagal menyimpan hotspot.');
           }

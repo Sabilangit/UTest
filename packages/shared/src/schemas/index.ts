@@ -399,8 +399,11 @@ export const figmaRestImportSchema = z.object({
   accessToken: z.string().min(8).max(255),
 });
 
+export const prototypeSyncModeSchema = z.enum(['replace', 'merge']);
+
 export const figmaImportInitSchema = z.object({
   replaceExisting: z.boolean().optional().default(true),
+  syncMode: prototypeSyncModeSchema.optional().default('replace'),
   figmaFileKey: z.string().min(1).max(120),
   figmaFileName: z.string().max(200).nullable().optional().default(null),
 });
@@ -437,16 +440,19 @@ export const figmaImportBatchFrameSchema = z.object({
 });
 
 export const figmaImportBatchSchema = z.object({
+  syncMode: prototypeSyncModeSchema.optional().default('replace'),
   frames: z.array(figmaImportBatchFrameSchema).min(1).max(8),
 });
 
 export const prototypeSyncInitSchema = z.object({
   replaceExisting: z.boolean().optional().default(true),
+  syncMode: prototypeSyncModeSchema.optional().default('replace'),
   figmaFileKey: z.string().max(120).nullable().optional().default(null),
   figmaFileName: z.string().max(200).nullable().optional().default(null),
 });
 
 export const prototypeSyncScreenSchema = z.object({
+  syncMode: prototypeSyncModeSchema.optional().default('replace'),
   figmaNodeId: z.string().min(1).max(120),
   name: z.string().min(1).max(200),
   orderIndex: z.number().int().min(1).max(500),
@@ -474,12 +480,16 @@ export const prototypeSyncHotspotItemSchema = z.object({
 });
 
 export const prototypeSyncHotspotsSchema = z.object({
+  syncMode: prototypeSyncModeSchema.optional().default('replace'),
+  replaceHotspotScreenNodeIds: z.array(z.string().max(120)).max(2000).optional(),
   hotspots: z.array(prototypeSyncHotspotItemSchema).max(1000),
 });
 
 export const figmaImportFinalizeSchema = z.object({
   figmaFileKey: z.string().min(1).max(120),
   figmaFileName: z.string().max(200).nullable().optional().default(null),
+  syncMode: prototypeSyncModeSchema.optional().default('replace'),
+  replaceHotspotScreenNodeIds: z.array(z.string().max(120)).max(2000).optional(),
   hotspots: z.array(prototypeSyncHotspotItemSchema).max(1000),
   finish: z.boolean().optional().default(true),
 });

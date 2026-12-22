@@ -110,6 +110,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
   const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(() => new Set());
   const [frameSearch, setFrameSearch] = useState('');
   const [importingPlan, setImportingPlan] = useState(false);
+  const [syncMode, setSyncMode] = useState<'merge' | 'replace'>('merge');
   const [importProgress, setImportProgress] = useState<{ pct: number; label: string } | null>(null);
   const [restError, setRestError] = useState<{ code: string; message: string } | null>(null);
   const cancelImportRef = useRef(false);
@@ -166,7 +167,8 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
         method: 'POST',
         headers: authHeaders,
         body: JSON.stringify({
-          replaceExisting: true,
+          replaceExisting: syncMode === 'replace',
+          syncMode,
           figmaFileKey: parsed.figmaFileKey ?? null,
           figmaFileName: parsed.figmaFileName ?? file.name.replace(/\.json$/i, ''),
         }),
@@ -179,19 +181,24 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
         const scrRes = await fetch('/api/public/prototype/sync/screen', {
           method: 'POST',
           headers: authHeaders,
-          body: JSON.stringify(scr),
+          body: JSON.stringify({ ...scr, syncMode }),
         });
         if (!scrRes.ok) {
           throw new Error(`Gagal mengunggah screen "${scr.name}".`);
         }
       }
 
-      if (Array.isArray(parsed.hotspots) && parsed.hotspots.length > 0) {
+      if ((Array.isArray(parsed.hotspots) && parsed.hotspots.length > 0) || syncMode === 'merge') {
         setBundleProgress('Menyimpan hotspot...');
         const hsRes = await fetch('/api/public/prototype/sync/hotspots', {
           method: 'POST',
           headers: authHeaders,
-          body: JSON.stringify({ hotspots: parsed.hotspots }),
+          body: JSON.stringify({
+            syncMode,
+            replaceHotspotScreenNodeIds:
+              syncMode === 'merge' ? parsed.screens.map((s) => s.figmaNodeId) : undefined,
+            hotspots: Array.isArray(parsed.hotspots) ? parsed.hotspots : [],
+          }),
         });
         if (!hsRes.ok) throw new Error('Gagal menyimpan hotspot.');
       }
@@ -430,7 +437,8 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
       await apiFetch(`/api/studies/${studyId}/prototype/import/figma-init`, {
         method: 'POST',
         body: JSON.stringify({
-          replaceExisting: true,
+          replaceExisting: syncMode === 'replace',
+          syncMode,
           figmaFileKey: figmaPlan.fileKey,
           figmaFileName: figmaPlan.fileName,
         }),
@@ -440,6 +448,7 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
         batch: typeof renderable,
       ): Promise<{ importedCount: number; failedNodeIds: string[] }> => {
         const payload = JSON.stringify({
+          syncMode,
           frames: batch.map(({ frame, orderIndex, imageUrl }) => ({
             figmaNodeId: frame.figmaNodeId,
             name: frame.name,
@@ -486,6 +495,8 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
       let savedHotspotCount = 0;
       let finalScreenCount = totalImported;
 
+      const importedNodeIds = renderable.map((item) => item.frame.figmaNodeId);
+
       if (filteredHotspots.length === 0) {
         if (cancelImportRef.current) throw new CancelledImportError();
         setImportProgress({ pct: 95, label: 'Menyelesaikan impor...' });
@@ -496,6 +507,8 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
             body: JSON.stringify({
               figmaFileKey: figmaPlan.fileKey,
               figmaFileName: figmaPlan.fileName,
+              syncMode,
+              replaceHotspotScreenNodeIds: syncMode === 'merge' ? importedNodeIds : undefined,
               hotspots: [],
               finish: true,
             }),
@@ -519,6 +532,9 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
               body: JSON.stringify({
                 figmaFileKey: figmaPlan.fileKey,
                 figmaFileName: figmaPlan.fileName,
+                syncMode,
+                replaceHotspotScreenNodeIds:
+                  syncMode === 'merge' && i === 0 ? importedNodeIds : undefined,
                 hotspots: slice,
                 finish: isLast,
               }),
@@ -725,34 +741,47 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
               Figma: Plugins → Development → Import plugin from manifest (packages/figma-plugin/manifest.json)
             </span>
 
-            <input
-              ref={jsonInputRef}
-              type="file"
-              accept=".json,application/json"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void handleBundleUpload(f);
-              }}
-            />
-            <button
-              type="button"
-              disabled={importingBundle}
-              onClick={() => jsonInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill font-medium cursor-pointer disabled:opacity-50 utest-pressable"
-            >
-              {importingBundle ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  {bundleProgress || 'Mengimpor...'}
-                </>
-              ) : (
-                <>
-                  <FileJson className="w-3.5 h-3.5" />
-                  Impor File (.utest-proto.json)
-                </>
-              )}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Mode impor bundle"
+                disabled={importingBundle}
+                value={syncMode}
+                onChange={(e) => setSyncMode(e.target.value === 'replace' ? 'replace' : 'merge')}
+                className="px-2 py-1.5 text-[11px] border border-ios-sep rounded-xl bg-ios-surface text-ios-ink"
+              >
+                <option value="merge">Perbarui (aman untuk Task)</option>
+                <option value="replace">Ganti semua screen</option>
+              </select>
+
+              <input
+                ref={jsonInputRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleBundleUpload(f);
+                }}
+              />
+              <button
+                type="button"
+                disabled={importingBundle}
+                onClick={() => jsonInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill font-medium cursor-pointer disabled:opacity-50 utest-pressable"
+              >
+                {importingBundle ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    {bundleProgress || 'Mengimpor...'}
+                  </>
+                ) : (
+                  <>
+                    <FileJson className="w-3.5 h-3.5" />
+                    Impor File (.utest-proto.json)
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -984,9 +1013,21 @@ export function PrototypeImportPanel({ studyId, onImported }: PrototypeImportPan
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] text-ios-secondary tabular-nums">
-                  {selectedFrames.length}/{activeFrames.length} screen dipilih
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] text-ios-secondary tabular-nums">
+                    {selectedFrames.length}/{activeFrames.length} screen dipilih
+                  </span>
+                  <select
+                    aria-label="Mode sinkronisasi Figma"
+                    disabled={importingPlan}
+                    value={syncMode}
+                    onChange={(e) => setSyncMode(e.target.value === 'replace' ? 'replace' : 'merge')}
+                    className="px-2 py-1 text-[11px] border border-ios-sep rounded-lg bg-ios-surface text-ios-ink"
+                  >
+                    <option value="merge">Perbarui (aman untuk Task)</option>
+                    <option value="replace">Ganti semua screen</option>
+                  </select>
+                </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"

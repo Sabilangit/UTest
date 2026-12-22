@@ -37,6 +37,7 @@ interface PrototypeCanvasEditorProps {
   onCancelPick?: () => void;
   highlightedHotspotIds?: string[];
   flowHealth?: PrototypeFlowHealth;
+  onOpenBulkFix?: () => void;
   onCreateHotspot: (input: {
     screenId: string;
     xPct: number;
@@ -69,14 +70,26 @@ interface PrototypeCanvasEditorProps {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+function isMissingHotspotTarget(
+  hs: PrototypeHotspotDto,
+  screenMap: Map<string, PrototypeScreenDto>,
+): boolean {
+  return (
+    (hs.actionType === 'navigate' || hs.actionType === 'overlay') &&
+    (!hs.targetScreenId || !screenMap.has(hs.targetScreenId))
+  );
+}
+
 function formatHotspotFlowTag(
   hs: PrototypeHotspotDto,
   screenMap: Map<string, PrototypeScreenDto>,
 ): string {
   if (hs.actionType === 'back') return '↩ Back';
   if (hs.actionType === 'close_overlay') return '× Tutup Overlay';
-  if (!hs.targetScreenId) return hs.actionType === 'overlay' ? '⊞ Overlay' : 'Pilih tujuan';
-  const target = screenMap.get(hs.targetScreenId);
+  if (isMissingHotspotTarget(hs, screenMap)) {
+    return hs.actionType === 'overlay' ? '⚠ Overlay tanpa tujuan' : '⚠ Pilih tujuan';
+  }
+  const target = screenMap.get(hs.targetScreenId!);
   const label = target ? `${target.orderIndex}. ${target.name}` : 'Screen';
   return hs.actionType === 'overlay' ? `⊞ ${label}` : `→ ${label}`;
 }
@@ -91,6 +104,7 @@ export function PrototypeCanvasEditor({
   onCancelPick,
   highlightedHotspotIds = [],
   flowHealth,
+  onOpenBulkFix,
   onCreateHotspot,
   onUpdateHotspot,
   onDeleteHotspot,
@@ -256,6 +270,15 @@ export function PrototypeCanvasEditor({
   const orphans = (flowHealth?.orphanScreenIds ?? [])
     .map((id) => screenById.get(id))
     .filter((s): s is PrototypeScreenDto => Boolean(s));
+  const missingTargetMap = new Map<string, number>();
+  for (const hs of hotspots) {
+    if (isMissingHotspotTarget(hs, screenById) && screenById.has(hs.screenId)) {
+      missingTargetMap.set(hs.screenId, (missingTargetMap.get(hs.screenId) ?? 0) + 1);
+    }
+  }
+  const missingTargetScreens = Array.from(missingTargetMap.entries())
+    .map(([id, count]) => ({ screen: screenById.get(id)!, count }))
+    .sort((a, b) => a.screen.orderIndex - b.screen.orderIndex);
 
   const stepZoom = (dir: -1 | 1) => {
     const current = zoomMode === 'fit' ? 100 : zoomMode;
@@ -366,9 +389,33 @@ export function PrototypeCanvasEditor({
       </div>
 
       {/* Flow Health Strip */}
-      {(deadEnds.length > 0 || orphans.length > 0) && (
+      {(deadEnds.length > 0 || orphans.length > 0 || missingTargetScreens.length > 0) && (
         <div className="px-3.5 py-2 border-b border-amber-200 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/40 flex flex-wrap items-center gap-1.5 text-[11px] text-amber-900 dark:text-amber-200">
           <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+          {missingTargetScreens.length > 0 && (
+            <span className="inline-flex flex-wrap items-center gap-1">
+              <span className="font-medium">Tanpa tujuan:</span>
+              {missingTargetScreens.map(({ screen: s, count }) => (
+                <button
+                  key={`missing-${s.id}`}
+                  type="button"
+                  onClick={() => onSelectScreen(s.id)}
+                  className="px-1.5 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 cursor-pointer tabular-nums"
+                >
+                  {s.orderIndex}. {s.name} ({count})
+                </button>
+              ))}
+              {onOpenBulkFix && (
+                <button
+                  type="button"
+                  onClick={onOpenBulkFix}
+                  className="px-1.5 py-0.5 rounded-md bg-amber-600 text-white hover:bg-amber-700 font-medium cursor-pointer"
+                >
+                  Perbaiki Semua
+                </button>
+              )}
+            </span>
+          )}
           {deadEnds.length > 0 && (
             <span className="inline-flex flex-wrap items-center gap-1">
               <span className="font-medium">Buntu:</span>
@@ -446,6 +493,7 @@ export function PrototypeCanvasEditor({
           {screenHotspots.map((hs) => {
             const isSelected = hs.id === selectedHotspotId;
             const isHighlighted = highlightedHotspotIds.includes(hs.id);
+            const isMissingTarget = isMissingHotspotTarget(hs, screenById);
             const activeBox =
               editState && editState.hotspotId === hs.id
                 ? editState.liveBox
@@ -500,10 +548,14 @@ export function PrototypeCanvasEditor({
                   isHighlighted
                     ? 'border-emerald-600 bg-emerald-500/20'
                     : isSelected
-                      ? 'border-zinc-900 bg-zinc-900/20 cursor-move z-10'
+                      ? isMissingTarget
+                        ? 'border-amber-600 ring-1 ring-amber-500/40 bg-amber-400/25 cursor-move z-10'
+                        : 'border-zinc-900 bg-zinc-900/20 cursor-move z-10'
                       : pickMode
                         ? 'border-amber-500 bg-amber-400/25 hover:bg-amber-400/40 cursor-pointer'
-                        : 'border-zinc-900/70 bg-zinc-900/10 hover:bg-zinc-900/20 cursor-pointer'
+                        : isMissingTarget
+                          ? 'border-amber-500 border-dashed bg-amber-400/20 hover:bg-amber-400/30 cursor-pointer'
+                          : 'border-zinc-900/70 bg-zinc-900/10 hover:bg-zinc-900/20 cursor-pointer'
                 }`}
                 style={{
                   left: `${activeBox.xPct}%`,
@@ -514,9 +566,9 @@ export function PrototypeCanvasEditor({
               >
                 {!drawMode && (
                   <span
-                    className={`pointer-events-none absolute -top-5 left-0 px-1.5 py-0.5 rounded bg-zinc-900 text-white text-[11px] font-medium whitespace-nowrap shadow-xs transition-opacity ${
-                      isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                    }`}
+                    className={`pointer-events-none absolute -top-5 left-0 px-1.5 py-0.5 rounded text-[11px] font-medium whitespace-nowrap shadow-xs transition-opacity ${
+                      isMissingTarget ? 'bg-amber-600 text-white' : 'bg-zinc-900 text-white'
+                    } ${isSelected || isMissingTarget ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
                   >
                     {flowTag}
                   </span>
@@ -640,22 +692,33 @@ export function PrototypeCanvasEditor({
 
             {(selectedHotspot.actionType === 'navigate' ||
               selectedHotspot.actionType === 'overlay') && (
-              <select
-                value={selectedHotspot.targetScreenId ?? ''}
-                onChange={(e) =>
-                  void onUpdateHotspot(selectedHotspot.id, {
-                    targetScreenId: e.target.value || null,
-                  })
-                }
-                className="px-2.5 py-1.5 border border-ios-sep rounded-lg bg-ios-surface text-ios-ink"
-              >
-                <option value="">Pilih screen tujuan...</option>
-                {screens.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.orderIndex}. {s.name}
-                  </option>
-                ))}
-              </select>
+              <div className="space-y-1">
+                <select
+                  value={selectedHotspot.targetScreenId ?? ''}
+                  onChange={(e) =>
+                    void onUpdateHotspot(selectedHotspot.id, {
+                      targetScreenId: e.target.value || null,
+                    })
+                  }
+                  className={`w-full px-2.5 py-1.5 border rounded-lg bg-ios-surface text-ios-ink ${
+                    isMissingHotspotTarget(selectedHotspot, screenById)
+                      ? 'border-amber-500'
+                      : 'border-ios-sep'
+                  }`}
+                >
+                  <option value="">Pilih screen tujuan...</option>
+                  {screens.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.orderIndex}. {s.name}
+                    </option>
+                  ))}
+                </select>
+                {isMissingHotspotTarget(selectedHotspot, screenById) && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                    Tujuan belum terhubung
+                  </p>
+                )}
+              </div>
             )}
 
             {selectedHotspot.actionType === 'navigate' ? (

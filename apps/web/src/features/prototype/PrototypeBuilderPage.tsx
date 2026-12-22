@@ -17,6 +17,7 @@ import {
   analyzePrototypeFlow,
   countWords,
   detectStartSuccessConflict,
+  findShortestScreenPath,
   normalizeGuardrailConfig,
   type MissionSuccessType,
   type ProfileFieldDef,
@@ -58,7 +59,9 @@ import {
   PrototypeCanvasEditor,
   type CanvasPickMode,
 } from './components/PrototypeCanvasEditor.js';
+import { BrokenHotspotsModal } from './components/BrokenHotspotsModal.js';
 import { PrototypeImportPanel } from './components/PrototypeImportPanel.js';
+import { PrototypeLiveWalk } from './components/PrototypeLiveWalk.js';
 import { QueuedScreenImage } from './components/QueuedScreenImage.js';
 
 interface PrototypeStudyResponse {
@@ -89,7 +92,8 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
   const [selectedMissionId, setSelectedMissionId] = useState<string | null>(null);
   const [activeScreenId, setActiveScreenId] = useState<string | null>(null);
   const [pickMode, setPickMode] = useState<CanvasPickMode>(null);
-  const [rightPanelTab, setRightPanelTab] = useState<'canvas' | 'preview'>('canvas');
+  const [rightPanelTab, setRightPanelTab] = useState<'canvas' | 'live' | 'preview'>('canvas');
+  const [bulkFixOpen, setBulkFixOpen] = useState(false);
   const [preFlightOpen, setPreFlightOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [confirmDeleteMissionOpen, setConfirmDeleteMissionOpen] = useState(false);
@@ -586,6 +590,68 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
       toast(`Sorotan petunjuk dipilih: ${hs.label || 'Hotspot'}`);
     }
     setPickMode(null);
+  };
+
+  const handleUpdateHotspot = async (
+    hotspotId: string,
+    patch: Partial<
+      Pick<
+        PrototypeHotspotDto,
+        | 'label'
+        | 'actionType'
+        | 'targetScreenId'
+        | 'transitionType'
+        | 'overlayPosition'
+        | 'xPct'
+        | 'yPct'
+        | 'wPct'
+        | 'hPct'
+      >
+    >,
+  ) => {
+    await queryClient.cancelQueries({ queryKey: ['prototype-data', studyId] });
+    const prevProto = queryClient.getQueryData<PrototypeStudyResponse>(['prototype-data', studyId]);
+    if (prevProto) {
+      queryClient.setQueryData<PrototypeStudyResponse>(['prototype-data', studyId], {
+        ...prevProto,
+        hotspots: prevProto.hotspots.map((h) => (h.id === hotspotId ? { ...h, ...patch } : h)),
+      });
+    }
+    try {
+      await apiFetch(`/api/studies/${studyId}/prototype/hotspots/${hotspotId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      refreshPrototype();
+    } catch (err) {
+      if (prevProto) {
+        queryClient.setQueryData(['prototype-data', studyId], prevProto);
+      }
+      toast(err instanceof ApiError ? err.message : 'Gagal memperbarui hotspot', 'error');
+    }
+  };
+
+  const handleDeleteHotspot = async (hotspotId: string) => {
+    await queryClient.cancelQueries({ queryKey: ['prototype-data', studyId] });
+    const prevProto = queryClient.getQueryData<PrototypeStudyResponse>(['prototype-data', studyId]);
+    if (prevProto) {
+      queryClient.setQueryData<PrototypeStudyResponse>(['prototype-data', studyId], {
+        ...prevProto,
+        hotspots: prevProto.hotspots.filter((h) => h.id !== hotspotId),
+      });
+    }
+    try {
+      await apiFetch(`/api/studies/${studyId}/prototype/hotspots/${hotspotId}`, {
+        method: 'DELETE',
+      });
+      refreshPrototype();
+      toast('Hotspot dihapus');
+    } catch (err) {
+      if (prevProto) {
+        queryClient.setQueryData(['prototype-data', studyId], prevProto);
+      }
+      toast(err instanceof ApiError ? err.message : 'Gagal menghapus hotspot', 'error');
+    }
   };
 
   return (
@@ -1151,13 +1217,56 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                         missionDraft.successType,
                         missionDraft.successValue,
                       );
-                      if (!conflict) return null;
-                      return (
-                        <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-200">
-                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                          <span>{conflict}</span>
-                        </div>
-                      );
+                      if (conflict) {
+                        return (
+                          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-200">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{conflict}</span>
+                          </div>
+                        );
+                      }
+                      if (
+                        missionDraft.successType === 'screen_reached' &&
+                        missionDraft.startUrl &&
+                        missionDraft.successValue &&
+                        screens.some((s) => s.id === missionDraft.startUrl) &&
+                        screens.some((s) => s.id === missionDraft.successValue)
+                      ) {
+                        const shortestPath = findShortestScreenPath(
+                          screens,
+                          hotspots,
+                          missionDraft.startUrl,
+                          missionDraft.successValue,
+                        );
+                        if (!shortestPath) {
+                          return (
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-200">
+                              <span className="inline-flex items-center gap-1.5">
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                Screen tujuan tidak dapat dicapai dari Screen Mulai
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveScreenId(missionDraft.startUrl);
+                                  setRightPanelTab('canvas');
+                                }}
+                                className="px-2 py-0.5 rounded-md bg-white dark:bg-zinc-900 border border-amber-300 dark:border-amber-700 font-medium cursor-pointer"
+                              >
+                                Cek Kanvas
+                              </button>
+                            </div>
+                          );
+                        }
+                        return (
+                          <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 text-xs text-emerald-800 dark:text-emerald-200 tabular-nums">
+                            <span>
+                              Jalur terpendek: {Math.max(0, shortestPath.length - 1)} klik
+                            </span>
+                          </div>
+                        );
+                      }
+                      return null;
                     })()}
                   </div>
 
@@ -1410,6 +1519,15 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                 items={[
                   { id: 'canvas', label: 'Kanvas & Hotspot' },
                   {
+                    id: 'live',
+                    label: (
+                      <span className="inline-flex items-center gap-1">
+                        <Play className="w-3 h-3" aria-hidden="true" />
+                        Uji Live
+                      </span>
+                    ),
+                  },
+                  {
                     id: 'preview',
                     label: (
                       <span className="inline-flex items-center gap-1">
@@ -1432,6 +1550,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                   onCancelPick={() => setPickMode(null)}
                   highlightedHotspotIds={highlightedHotspotIds}
                   flowHealth={analyzePrototypeFlow(screens, hotspots, studyDraft.missions)}
+                  onOpenBulkFix={() => setBulkFixOpen(true)}
                   onCreateHotspot={async (input) => {
                     await queryClient.cancelQueries({ queryKey: ['prototype-data', studyId] });
                     const prevProto = queryClient.getQueryData<PrototypeStudyResponse>([
@@ -1497,69 +1616,58 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                       );
                     }
                   }}
-                  onUpdateHotspot={async (hotspotId, patch) => {
-                    await queryClient.cancelQueries({ queryKey: ['prototype-data', studyId] });
-                    const prevProto = queryClient.getQueryData<PrototypeStudyResponse>([
-                      'prototype-data',
-                      studyId,
-                    ]);
-                    if (prevProto) {
-                      queryClient.setQueryData<PrototypeStudyResponse>(
-                        ['prototype-data', studyId],
-                        {
-                          ...prevProto,
-                          hotspots: prevProto.hotspots.map((h) =>
-                            h.id === hotspotId ? { ...h, ...patch } : h,
-                          ),
-                        },
-                      );
-                    }
-                    try {
-                      await apiFetch(`/api/studies/${studyId}/prototype/hotspots/${hotspotId}`, {
-                        method: 'PATCH',
-                        body: JSON.stringify(patch),
-                      });
-                      refreshPrototype();
-                    } catch (err) {
-                      if (prevProto) {
-                        queryClient.setQueryData(['prototype-data', studyId], prevProto);
-                      }
-                      toast(
-                        err instanceof ApiError ? err.message : 'Gagal memperbarui hotspot',
-                        'error',
-                      );
-                    }
+                  onUpdateHotspot={handleUpdateHotspot}
+                  onDeleteHotspot={handleDeleteHotspot}
+                />
+              ) : rightPanelTab === 'live' ? (
+                <PrototypeLiveWalk
+                  screens={screens}
+                  hotspots={hotspots}
+                  activeScreenId={activeScreenId}
+                  missionStartScreenId={missionDraft?.startUrl ?? ''}
+                  missionSuccessType={missionDraft?.successType ?? 'screen_reached'}
+                  missionSuccessValue={missionDraft?.successValue ?? ''}
+                  onSelectScreen={setActiveScreenId}
+                  onSetStartScreen={(screenId) => {
+                    if (!missionDraft) return;
+                    updateMissionField('startUrl', screenId);
+                    toast('Screen Mulai diperbarui');
                   }}
-                  onDeleteHotspot={async (hotspotId) => {
-                    await queryClient.cancelQueries({ queryKey: ['prototype-data', studyId] });
-                    const prevProto = queryClient.getQueryData<PrototypeStudyResponse>([
-                      'prototype-data',
-                      studyId,
-                    ]);
-                    if (prevProto) {
-                      queryClient.setQueryData<PrototypeStudyResponse>(
-                        ['prototype-data', studyId],
-                        {
-                          ...prevProto,
-                          hotspots: prevProto.hotspots.filter((h) => h.id !== hotspotId),
-                        },
-                      );
-                    }
-                    try {
-                      await apiFetch(`/api/studies/${studyId}/prototype/hotspots/${hotspotId}`, {
-                        method: 'DELETE',
-                      });
-                      refreshPrototype();
-                      toast('Hotspot dihapus');
-                    } catch (err) {
-                      if (prevProto) {
-                        queryClient.setQueryData(['prototype-data', studyId], prevProto);
-                      }
-                      toast(
-                        err instanceof ApiError ? err.message : 'Gagal menghapus hotspot',
-                        'error',
-                      );
-                    }
+                  onSetGoalScreen={(screenId) => {
+                    if (!missionDraft) return;
+                    setMissionDraft({
+                      ...missionDraft,
+                      successType: 'screen_reached',
+                      successValue: screenId,
+                    });
+                    setMissionDirty(true);
+                    toast('Screen Tujuan diperbarui');
+                  }}
+                  onSetGoalHotspot={(hs) => {
+                    if (!missionDraft) return;
+                    setMissionDraft({
+                      ...missionDraft,
+                      successType: 'hotspot_click',
+                      successValue: hs.id,
+                    });
+                    setMissionDirty(true);
+                    toast(`Target hotspot diset: ${hs.label || 'Hotspot'}`);
+                  }}
+                  onApplyRecordedPath={({ startScreenId, goalScreenId, allowedScreenIds }) => {
+                    if (!missionDraft) return;
+                    setMissionDraft({
+                      ...missionDraft,
+                      startUrl: startScreenId,
+                      successType: 'screen_reached',
+                      successValue: goalScreenId,
+                      guardrailConfig: {
+                        ...cfg,
+                        offPathGuardEnabled: true,
+                        allowedUrlPatterns: allowedScreenIds,
+                      },
+                    });
+                    setMissionDirty(true);
+                    toast(`Jalur diterapkan (${allowedScreenIds.length} screen)`);
                   }}
                 />
               ) : (
@@ -1718,6 +1826,19 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
         shareUrl={studyDraft.shareUrl}
         missionCount={studyDraft.missions.length}
         onClose={() => setShareOpen(false)}
+      />
+
+      <BrokenHotspotsModal
+        open={bulkFixOpen}
+        onClose={() => setBulkFixOpen(false)}
+        screens={screens}
+        hotspots={hotspots}
+        onJumpToScreen={(screenId) => {
+          setActiveScreenId(screenId);
+          setRightPanelTab('canvas');
+        }}
+        onUpdateHotspot={handleUpdateHotspot}
+        onDeleteHotspot={handleDeleteHotspot}
       />
     </div>
   );

@@ -4,6 +4,7 @@ import {
   analyzePrototypeFlow,
   detectStartSuccessConflict,
   extractScreenId,
+  findShortestScreenPath,
   isAllowedFigmaImageUrl,
   normalizeHotspotBounds,
   parseFigmaUrl,
@@ -82,5 +83,20 @@ describe('Figma prototype shared helpers', () => {
     );
     assert.deepEqual(health.deadEndScreenIds, ['s4']);
     assert.deepEqual(health.orphanScreenIds, ['s4']);
+  });
+
+  it('finds shortest screen path and detects unreachable targets', () => {
+    const screens = [{ id: 's1' }, { id: 's2' }, { id: 's3' }, { id: 's4' }];
+    const hotspots = [
+      { screenId: 's1', actionType: 'navigate', targetScreenId: 's2' },
+      { screenId: 's2', actionType: 'overlay', targetScreenId: 's3' },
+      { screenId: 's1', actionType: 'navigate', targetScreenId: 's3' },
+      { screenId: 's3', actionType: 'back', targetScreenId: null },
+    ];
+    assert.deepEqual(findShortestScreenPath(screens, hotspots, 's1', 's3'), ['s1', 's3']);
+    assert.deepEqual(findShortestScreenPath(screens, hotspots, 's1', 's2'), ['s1', 's2']);
+    assert.deepEqual(findShortestScreenPath(screens, hotspots, 's2', 's2'), ['s2']);
+    assert.equal(findShortestScreenPath(screens, hotspots, 's1', 's4'), null);
+    assert.equal(findShortestScreenPath(screens, hotspots, 's1', 'missing'), null);
   });
 });

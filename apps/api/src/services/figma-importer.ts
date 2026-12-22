@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, ne } from 'drizzle-orm';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import {
   isAllowedFigmaImageUrl,
@@ -136,46 +136,55 @@ function collectHotspotsFromNode(
       for (const inter of node.interactions) {
         const triggerType = inter.trigger?.type;
         if (triggerType && triggerType !== 'ON_CLICK' && triggerType !== 'ON_PRESS') continue;
-        const action = inter.actions?.[0];
-        if (!action) continue;
+        const actions = Array.isArray(inter.actions) ? inter.actions : [];
 
-        let actionType: PrototypeActionType | null = null;
-        let targetFigmaNodeId: string | null = action.destinationId ?? null;
-        if (action.navigation === 'NAVIGATE' || action.navigation === 'SWAP') {
-          actionType = 'navigate';
-        } else if (action.navigation === 'OVERLAY') {
-          actionType = 'overlay';
-        } else if (action.navigation === 'BACK') {
-          actionType = 'back';
-          targetFigmaNodeId = null;
-        } else if (action.navigation === 'CLOSE') {
-          actionType = 'close_overlay';
-          targetFigmaNodeId = null;
-        } else if (action.type === 'BACK') {
-          actionType = 'back';
-          targetFigmaNodeId = null;
-        } else if (action.type === 'CLOSE') {
-          actionType = 'close_overlay';
-          targetFigmaNodeId = null;
-        } else if (action.type === 'NODE' && targetFigmaNodeId) {
-          actionType = 'navigate';
-        }
+        for (const action of actions) {
+          if (!action) continue;
 
-        if (actionType) {
-          const bounds = normalizeHotspotBounds(box, frameBox);
-          out.push({
-            screenFigmaNodeId,
-            figmaNodeId: node.id,
-            label: (node.name || 'Hotspot').slice(0, 160),
-            ...bounds,
-            actionType,
-            targetFigmaNodeId,
-            transitionType: mapTransition(action.transition?.type, action.transition?.direction),
-            overlayPosition: 'center',
-          });
-          addedFromInteractions = true;
-          break;
+          let actionType: PrototypeActionType | null = null;
+          let targetFigmaNodeId: string | null = action.destinationId ?? null;
+          if (action.navigation === 'NAVIGATE' || action.navigation === 'SWAP') {
+            actionType = 'navigate';
+          } else if (action.navigation === 'OVERLAY') {
+            actionType = 'overlay';
+          } else if (action.navigation === 'BACK') {
+            actionType = 'back';
+            targetFigmaNodeId = null;
+          } else if (action.navigation === 'CLOSE') {
+            actionType = 'close_overlay';
+            targetFigmaNodeId = null;
+          } else if (action.type === 'BACK') {
+            actionType = 'back';
+            targetFigmaNodeId = null;
+          } else if (action.type === 'CLOSE') {
+            actionType = 'close_overlay';
+            targetFigmaNodeId = null;
+          } else if (
+            action.type === 'NODE' &&
+            targetFigmaNodeId &&
+            action.navigation !== 'SCROLL_TO' &&
+            action.navigation !== 'CHANGE_TO'
+          ) {
+            actionType = 'navigate';
+          }
+
+          if (actionType) {
+            const bounds = normalizeHotspotBounds(box, frameBox);
+            out.push({
+              screenFigmaNodeId,
+              figmaNodeId: node.id,
+              label: (node.name || 'Hotspot').slice(0, 160),
+              ...bounds,
+              actionType,
+              targetFigmaNodeId,
+              transitionType: mapTransition(action.transition?.type, action.transition?.direction),
+              overlayPosition: 'center',
+            });
+            addedFromInteractions = true;
+            break;
+          }
         }
+        if (addedFromInteractions) break;
       }
     }
 
@@ -484,10 +493,11 @@ export async function fetchFigmaRenderUrls(params: {
 export async function initFigmaImport(params: {
   studyId: string;
   replaceExisting: boolean;
+  syncMode?: 'replace' | 'merge';
   figmaFileKey: string;
   figmaFileName: string | null;
 }) {
-  if (params.replaceExisting) {
+  if (params.syncMode !== 'merge' && params.replaceExisting) {
     await db.delete(prototypeScreens).where(eq(prototypeScreens.studyId, params.studyId));
   }
 
@@ -512,6 +522,7 @@ export async function initFigmaImport(params: {
 
 export async function importFigmaScreenBatch(params: {
   studyId: string;
+  syncMode?: 'replace' | 'merge';
   frames: {
     figmaNodeId: string;
     name: string;
@@ -534,12 +545,52 @@ export async function importFigmaScreenBatch(params: {
     }),
   );
 
+  const existingByNodeId = new Map<string, string>();
+  if (params.syncMode === 'merge') {
+    const nodeIds = downloaded
+      .filter((d) => Boolean(d.asset))
+      .map((d) => d.frame.figmaNodeId);
+    if (nodeIds.length > 0) {
+      const existing = await db
+        .select({ id: prototypeScreens.id, figmaNodeId: prototypeScreens.figmaNodeId })
+        .from(prototypeScreens)
+        .where(
+          and(
+            eq(prototypeScreens.studyId, params.studyId),
+            inArray(prototypeScreens.figmaNodeId, nodeIds),
+          ),
+        );
+      for (const row of existing) {
+        if (row.figmaNodeId) existingByNodeId.set(row.figmaNodeId, row.id);
+      }
+    }
+  }
+
   const rows: (typeof prototypeScreens.$inferInsert)[] = [];
   const failedNodeIds: string[] = [];
+  let updatedCount = 0;
 
   for (const item of downloaded) {
     if (!item.asset) {
       failedNodeIds.push(item.frame.figmaNodeId);
+      continue;
+    }
+    const existingId = existingByNodeId.get(item.frame.figmaNodeId);
+    if (existingId) {
+      await db
+        .update(prototypeScreens)
+        .set({
+          name: item.frame.name.slice(0, 200),
+          orderIndex: item.frame.orderIndex,
+          width: item.frame.width,
+          height: item.frame.height,
+          scrollDirection: item.frame.scrollDirection,
+          imageBytes: item.asset.buf,
+          mimeType: item.asset.mimeType,
+          updatedAt: new Date(),
+        })
+        .where(eq(prototypeScreens.id, existingId));
+      updatedCount++;
       continue;
     }
     rows.push({
@@ -562,13 +613,15 @@ export async function importFigmaScreenBatch(params: {
       .returning({ id: prototypeScreens.id, figmaNodeId: prototypeScreens.figmaNodeId });
   }
 
-  return { importedCount: rows.length, failedNodeIds };
+  return { importedCount: rows.length + updatedCount, failedNodeIds };
 }
 
 export async function finalizeFigmaImport(params: {
   studyId: string;
   figmaFileKey: string;
   figmaFileName: string | null;
+  syncMode?: 'replace' | 'merge';
+  replaceHotspotScreenNodeIds?: string[];
   hotspots: FigmaPlanHotspot[];
   finish?: boolean;
   preloadedScreens?: { id: string; figmaNodeId: string }[];
@@ -581,6 +634,23 @@ export async function finalizeFigmaImport(params: {
   const nodeToScreenId = new Map<string, string>();
   for (const s of screens) {
     if (s.figmaNodeId) nodeToScreenId.set(s.figmaNodeId, s.id);
+  }
+
+  if (params.syncMode === 'merge' && params.replaceHotspotScreenNodeIds?.length) {
+    const targetScreenIds = params.replaceHotspotScreenNodeIds
+      .map((nodeId) => nodeToScreenId.get(nodeId))
+      .filter((id): id is string => Boolean(id));
+    if (targetScreenIds.length > 0) {
+      await db
+        .delete(prototypeHotspots)
+        .where(
+          and(
+            eq(prototypeHotspots.studyId, params.studyId),
+            inArray(prototypeHotspots.screenId, targetScreenIds),
+            ne(prototypeHotspots.figmaNodeId, ''),
+          ),
+        );
+    }
   }
 
   const hotspotValues = params.hotspots

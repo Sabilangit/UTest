@@ -459,6 +459,7 @@ prototypeRoutes.post('/:studyId/prototype/import/figma-batch', async (c) => {
   try {
     const result = await importFigmaScreenBatch({
       studyId: study.id,
+      syncMode: parsed.data.syncMode,
       frames: parsed.data.frames,
     });
     invalidatePrototypeMetaCache(study.id);

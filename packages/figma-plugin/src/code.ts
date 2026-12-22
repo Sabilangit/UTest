@@ -44,6 +44,72 @@ function mapTransition(type?: string, direction?: string): ExportedHotspot['tran
   return 'dissolve';
 }
 
+function resolveNavigationAction(
+  action: PluginAction | null | undefined,
+): {
+  actionType: ExportedHotspot['actionType'];
+  targetId: string | null;
+  transitionType: ExportedHotspot['transitionType'];
+} | null {
+  if (!action) return null;
+
+  let actionType: ExportedHotspot['actionType'] | null = null;
+  let targetId: string | null = action.destinationId || null;
+
+  if (action.navigation === 'NAVIGATE' || action.navigation === 'SWAP') {
+    actionType = 'navigate';
+  } else if (action.navigation === 'OVERLAY') {
+    actionType = 'overlay';
+  } else if (action.navigation === 'BACK' || action.type === 'BACK') {
+    actionType = 'back';
+    targetId = null;
+  } else if (action.navigation === 'CLOSE' || action.type === 'CLOSE') {
+    actionType = 'close_overlay';
+    targetId = null;
+  } else if (
+    action.type === 'NODE' &&
+    targetId &&
+    action.navigation !== 'SCROLL_TO' &&
+    action.navigation !== 'CHANGE_TO'
+  ) {
+    actionType = 'navigate';
+  }
+
+  if (!actionType) return null;
+  return {
+    actionType,
+    targetId,
+    transitionType: mapTransition(
+      action.transition ? action.transition.type : undefined,
+      action.transition ? action.transition.direction : undefined,
+    ),
+  };
+}
+
+function collectPageFrames(
+  nodes: readonly PluginSceneNode[],
+  out: PluginSceneNode[] = [],
+  depth = 0,
+): PluginSceneNode[] {
+  if (depth > 5) return out;
+  for (let i = 0; i < nodes.length; i++) {
+    const child = nodes[i];
+    if (!child || !child.visible) continue;
+    const box = child.absoluteBoundingBox;
+    if (
+      (child.type === 'FRAME' || child.type === 'COMPONENT') &&
+      box &&
+      box.width > 0 &&
+      box.height > 0
+    ) {
+      out.push(child);
+    } else if (child.type === 'SECTION' && child.children) {
+      collectPageFrames(child.children, out, depth + 1);
+    }
+  }
+  return out;
+}
+
 function collectHotspots(
   node: PluginSceneNode,
   screenId: string,
@@ -53,31 +119,18 @@ function collectHotspots(
   if (!node.visible) return;
   const box = node.absoluteBoundingBox;
   if (box && node.id !== screenId && box.width > 0 && box.height > 0 && node.reactions) {
+    let added = false;
     for (let i = 0; i < node.reactions.length; i++) {
       const r = node.reactions[i];
       const trig = r.trigger ? r.trigger.type : undefined;
       if (trig && trig !== 'ON_CLICK' && trig !== 'ON_PRESS') continue;
-      const action = r.actions && r.actions.length > 0 ? r.actions[0] : r.action;
-      if (!action) continue;
+      const actions =
+        r.actions && r.actions.length > 0 ? r.actions : r.action ? [r.action] : [];
 
-      let actionType: ExportedHotspot['actionType'] | null = null;
-      let targetId: string | null = action.destinationId || null;
+      for (let j = 0; j < actions.length; j++) {
+        const resolved = resolveNavigationAction(actions[j]);
+        if (!resolved) continue;
 
-      if (action.navigation === 'NAVIGATE' || action.navigation === 'SWAP') {
-        actionType = 'navigate';
-      } else if (action.navigation === 'OVERLAY') {
-        actionType = 'overlay';
-      } else if (action.navigation === 'BACK' || action.type === 'BACK') {
-        actionType = 'back';
-        targetId = null;
-      } else if (action.navigation === 'CLOSE' || action.type === 'CLOSE') {
-        actionType = 'close_overlay';
-        targetId = null;
-      } else if (action.type === 'NODE' && targetId) {
-        actionType = 'navigate';
-      }
-
-      if (actionType) {
         const fw = Math.max(1, frameBox.width);
         const fh = Math.max(1, frameBox.height);
         const xPct = clampPct(((box.x - frameBox.x) / fw) * 100);
@@ -93,16 +146,15 @@ function collectHotspots(
           yPct,
           wPct,
           hPct,
-          actionType,
-          targetFigmaNodeId: targetId,
-          transitionType: mapTransition(
-            action.transition ? action.transition.type : undefined,
-            action.transition ? action.transition.direction : undefined,
-          ),
+          actionType: resolved.actionType,
+          targetFigmaNodeId: resolved.targetId,
+          transitionType: resolved.transitionType,
           overlayPosition: 'center',
         });
+        added = true;
         break;
       }
+      if (added) break;
     }
   }
 
@@ -117,20 +169,9 @@ async function extractCurrentPage() {
   const page = figma.currentPage;
   if (page.loadAsync) await page.loadAsync();
 
-  const selectedFrames = page.selection.filter(
-    (n) => n.visible && (n.type === 'FRAME' || n.type === 'COMPONENT') && n.absoluteBoundingBox,
-  );
+  const selectedFrames = collectPageFrames(page.selection);
   const rawFrames =
-    selectedFrames.length > 0
-      ? selectedFrames.slice()
-      : page.children.filter(
-          (n) =>
-            n.visible &&
-            (n.type === 'FRAME' || n.type === 'COMPONENT') &&
-            n.absoluteBoundingBox &&
-            n.absoluteBoundingBox.width > 0 &&
-            n.absoluteBoundingBox.height > 0,
-        );
+    selectedFrames.length > 0 ? selectedFrames : collectPageFrames(page.children);
 
   if (rawFrames.length === 0) {
     figma.ui.postMessage({

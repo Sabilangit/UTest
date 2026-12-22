@@ -150,3 +150,61 @@ export function analyzePrototypeFlow(
 
   return { deadEndScreenIds, orphanScreenIds };
 }
+
+/**
+ * Finds the shortest directed screen path from startScreenId to targetScreenId
+ * via navigate/overlay hotspots. Returns null if unreachable or either screen is missing.
+ */
+export function findShortestScreenPath(
+  screens: { id: string }[],
+  hotspots: { screenId: string; actionType: string; targetScreenId: string | null }[],
+  startScreenId: string,
+  targetScreenId: string,
+): string[] | null {
+  const validScreenIds = new Set(screens.map((s) => s.id));
+  if (!validScreenIds.has(startScreenId) || !validScreenIds.has(targetScreenId)) {
+    return null;
+  }
+  if (startScreenId === targetScreenId) {
+    return [startScreenId];
+  }
+
+  const adj = new Map<string, string[]>();
+  for (const h of hotspots) {
+    if (
+      (h.actionType === 'navigate' || h.actionType === 'overlay') &&
+      h.targetScreenId &&
+      validScreenIds.has(h.screenId) &&
+      validScreenIds.has(h.targetScreenId) &&
+      h.targetScreenId !== h.screenId
+    ) {
+      const list = adj.get(h.screenId);
+      if (list) list.push(h.targetScreenId);
+      else adj.set(h.screenId, [h.targetScreenId]);
+    }
+  }
+
+  const queue: string[] = [startScreenId];
+  const parent = new Map<string, string | null>([[startScreenId, null]]);
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const neighbors = adj.get(cur) ?? [];
+    for (const next of neighbors) {
+      if (parent.has(next)) continue;
+      parent.set(next, cur);
+      if (next === targetScreenId) {
+        const path: string[] = [];
+        let node: string | null = next;
+        while (node !== null) {
+          path.push(node);
+          node = parent.get(node) ?? null;
+        }
+        return path.reverse();
+      }
+      queue.push(next);
+    }
+  }
+
+  return null;
+}
