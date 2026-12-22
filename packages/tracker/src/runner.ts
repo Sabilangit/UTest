@@ -1129,6 +1129,7 @@ async function fetchWithRetry(
     {
       getActiveMissionId: () => activeMission.id,
       getRailOffsetPx: () => ui.getRailOffsetPx(),
+      getTopOffsetPx: () => ui.getTopOffsetPx(),
       onValidClick: ({ target, isWrong, isRage, isDead }) => {
         if (stateLocked || !mState.briefingStarted) return;
         mState.clickCount += 1;
