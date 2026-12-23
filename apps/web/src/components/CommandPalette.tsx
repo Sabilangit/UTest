@@ -237,7 +237,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/40 dark:bg-black/60 flex items-start justify-center pt-[12vh] px-4"
+      className="mz-workspace fixed inset-0 z-50 bg-slate-950/45 dark:bg-black/65 backdrop-blur-[2px] flex items-start justify-center pt-[12vh] px-4 ios-backdrop"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -246,10 +246,10 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         role="dialog"
         aria-modal="true"
         aria-label="Navigasi cepat"
-        className="w-full max-w-lg bg-ios-elevated border border-ios-sep rounded-2xl overflow-hidden shadow-[var(--ios-shadow-sheet)]"
+        className="w-full max-w-lg bg-mz-surface border border-mz-border rounded-2xl overflow-hidden shadow-[var(--ios-shadow-sheet)] mz-tab-enter"
       >
-        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-ios-sep">
-          <Search className="w-4 h-4 text-ios-secondary shrink-0" aria-hidden="true" />
+        <div className="flex items-center gap-2.5 px-4 py-3.5 border-b border-mz-border">
+          <Search className="w-4 h-4 text-mz-accent shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
@@ -277,22 +277,22 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               }
             }}
             placeholder="Cari studi atau lompat ke halaman..."
-            className="w-full text-sm text-ios-ink placeholder:text-ios-secondary/75 focus:outline-none bg-transparent"
+            className="w-full text-sm text-mz-ink placeholder:text-mz-muted/75 focus:outline-none bg-transparent"
           />
-          <kbd className="px-1.5 py-0.5 text-[11px] font-mono bg-ios-fill border border-ios-sep rounded-md text-ios-secondary shrink-0">
+          <kbd className="px-1.5 py-0.5 text-[10px] font-mono bg-mz-tile border border-mz-border rounded-md text-mz-muted shrink-0">
             Esc
           </kbd>
         </div>
 
-        <div id="command-palette-list" role="listbox" className="max-h-[56vh] overflow-y-auto p-1.5">
+        <div id="command-palette-list" role="listbox" className="max-h-[54vh] overflow-y-auto p-2">
           {filtered.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-ios-secondary">
+            <div className="px-4 py-8 text-center text-xs text-mz-muted">
               Tidak ada hasil yang cocok.
             </div>
           ) : (
             groups.map((grp) => (
-              <div key={grp.name} className="mb-1.5 last:mb-0">
-                <div className="px-3 py-1 text-[11px] font-semibold text-ios-secondary">
+              <div key={grp.name} className="mb-2 last:mb-0">
+                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-mz-muted">
                   {grp.name}
                 </div>
                 {grp.items.map((item) => {
@@ -309,27 +309,28 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                       aria-selected={selected}
                       onMouseEnter={() => setActiveIdx(idx)}
                       onClick={() => runAction(item)}
-                      className={`w-full px-3 py-2 rounded-xl flex items-center justify-between gap-3 text-left text-xs cursor-pointer ${
+                      className={`w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-3 text-left text-xs cursor-pointer transition-colors ${
                         selected
-                          ? 'bg-ios-primary text-ios-primary-fg'
-                          : 'text-ios-ink hover:bg-ios-fill-secondary'
+                          ? 'bg-mz-accent-soft text-mz-ink'
+                          : 'text-mz-ink hover:bg-mz-tile/70'
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <Icon
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            selected ? 'text-ios-primary-fg opacity-80' : 'text-ios-secondary'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span className="font-medium truncate">{item.label}</span>
-                      </span>
-                      {item.hint && (
                         <span
-                          className={`text-[11px] truncate max-w-[180px] tabular-nums shrink-0 ${
-                            selected ? 'text-ios-primary-fg opacity-75' : 'text-ios-secondary'
+                          className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 transition-colors ${
+                            selected
+                              ? 'bg-mz-accent text-white border-mz-accent'
+                              : 'bg-mz-tile text-mz-muted border-mz-border'
                           }`}
                         >
+                          <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                        </span>
+                        <span className={`truncate ${selected ? 'font-semibold text-mz-accent' : 'font-medium'}`}>
+                          {item.label}
+                        </span>
+                      </span>
+                      {item.hint && (
+                        <span className="text-[11px] truncate max-w-[180px] tabular-nums shrink-0 text-mz-muted">
                           {item.hint}
                         </span>
                       )}
@@ -339,6 +340,24 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               </div>
             ))
           )}
+        </div>
+
+        <div className="px-4 py-2 border-t border-mz-border bg-mz-tile/60 flex items-center justify-between gap-3 text-[11px] text-mz-muted">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1">
+              <kbd className="px-1.5 py-0.5 rounded bg-mz-surface border border-mz-border font-mono text-[10px] text-mz-ink">
+                ↑↓
+              </kbd>
+              Navigasi
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="px-1.5 py-0.5 rounded bg-mz-surface border border-mz-border font-mono text-[10px] text-mz-ink">
+                ↵
+              </kbd>
+              Buka
+            </span>
+          </div>
+          <span className="font-mono text-[10px]">Ctrl+K</span>
         </div>
       </div>
     </div>

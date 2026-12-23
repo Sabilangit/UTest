@@ -51,14 +51,14 @@
   --ios-sep: #e6eaf0;
   --ios-sep-strong: #cfd7e3;
   --ios-ink: #111827;
-  --ios-secondary: #64748b;
+  --ios-secondary: #526071;
   --ios-primary: #0068ff;
   --ios-primary-hover: #0055d4;
   --ios-primary-fg: #ffffff;
   --ios-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03);
   --ios-shadow-sheet: 0 16px 40px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
 
-  /* Maze Studio Design Tokens (Light primary) */
+  /* Maze Studio Design Tokens (Light primary — WCAG 2.2 AA >= 5.5:1 muted contrast) */
   --mz-surface: #ffffff;
   --mz-canvas: #f7f8fa;
   --mz-tile: #f4f6fa;
@@ -69,7 +69,7 @@
   --mz-accent-soft: #ebf3ff;
   --mz-accent-border: #bfdbfe;
   --mz-ink: #111827;
-  --mz-muted: #64748b;
+  --mz-muted: #526071;
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -97,14 +97,14 @@
   --ios-sep: #242934;
   --ios-sep-strong: #343b4a;
   --ios-ink: #f8fafc;
-  --ios-secondary: #94a3b8;
+  --ios-secondary: #9ca9bc;
   --ios-primary: #3b82f6;
   --ios-primary-hover: #2563eb;
   --ios-primary-fg: #ffffff;
   --ios-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
   --ios-shadow-sheet: 0 20px 48px rgba(0, 0, 0, 0.55);
 
-  /* Maze Studio Design Tokens (Dark fallback) */
+  /* Maze Studio Design Tokens (Dark fallback — WCAG 2.2 AA >= 6.5:1 muted contrast) */
   --mz-surface: #111318;
   --mz-canvas: #0b0d12;
   --mz-tile: #171a21;
@@ -115,7 +115,7 @@
   --mz-accent-soft: rgba(59, 130, 246, 0.16);
   --mz-accent-border: rgba(59, 130, 246, 0.42);
   --mz-ink: #f8fafc;
-  --mz-muted: #94a3b8;
+  --mz-muted: #9ca9bc;
   color-scheme: dark;
 }
 
@@ -448,6 +448,56 @@
   animation: utest-dissolve 180ms var(--ease-out);
 }
 
+/* Purposeful Studio micro-choreography (disabled under prefers-reduced-motion) */
+@keyframes mz-tab-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mz-pop-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes mz-check-draw {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.mz-tab-enter {
+  animation: mz-tab-enter 180ms var(--ease-out) both;
+}
+
+.mz-pop-enter {
+  animation: mz-pop-enter 260ms var(--ease-out) both;
+}
+
+.mz-check-draw {
+  stroke-dasharray: 36;
+  stroke-dashoffset: 36;
+  animation: mz-check-draw 420ms var(--ease-out) 120ms forwards;
+}
+
+.mz-gauge-arc {
+  transition: stroke-dashoffset 520ms var(--ease-out), stroke 220ms ease;
+}
+
 /* iOS Graphite overrides for rrweb-player */
 .rr-player {
   background: var(--ios-surface) !important;
@@ -518,6 +568,17 @@
   --ios-secondary: #52525b;
   --ios-primary: #18181b;
   --ios-primary-fg: #ffffff;
+  --mz-surface: #ffffff;
+  --mz-canvas: #ffffff;
+  --mz-tile: #f4f6fa;
+  --mz-border: #e6eaf0;
+  --mz-border-strong: #cfd7e3;
+  --mz-accent: #0068ff;
+  --mz-accent-hover: #0055d4;
+  --mz-accent-soft: #ebf3ff;
+  --mz-accent-border: #bfdbfe;
+  --mz-ink: #111827;
+  --mz-muted: #526071;
   background-color: #ffffff;
   color: #18181b;
 }
@@ -607,7 +668,18 @@
   .utest-nudge-down,
   .utest-nudge-up,
   .utest-ring-notice,
-  .utest-dissolve {
+  .utest-dissolve,
+  .mz-tab-enter,
+  .mz-pop-enter,
+  .mz-check-draw {
     animation: none !important;
+  }
+
+  .mz-check-draw {
+    stroke-dashoffset: 0 !important;
+  }
+
+  .mz-gauge-arc {
+    transition: none !important;
   }
 }

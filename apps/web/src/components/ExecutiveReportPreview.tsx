@@ -21,6 +21,7 @@ import {
   type TaskChartDatum,
 } from './ReportCharts.js';
 import { SusRatingRuler } from './SusRatingRuler.js';
+import { SusRadialGauge } from './analytics/SusRadialGauge.js';
 import {
   fmtDec,
   type AcademicReportMeta,
@@ -113,6 +114,7 @@ export function ExecutiveReportPreview({
     <div className="space-y-6">
       {/* Header & Executive Verdict */}
       <section className="space-y-4">
+        <div className="h-1 w-full rounded-full bg-gradient-to-r from-[#0068FF] via-[#3B82F6] to-[#93C5FD]" />
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-200 pb-4">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -142,20 +144,50 @@ export function ExecutiveReportPreview({
           </div>
         </div>
 
-        {/* Verdict Banner */}
-        <div className={`rounded-2xl border p-4 sm:p-5 space-y-2.5 ${verdictStyle.wrap}`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-2">
-              <VerdictIcon className={`w-4 h-4 ${verdictStyle.iconColor}`} aria-hidden="true" />
-              <span className="text-sm font-bold text-zinc-900">{digest.verdict.headline}</span>
+        {/* Verdict Banner + Executive SUS Radial Gauge */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
+          <div className={`lg:col-span-8 rounded-2xl border p-4 sm:p-5 flex flex-col justify-between gap-2.5 ${verdictStyle.wrap}`}>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2">
+                  <VerdictIcon className={`w-4 h-4 ${verdictStyle.iconColor}`} aria-hidden="true" />
+                  <span className="text-sm font-bold text-zinc-900">{digest.verdict.headline}</span>
+                </div>
+                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${verdictStyle.badge}`}>
+                  {digest.verdict.badge}
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-zinc-700 leading-relaxed">
+                {digest.verdict.summary}
+              </p>
             </div>
-            <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${verdictStyle.badge}`}>
-              {digest.verdict.badge}
-            </span>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-2 border-t border-black/8 text-[11px] text-zinc-600 tabular-nums">
+              <span>
+                Learnability: <strong className="text-zinc-900">{fmtDec(metrics.learnabilityPct, 1)}%</strong>
+              </span>
+              <span>
+                Efficiency: <strong className="text-zinc-900">{fmtDec(metrics.efficiencyAvgSec, 1)} dtk</strong>
+              </span>
+              <span>
+                Error Rate: <strong className="text-zinc-900">{fmtDec(metrics.errorRatePct, 1)}%</strong>
+              </span>
+            </div>
           </div>
-          <p className="text-xs sm:text-sm text-zinc-700 leading-relaxed">
-            {digest.verdict.summary}
-          </p>
+
+          <div className="lg:col-span-4 rounded-2xl border border-zinc-200 bg-[#F8FAFD] p-4 flex flex-col items-center justify-center">
+            <SusRadialGauge
+              score={data.sus.avgSusScore}
+              interpretation={data.sus.interpretation}
+              size="sm"
+              forceLight
+            />
+            {susAdv.cgs && (
+              <div className="mt-1.5 text-[11px] text-zinc-600 tabular-nums text-center">
+                Sauro–Lewis CGS <strong className="text-zinc-900">{susAdv.cgs.grade}</strong> · Persentil ~
+                {susAdv.cgs.approxPercentile}%
+              </div>
+            )}
+          </div>
         </div>
 
         {/* 4 Core KPI Cards */}

@@ -300,7 +300,7 @@ export function SharedReportPage() {
 
   return (
     <div className="mz-workspace min-h-dvh bg-mz-canvas print:bg-white pb-12 print:pb-0">
-      <header className="print:hidden sticky top-0 z-20 bg-mz-surface border-b border-mz-border">
+      <header className="print:hidden sticky top-0 z-20 bg-mz-surface/92 backdrop-blur-md border-b border-mz-border">
         <div className="max-w-5xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <UTestLogo />
@@ -377,6 +377,7 @@ export function SharedReportPage() {
               {!downloadingPdf && <Download className="w-3.5 h-3.5" aria-hidden="true" />}
               Unduh PDF
             </Button>
+            <ThemeToggleButton className="rounded-lg border-mz-border bg-mz-surface hover:bg-mz-tile" />
           </div>
         </div>
       </header>
@@ -384,7 +385,8 @@ export function SharedReportPage() {
       <main id="main-content" className="max-w-4xl mx-auto px-4 print:px-0 my-6 print:my-0">
         {activeFormat === 'executive' ? (
           <article
-            className="utest-print-paper bg-white text-zinc-900 p-6 sm:p-8 print:p-0 border border-zinc-200 rounded-2xl print:rounded-none print:border-none shadow-sm print:shadow-none"
+            key="shared-executive"
+            className="utest-print-paper bg-white text-zinc-900 p-6 sm:p-8 print:p-0 border border-zinc-200 rounded-2xl print:rounded-none print:border-none shadow-[0_12px_36px_rgba(15,23,42,0.06)] print:shadow-none mz-tab-enter"
             style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
           >
             <ExecutiveReportPreview
@@ -397,15 +399,22 @@ export function SharedReportPage() {
             />
           </article>
         ) : (
-          <AcademicReportPreview
-            data={data}
-            meta={meta}
-            metrics={metrics}
-            scenarios={scenarios}
-            sections={DEFAULT_SECTIONS}
-            visuals={visuals}
-          />
+          <div key="shared-academic" className="mz-tab-enter">
+            <AcademicReportPreview
+              data={data}
+              meta={meta}
+              metrics={metrics}
+              scenarios={scenarios}
+              sections={DEFAULT_SECTIONS}
+              visuals={visuals}
+            />
+          </div>
         )}
+
+        <footer className="print:hidden mt-6 text-center text-[11px] text-mz-muted">
+          Laporan Usability Testing · Dibagikan dalam mode baca (Read-Only) melalui{' '}
+          <span className="font-semibold text-mz-ink">UTest</span> · {meta.reportDate || printDate}
+        </footer>
       </main>
     </div>
   );

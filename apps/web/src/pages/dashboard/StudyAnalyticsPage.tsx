@@ -966,11 +966,17 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                 </div>
               )}
 
+              <span className="sr-only" role="status" aria-live="polite">
+                {liveMode && lastRefreshedAt
+                  ? `Live mode aktif, total ${analytics.totalSessions} sesi responden`
+                  : ''}
+              </span>
+
               {tab === 'overview' && (
                 <div
                   id="analytics-panel-overview"
                   role="tabpanel"
-                  className="space-y-5"
+                  className="space-y-5 mz-tab-enter"
                 >
                   {analytics.totalSessions === 0 && (
                     <EmptyState
@@ -1099,7 +1105,12 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               )}
 
               {tab === 'tasks' && (
-                <div id="analytics-panel-tasks" role="tabpanel" className="space-y-5">
+                <div
+                  key={`tasks-${selectedTaskIdx}`}
+                  id="analytics-panel-tasks"
+                  role="tabpanel"
+                  className="space-y-5 mz-tab-enter"
+                >
                   <TaskReportTables
                     studyId={studyId}
                     tasks={tables.tasks}
@@ -1149,7 +1160,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               )}
 
               {tab === 'issues' && (
-                <div id="analytics-panel-issues" role="tabpanel">
+                <div id="analytics-panel-issues" role="tabpanel" className="mz-tab-enter">
                   <Suspense fallback={<TableSkeleton rows={4} />}>
                     <IssueSynthesisTab
                       studyId={studyId}
@@ -1165,7 +1176,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               )}
 
               {tab === 'sus' && (
-                <div id="analytics-panel-sus" role="tabpanel">
+                <div id="analytics-panel-sus" role="tabpanel" className="mz-tab-enter">
                   <Suspense fallback={<TableSkeleton rows={5} />}>
                     <SusReportTables
                       studyId={studyId}
@@ -1180,7 +1191,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               )}
 
               {tab === 'heatmap' && (
-                <div id="analytics-panel-heatmap" role="tabpanel">
+                <div id="analytics-panel-heatmap" role="tabpanel" className="mz-tab-enter">
                   <ErrorBoundary
                     compact
                     resetKey={studyId}
@@ -1201,7 +1212,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               )}
 
               {tab === 'replay' && (
-                <div id="analytics-panel-replay" role="tabpanel">
+                <div id="analytics-panel-replay" role="tabpanel" className="mz-tab-enter">
                   <Suspense fallback={<TableSkeleton rows={5} />}>
                     <SessionsReplayTab
                       studyId={studyId}

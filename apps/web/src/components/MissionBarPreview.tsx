@@ -203,13 +203,13 @@ export function MissionBarPreview({
   };
 
   return (
-    <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
+    <div className="bg-mz-surface border border-mz-border rounded-xl overflow-hidden">
       {/* Preview Toolbar */}
-      <div className="px-3.5 py-2.5 border-b border-ios-sep bg-ios-fill-secondary flex flex-wrap items-center justify-between gap-2 text-xs text-ios-secondary">
+      <div className="px-3.5 py-2.5 border-b border-mz-border bg-mz-tile flex flex-wrap items-center justify-between gap-2 text-xs text-mz-muted">
         <div className="flex items-center gap-2">
-          <span className="font-semibold text-ios-ink">Live Preview</span>
+          <span className="font-semibold text-mz-ink">Live Preview</span>
           {cfg.checkpoints.length > 0 && !cfg.showCheckpointsInBar && (
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-ios-fill text-ios-ink tabular-nums">
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-mz-surface border border-mz-border text-mz-ink tabular-nums">
               {cfg.checkpoints.length} langkah
             </span>
           )}
@@ -535,10 +535,10 @@ export function MissionBarPreview({
           </div>
         ) : (
         <div
-          className={`w-full border shadow-[0_12px_32px_rgba(0,0,0,0.14)] overflow-hidden transition-colors duration-200 ${
+          className={`w-full border shadow-[0_14px_34px_rgba(15,23,42,0.14)] overflow-hidden transition-colors duration-200 ${
             surfaceTone === 'dark'
-              ? 'bg-zinc-900/92 border-white/15 text-zinc-100'
-              : 'bg-white/95 border-zinc-200 text-zinc-900'
+              ? 'bg-[#111318]/95 border-white/15 text-slate-100'
+              : 'bg-white/95 border-[#E6EAF0] text-[#111827]'
           } ${
             device === 'mobile'
               ? mobileDock === 'top'
@@ -547,22 +547,32 @@ export function MissionBarPreview({
               : 'max-w-[360px] rounded-[20px]'
           }`}
         >
+          {/* Maze Blue Progress Track */}
+          <div className={surfaceTone === 'dark' ? 'h-[3px] w-full bg-white/10' : 'h-[3px] w-full bg-[#E6EAF0]'}>
+            <div
+              className="h-full bg-[#0068FF] transition-[width] duration-200"
+              style={{ width: `${Math.round((orderIndex / Math.max(1, totalMissions)) * 100)}%` }}
+            />
+          </div>
+
           {/* Header */}
           <div
             className={`px-3.5 py-2.5 border-b flex items-center justify-between gap-2 ${
-              surfaceTone === 'dark' ? 'border-white/10' : 'border-zinc-200'
+              surfaceTone === 'dark' ? 'border-white/10' : 'border-[#E6EAF0]'
             }`}
           >
             <div className="flex items-center gap-1.5 min-w-0">
               <GripVertical className="w-3.5 h-3.5 opacity-50 shrink-0" aria-hidden="true" />
               <span
-                className={`text-[11px] font-semibold px-1.5 py-0.5 rounded tabular-nums shrink-0 ${
-                  surfaceTone === 'dark' ? 'bg-white text-zinc-900' : 'bg-zinc-900 text-white'
+                className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border tabular-nums shrink-0 ${
+                  surfaceTone === 'dark'
+                    ? 'bg-blue-500/20 text-blue-300 border-blue-500/40'
+                    : 'bg-[#EBF3FF] text-[#0068FF] border-[#BFDBFE]'
                 }`}
               >
                 Task {orderIndex}/{Math.max(1, totalMissions)}
               </span>
-              <span className="text-xs font-medium truncate">
+              <span className="text-xs font-semibold truncate">
                 {title || 'Judul Task'}
               </span>
             </div>
@@ -640,8 +650,8 @@ export function MissionBarPreview({
             <div
               className={`border-b border-l-[3px] px-3.5 py-2 ${
                 surfaceTone === 'dark'
-                  ? 'bg-zinc-800/75 border-white/10 border-l-zinc-500'
-                  : 'bg-[#F8FAFC] border-zinc-200 border-l-zinc-400'
+                  ? 'bg-[#171a21]/90 border-white/10 border-l-[#3B82F6]'
+                  : 'bg-[#F8FAFC] border-[#E6EAF0] border-l-[#0068FF]'
               }`}
             >
               <div className="flex items-center justify-between">
@@ -715,7 +725,7 @@ export function MissionBarPreview({
             {/* Action Pills */}
             <div className="flex flex-wrap items-center gap-2">
               {successType === 'manual' && (
-                <span className="px-2.5 py-1 rounded-md text-xs font-medium bg-zinc-900 text-white">
+                <span className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-[#0068FF] text-white">
                   Selesai
                 </span>
               )}

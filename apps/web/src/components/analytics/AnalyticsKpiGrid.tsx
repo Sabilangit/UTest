@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { AlertTriangle, Award, ChevronRight, Clock, Layers, Trophy } from 'lucide-react';
 import type { SusInterpretation, UsabilityMetricsSummary } from '@utest/shared';
 import {
@@ -7,6 +8,7 @@ import {
 } from '../maze/index.js';
 import { NarrativeCard } from '../NarrativeCard.js';
 import { Card } from '../ui/index.js';
+import { SusRadialGauge } from './SusRadialGauge.js';
 
 export interface FunnelItem {
   orderIndex: number;
@@ -51,6 +53,7 @@ export function AnalyticsKpiGrid({
   onOpenSusTab,
   onOpenTaskTab,
 }: AnalyticsKpiGridProps) {
+  const [hoveredFunnelIdx, setHoveredFunnelIdx] = useState<number | null>(null);
   const quotaPct = maxRespondents
     ? Math.min(100, Math.round((completedCount / maxRespondents) * 100))
     : null;
@@ -73,25 +76,6 @@ export function AnalyticsKpiGrid({
             text: 'text-rose-700 dark:text-rose-300',
             label: 'Rendah',
           };
-
-  const clampedSus = avgSusScore !== null ? Math.max(0, Math.min(100, avgSusScore)) : null;
-  const susBarCls =
-    avgSusScore === null
-      ? 'bg-ios-fill'
-      : avgSusScore > 70
-        ? 'bg-emerald-600 dark:bg-emerald-400'
-        : avgSusScore >= 50
-          ? 'bg-amber-500 dark:bg-amber-400'
-          : 'bg-rose-600 dark:bg-rose-400';
-
-  const susPillCls =
-    avgSusScore === null
-      ? 'bg-ios-fill-secondary text-ios-secondary border-ios-sep'
-      : avgSusScore > 70
-        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
-        : avgSusScore >= 50
-          ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
-          : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30';
 
   // Identify highest-friction task for immediate researcher triage
   const bottleneck = funnel.reduce<{
@@ -267,7 +251,7 @@ export function AnalyticsKpiGrid({
             onClick={onOpenSusTab}
             className="w-full p-5 text-left hover:bg-mz-tile/60 transition-colors cursor-pointer group"
           >
-            <div className="flex items-center justify-between text-xs text-mz-muted">
+            <div className="flex items-center justify-between text-xs text-mz-muted mb-2">
               <span className="inline-flex items-center gap-1.5 font-medium">
                 <Award className="w-3.5 h-3.5 text-mz-muted" aria-hidden="true" />
                 Skor SUS Keseluruhan
@@ -278,46 +262,11 @@ export function AnalyticsKpiGrid({
               />
             </div>
 
-            <div className="flex items-baseline justify-between gap-2 mt-2">
-              <span className="text-3xl font-bold text-mz-ink tabular-nums tracking-[-0.03em]">
-                {avgSusScore !== null ? avgSusScore.toFixed(1) : '-'}
-              </span>
-              {avgSusScore !== null && susInterpretation && (
-                <span
-                  className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${susPillCls}`}
-                >
-                  Grade {susInterpretation.grade} · {susInterpretation.adjective}
-                </span>
-              )}
-            </div>
-
-            {clampedSus !== null ? (
-              <div className="mt-3 space-y-1">
-                <div
-                  className="relative h-2 w-full bg-mz-tile rounded-full overflow-hidden"
-                  title="Skor 0 sampai 100 (Acceptable > 70, Grade B >= 68)"
-                >
-                  <div
-                    className={`h-full transition-[width] duration-200 ease-[var(--ease-out)] ${susBarCls}`}
-                    style={{ width: `${clampedSus}%` }}
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-0 bottom-0 left-[50%] w-px bg-mz-ink/30"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-0 bottom-0 left-[70%] w-0.5 bg-mz-ink/45"
-                  />
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-mz-muted tabular-nums">
-                  <span>{susInterpretation ? susInterpretation.acceptability : 'Skala 0-100'}</span>
-                  <span>Acceptable &gt; 70</span>
-                </div>
-              </div>
-            ) : (
-              <div className="text-[11px] text-mz-muted mt-2">Belum ada data SUS</div>
-            )}
+            <SusRadialGauge
+              score={avgSusScore}
+              interpretation={susInterpretation}
+              size="sm"
+            />
           </button>
 
           <div className="grid grid-cols-3 divide-x divide-mz-border border-t border-mz-border bg-mz-tile">
@@ -382,37 +331,37 @@ export function AnalyticsKpiGrid({
 
       {/* Ringkasan 4 Metrik Usability */}
       {usabilityMetrics && usabilityMetrics.totalOpportunities > 0 && (
-        <Card className="overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-ios-sep flex items-center justify-between">
-            <h2 className="text-xs font-semibold text-ios-ink">
+        <Card className="overflow-hidden rounded-xl border-mz-border bg-mz-surface">
+          <div className="px-4 py-2.5 border-b border-mz-border flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-mz-ink">
               Ringkasan 4 Metrik Usability
             </h2>
-            <span className="text-[11px] text-ios-secondary tabular-nums">
+            <span className="text-[11px] text-mz-muted tabular-nums">
               {usabilityMetrics.totalOpportunities} percobaan task
             </span>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-ios-sep">
+          <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-mz-border">
             <div className="px-4 py-3">
-              <div className="text-[11px] text-ios-secondary">Learnability</div>
-              <div className="text-lg font-semibold text-ios-ink tabular-nums mt-0.5">
+              <div className="text-[11px] text-mz-muted">Learnability</div>
+              <div className="text-lg font-semibold text-mz-ink tabular-nums mt-0.5">
                 {usabilityMetrics.learnabilityPct.toFixed(1)}%
               </div>
-              <div className="text-[11px] text-ios-secondary tabular-nums">
+              <div className="text-[11px] text-mz-muted tabular-nums">
                 {usabilityMetrics.totalSuccesses}/{usabilityMetrics.totalOpportunities} berhasil
               </div>
             </div>
             <div className="px-4 py-3">
-              <div className="text-[11px] text-ios-secondary">Efficiency</div>
-              <div className="text-lg font-semibold text-ios-ink tabular-nums mt-0.5">
+              <div className="text-[11px] text-mz-muted">Efficiency</div>
+              <div className="text-lg font-semibold text-mz-ink tabular-nums mt-0.5">
                 {usabilityMetrics.efficiencyAvgSec.toFixed(2)}{' '}
-                <span className="text-xs font-normal text-ios-secondary">dtk</span>
+                <span className="text-xs font-normal text-mz-muted">dtk</span>
               </div>
-              <div className="text-[11px] text-ios-secondary tabular-nums">
+              <div className="text-[11px] text-mz-muted tabular-nums">
                 Rata-rata {usabilityMetrics.attemptedTaskCount} task
               </div>
             </div>
             <div className="px-4 py-3">
-              <div className="text-[11px] text-ios-secondary">Error Rate</div>
+              <div className="text-[11px] text-mz-muted">Error Rate</div>
               <div
                 className={`text-lg font-semibold tabular-nums mt-0.5 ${
                   usabilityMetrics.errorRatePct > 25
@@ -424,16 +373,16 @@ export function AnalyticsKpiGrid({
               >
                 {usabilityMetrics.errorRatePct.toFixed(1)}%
               </div>
-              <div className="text-[11px] text-ios-secondary tabular-nums">
+              <div className="text-[11px] text-mz-muted tabular-nums">
                 {usabilityMetrics.totalErrorAttempts}/{usabilityMetrics.totalOpportunities} ada error
               </div>
             </div>
             <div className="px-4 py-3">
-              <div className="text-[11px] text-ios-secondary">Satisfaction (SUS)</div>
-              <div className="text-lg font-semibold text-ios-ink tabular-nums mt-0.5">
+              <div className="text-[11px] text-mz-muted">Satisfaction (SUS)</div>
+              <div className="text-lg font-semibold text-mz-ink tabular-nums mt-0.5">
                 {avgSusScore !== null ? avgSusScore.toFixed(1) : '-'}
               </div>
-              <div className="text-[11px] text-ios-secondary">
+              <div className="text-[11px] text-mz-muted">
                 {susInterpretation
                   ? `${susInterpretation.acceptability} · Grade ${susInterpretation.grade}`
                   : 'Belum tersedia'}
@@ -444,17 +393,17 @@ export function AnalyticsKpiGrid({
       )}
 
       {/* Funnel per Task */}
-      <Card className="p-5 space-y-4">
+      <Card className="p-5 space-y-4 rounded-xl border-mz-border bg-mz-surface">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-ios-ink">
+            <h2 className="text-sm font-semibold text-mz-ink">
               Task mana yang paling sering gagal atau butuh petunjuk?
             </h2>
-            <p className="text-[11px] text-ios-secondary mt-0.5">
-              Klik salah satu task untuk memeriksa tabel percobaan dan rekaman sesi.
+            <p className="text-[11px] text-mz-muted mt-0.5">
+              Arahkan kursor untuk rincian atau klik task untuk membuka tabel percobaan &amp; jalur.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-ios-secondary">
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-mz-muted">
             <span className="inline-flex items-center gap-1.5">
               <span
                 className="w-2.5 h-2.5 rounded-sm bg-emerald-600 dark:bg-emerald-400"
@@ -487,59 +436,95 @@ export function AnalyticsKpiGrid({
             const failCount = f.giveUp + f.dropOff;
             const failPct = f.totalAttempts > 0 ? Math.max(0, 100 - uPct - aPct) : 0;
             const isBottleneck = bottleneck?.idx === fIdx;
+            const isHovered = hoveredFunnelIdx === fIdx;
             return (
               <button
                 key={f.orderIndex}
                 type="button"
                 aria-label={`Task ${f.orderIndex}: ${f.title}. Murni ${uPct}%, Petunjuk ${aPct}%, Gagal ${failPct}%`}
                 onClick={() => onOpenTaskTab(fIdx)}
-                className={`w-full text-left space-y-1.5 rounded-xl p-2.5 transition-colors cursor-pointer group ${
-                  isBottleneck
-                    ? 'bg-ios-fill-secondary hover:bg-ios-fill'
-                    : 'hover:bg-ios-fill-secondary'
+                onMouseEnter={() => setHoveredFunnelIdx(fIdx)}
+                onMouseLeave={() => setHoveredFunnelIdx(null)}
+                onFocus={() => setHoveredFunnelIdx(fIdx)}
+                onBlur={() => setHoveredFunnelIdx(null)}
+                className={`w-full text-left space-y-2 rounded-xl border p-3 transition-colors cursor-pointer group ${
+                  isHovered
+                    ? 'bg-mz-tile border-mz-accent/40'
+                    : isBottleneck
+                      ? 'bg-mz-tile/70 border-amber-200/80 dark:border-amber-500/30 hover:bg-mz-tile'
+                      : 'border-transparent hover:bg-mz-tile/70 hover:border-mz-border'
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-ios-ink inline-flex items-center gap-2">
-                    <span>
-                      Task {f.orderIndex}: {f.title}
+                  <span className="font-medium text-mz-ink inline-flex items-center gap-2">
+                    <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-mz-surface border border-mz-border text-[10px] font-bold text-mz-muted tabular-nums shrink-0">
+                      {f.orderIndex}
                     </span>
+                    <span>{f.title}</span>
                     {isBottleneck && (
                       <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30">
                         Friksi tertinggi
                       </span>
                     )}
                   </span>
-                  <span className="inline-flex items-center gap-2 text-[11px] text-ios-secondary tabular-nums">
+                  <span className="inline-flex items-center gap-2 text-[11px] text-mz-muted tabular-nums">
                     <span>
                       Murni {uPct}% · Petunjuk {aPct}% · Gagal {failPct}%
                     </span>
-                    <span className="font-semibold text-ios-ink">
+                    <span className="font-semibold text-mz-ink">
                       ({f.unassistedSuccess + f.assistedSuccess}/{f.totalAttempts})
                     </span>
                     <ChevronRight
-                      className="w-3.5 h-3.5 text-ios-secondary group-hover:translate-x-0.5 transition-transform"
+                      className="w-3.5 h-3.5 text-mz-muted group-hover:translate-x-0.5 group-hover:text-mz-accent transition-transform"
                       aria-hidden="true"
                     />
                   </span>
                 </div>
-                <div className="h-3.5 w-full bg-ios-fill rounded-full overflow-hidden flex">
-                  <div
-                    className="bg-emerald-600 dark:bg-emerald-400 transition-[width] duration-200"
-                    style={{ width: `${(f.unassistedSuccess / tot) * 100}%` }}
-                    title={`Sukses Murni: ${f.unassistedSuccess} (${uPct}%)`}
-                  />
-                  <div
-                    className="bg-amber-400 transition-[width] duration-200"
-                    style={{ width: `${(f.assistedSuccess / tot) * 100}%` }}
-                    title={`Sukses + Petunjuk: ${f.assistedSuccess} (${aPct}%)`}
-                  />
-                  <div
-                    className="bg-rose-500 transition-[width] duration-200"
-                    style={{ width: `${(failCount / tot) * 100}%` }}
-                    title={`Menyerah / Drop-off: ${failCount} (${failPct}%)`}
-                  />
+                <div className="h-5 w-full bg-mz-tile border border-mz-border/60 rounded-lg overflow-hidden flex text-[10px] font-semibold tabular-nums">
+                  {f.unassistedSuccess > 0 && (
+                    <div
+                      className="bg-emerald-600 dark:bg-emerald-500 text-white flex items-center justify-center overflow-hidden transition-[width] duration-200"
+                      style={{ width: `${(f.unassistedSuccess / tot) * 100}%` }}
+                      title={`Sukses Murni: ${f.unassistedSuccess} (${uPct}%)`}
+                    >
+                      {uPct >= 14 ? `${uPct}%` : ''}
+                    </div>
+                  )}
+                  {f.assistedSuccess > 0 && (
+                    <div
+                      className="bg-amber-400 text-amber-950 flex items-center justify-center overflow-hidden transition-[width] duration-200"
+                      style={{ width: `${(f.assistedSuccess / tot) * 100}%` }}
+                      title={`Sukses + Petunjuk: ${f.assistedSuccess} (${aPct}%)`}
+                    >
+                      {aPct >= 14 ? `${aPct}%` : ''}
+                    </div>
+                  )}
+                  {failCount > 0 && (
+                    <div
+                      className="bg-rose-500 text-white flex items-center justify-center overflow-hidden transition-[width] duration-200"
+                      style={{ width: `${(failCount / tot) * 100}%` }}
+                      title={`Menyerah: ${f.giveUp} · Drop-off: ${f.dropOff} (${failPct}%)`}
+                    >
+                      {failPct >= 14 ? `${failPct}%` : ''}
+                    </div>
+                  )}
                 </div>
+                {isHovered && f.totalAttempts > 0 && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-mz-muted tabular-nums pt-0.5">
+                    <span className="text-emerald-700 dark:text-emerald-300 font-medium">
+                      Sukses Murni: {f.unassistedSuccess}
+                    </span>
+                    <span className="text-amber-800 dark:text-amber-300 font-medium">
+                      +Petunjuk: {f.assistedSuccess}
+                    </span>
+                    <span className="text-rose-700 dark:text-rose-300 font-medium">
+                      Menyerah: {f.giveUp}
+                    </span>
+                    <span className="text-rose-700 dark:text-rose-300 font-medium">
+                      Drop-off: {f.dropOff}
+                    </span>
+                  </div>
+                )}
               </button>
             );
           })}

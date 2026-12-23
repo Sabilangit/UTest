@@ -348,7 +348,7 @@ export class MissionBarUI {
       }
       button:not(:disabled):active { transform: scale(0.97); }
       button:focus-visible, textarea:focus-visible, input:focus-visible {
-        outline: 2px solid var(--ut-ink, #18181B);
+        outline: 2px solid var(--ut-btn-primary, #0068FF);
         outline-offset: 2px;
       }
       @media (prefers-reduced-motion: reduce) {
@@ -359,22 +359,26 @@ export class MissionBarUI {
         }
       }
       .wrap {
-        --ut-bg: rgba(255, 255, 255, 0.92);
+        --ut-bg: rgba(255, 255, 255, 0.94);
         --ut-bg-solid: #FFFFFF;
-        --ut-border: rgba(24, 24, 27, 0.12);
-        --ut-border-strong: rgba(24, 24, 27, 0.22);
-        --ut-specular: rgba(255, 255, 255, 0.78);
-        --ut-ink: #18181B;
-        --ut-muted: #52525B;
-        --ut-subtle: #F4F4F5;
-        --ut-divider: #E4E4E7;
+        --ut-border: rgba(15, 23, 42, 0.12);
+        --ut-border-strong: rgba(15, 23, 42, 0.22);
+        --ut-specular: rgba(255, 255, 255, 0.85);
+        --ut-ink: #111827;
+        --ut-muted: #526071;
+        --ut-subtle: #F4F6FA;
+        --ut-divider: #E6EAF0;
         --ut-ctx-bg: #F8FAFC;
-        --ut-ctx-accent: #D4D4D8;
+        --ut-ctx-accent: #0068FF;
+        --ut-badge-bg: #EBF3FF;
+        --ut-badge-border: #BFDBFE;
+        --ut-badge-fg: #0068FF;
         --ut-btn-bg: #FFFFFF;
-        --ut-btn-hover: #F4F4F5;
-        --ut-btn-primary: #18181B;
+        --ut-btn-hover: #F4F6FA;
+        --ut-btn-primary: #0068FF;
+        --ut-btn-primary-hover: #0055D4;
         --ut-btn-primary-fg: #FFFFFF;
-        --ut-shadow: 0 18px 42px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05);
+        --ut-shadow: 0 18px 42px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05);
         position: fixed;
         width: 350px;
         z-index: 2147483647;
@@ -382,22 +386,26 @@ export class MissionBarUI {
         pointer-events: auto;
       }
       .wrap.theme-dark {
-        --ut-bg: rgba(24, 24, 27, 0.90);
-        --ut-bg-solid: #18181B;
+        --ut-bg: rgba(17, 19, 24, 0.93);
+        --ut-bg-solid: #111318;
         --ut-border: rgba(255, 255, 255, 0.14);
         --ut-border-strong: rgba(255, 255, 255, 0.26);
-        --ut-specular: rgba(255, 255, 255, 0.12);
-        --ut-ink: #F4F4F5;
-        --ut-muted: #A1A1AA;
-        --ut-subtle: rgba(255, 255, 255, 0.09);
-        --ut-divider: rgba(255, 255, 255, 0.12);
-        --ut-ctx-bg: rgba(39, 39, 42, 0.78);
-        --ut-ctx-accent: #52525B;
-        --ut-btn-bg: rgba(39, 39, 42, 0.85);
-        --ut-btn-hover: rgba(63, 63, 70, 0.9);
-        --ut-btn-primary: #FAFAFA;
-        --ut-btn-primary-fg: #18181B;
-        --ut-shadow: 0 20px 44px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.28);
+        --ut-specular: rgba(255, 255, 255, 0.1);
+        --ut-ink: #F8FAFC;
+        --ut-muted: #9CA9BC;
+        --ut-subtle: rgba(255, 255, 255, 0.08);
+        --ut-divider: #242934;
+        --ut-ctx-bg: rgba(23, 26, 33, 0.88);
+        --ut-ctx-accent: #3B82F6;
+        --ut-badge-bg: rgba(59, 130, 246, 0.18);
+        --ut-badge-border: rgba(59, 130, 246, 0.42);
+        --ut-badge-fg: #93C5FD;
+        --ut-btn-bg: rgba(23, 26, 33, 0.9);
+        --ut-btn-hover: rgba(36, 41, 52, 0.95);
+        --ut-btn-primary: #3B82F6;
+        --ut-btn-primary-hover: #2563EB;
+        --ut-btn-primary-fg: #FFFFFF;
+        --ut-shadow: 0 20px 44px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.3);
       }
       .wrap.bottom-right { right: ${FLOATING_CORNER_MARGIN}px; bottom: ${FLOATING_CORNER_MARGIN}px; left: auto; top: auto; }
       .wrap.bottom-left { left: ${FLOATING_CORNER_MARGIN}px; bottom: ${FLOATING_CORNER_MARGIN}px; right: auto; top: auto; }
@@ -710,12 +718,13 @@ export class MissionBarUI {
       }
       .header-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
       .badge {
-        background: var(--ut-subtle);
-        color: var(--ut-ink);
+        background: var(--ut-badge-bg);
+        color: var(--ut-badge-fg);
+        border: 1px solid var(--ut-badge-border);
         font-size: 11px;
         font-weight: 600;
-        padding: 2px 7px;
-        border-radius: 6px;
+        padding: 2px 8px;
+        border-radius: 999px;
         font-variant-numeric: tabular-nums;
         flex-shrink: 0;
       }
@@ -941,11 +950,14 @@ export class MissionBarUI {
         background: var(--ut-btn-primary);
         color: var(--ut-btn-primary-fg);
         border: none;
-        border-radius: 8px;
-        padding: 6px 12px;
+        border-radius: 9px;
+        padding: 6px 13px;
         font-size: 12px;
-        font-weight: 500;
+        font-weight: 600;
         cursor: pointer;
+      }
+      @media (hover: hover) and (pointer: fine) {
+        .btn-primary:hover:not(:disabled) { background: var(--ut-btn-primary-hover); }
       }
       .btn-secondary {
         background: var(--ut-btn-bg);
@@ -1362,12 +1374,12 @@ export class MissionBarUI {
       }
       .modal-card {
         background: #FFFFFF;
-        border: 1px solid #E4E4E7;
-        border-radius: 12px;
+        border: 1px solid #E6EAF0;
+        border-radius: 16px;
         width: 100%;
         max-width: 400px;
-        padding: 20px;
-        box-shadow: 0 12px 32px rgba(0,0,0,0.14);
+        padding: 22px;
+        box-shadow: 0 20px 44px rgba(15, 23, 42, 0.16);
       }
       .seq-grid {
         display: grid;
@@ -1376,38 +1388,45 @@ export class MissionBarUI {
         margin: 10px 0 4px;
       }
       .seq-btn {
-        height: 40px;
-        border: 1px solid #E4E4E7;
-        border-radius: 6px;
+        height: 42px;
+        border: 1px solid #E6EAF0;
+        border-radius: 10px;
         background: #FFFFFF;
+        color: #111827;
         font-size: 13px;
         font-weight: 600;
         cursor: pointer;
       }
+      @media (hover: hover) and (pointer: fine) {
+        .seq-btn:hover {
+          border-color: #93C5FD;
+          background: #EBF3FF;
+        }
+      }
       .seq-btn.selected {
-        background: #18181B;
+        background: #0068FF;
         color: #FFFFFF;
-        border-color: #18181B;
+        border-color: #0068FF;
       }
       .seq-labels {
         display: flex;
         justify-content: space-between;
         font-size: 11px;
-        color: #71717A;
+        color: #526071;
         margin-bottom: 12px;
       }
       .textarea {
         width: 100%;
-        border: 1px solid #E4E4E7;
-        border-radius: 8px;
+        border: 1px solid #E6EAF0;
+        border-radius: 10px;
         padding: 8px 10px;
         font-size: 13px;
         resize: vertical;
         margin-top: 6px;
       }
-      .modal-title { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
-      .modal-prompt { font-size: 13px; color: #3F3F46; margin-top: 10px; }
-      .modal-prompt-text { font-size: 13px; color: #3F3F46; margin-top: 8px; }
+      .modal-title { font-size: 15px; font-weight: 600; color: #111827; margin-bottom: 4px; }
+      .modal-prompt { font-size: 13px; color: #111827; font-weight: 500; margin-top: 10px; }
+      .modal-prompt-text { font-size: 13px; color: #111827; font-weight: 500; margin-top: 8px; }
       .feedback-chips {
         display: flex;
         flex-wrap: wrap;
@@ -1418,22 +1437,22 @@ export class MissionBarUI {
         min-height: 34px;
         padding: 5px 10px;
         border-radius: 999px;
-        border: 1px solid #E4E4E7;
-        background: #FAFAFA;
-        color: #3F3F46;
+        border: 1px solid #E6EAF0;
+        background: #F4F6FA;
+        color: #111827;
         font-size: 11px;
         font-weight: 500;
         cursor: pointer;
         transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
       }
       .feedback-chip:hover {
-        background: #F4F4F5;
-        border-color: #D4D4D8;
+        background: #EBF3FF;
+        border-color: #BFDBFE;
       }
       .feedback-chip.selected {
-        background: #18181B;
+        background: #0068FF;
         color: #FFFFFF;
-        border-color: #18181B;
+        border-color: #0068FF;
       }
       .modal-actions { margin-top: 14px; display: flex; justify-content: flex-end; }
       .footer-left { display: flex; gap: 6px; align-items: center; }

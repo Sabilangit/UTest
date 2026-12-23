@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, ExternalLink, Trophy } from 'lucide-react';
+import { CheckCircle2, ExternalLink } from 'lucide-react';
 import { parseThankYouMessage } from '@utest/shared';
 import { apiFetch } from '../../api/client.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
@@ -44,12 +44,27 @@ export function ThankYouPage() {
         <ThemeToggleButton className="rounded-lg border-mz-border bg-mz-surface hover:bg-mz-tile" />
       </div>
 
-      <div className="w-full max-w-md bg-mz-surface border border-mz-border rounded-2xl p-7 text-center space-y-5 shadow-[0_12px_32px_rgba(15,23,42,0.06)]">
+      <div className="w-full max-w-md bg-mz-surface border border-mz-border rounded-2xl p-7 text-center space-y-5 shadow-[0_14px_38px_rgba(15,23,42,0.08)] mz-tab-enter">
         <div className="flex justify-center">
           <UTestLogo />
         </div>
-        <div className="w-13 h-13 rounded-2xl bg-emerald-50 border border-emerald-200/80 dark:bg-emerald-500/15 dark:border-emerald-500/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
-          <Trophy className="w-6 h-6" aria-hidden="true" />
+        <div className="relative w-16 h-16 mx-auto flex items-center justify-center mz-pop-enter">
+          <span
+            aria-hidden="true"
+            className="absolute inset-0 rounded-full bg-emerald-500/12 dark:bg-emerald-400/15"
+          />
+          <div className="relative w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200/90 dark:bg-emerald-500/20 dark:border-emerald-500/35 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+            <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" aria-hidden="true">
+              <path
+                d="M5 12.5L9.5 17L19 7.5"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="mz-check-draw"
+              />
+            </svg>
+          </div>
         </div>
         <div className="space-y-1.5">
           <h1 className="text-xl font-bold text-mz-ink tracking-tight">

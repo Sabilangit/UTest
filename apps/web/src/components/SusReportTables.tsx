@@ -14,6 +14,7 @@ import { CollapsibleSection } from './CollapsibleSection.js';
 import { MazeBlockIcon, MazeStatTile } from './maze/index.js';
 import { SessionStatusBadge, ViewportBadge } from './StatusBadge.js';
 import { SusRatingRuler } from './SusRatingRuler.js';
+import { SusRadialGauge } from './analytics/SusRadialGauge.js';
 import type { DeleteSessionRequest } from './TaskReportTables.js';
 import { useToast } from './ToastProvider.js';
 import { Button, buttonClasses } from './ui/index.js';
@@ -95,6 +96,23 @@ export function SusReportTables({
     return Math.round((sum / sus.rawTable.length) * 10) / 10;
   });
 
+  const gradeBuckets = (['A', 'B', 'C', 'D', 'F'] as const).map((grade) => {
+    const count = sus.calculationTable.filter((row) => row.grade === grade).length;
+    const total = sus.calculationTable.length;
+    return {
+      grade,
+      count,
+      pct: total > 0 ? Math.round((count / total) * 100) : 0,
+      barCls:
+        grade === 'A' || grade === 'B'
+          ? 'bg-emerald-600 dark:bg-emerald-400'
+          : grade === 'C' || grade === 'D'
+            ? 'bg-amber-400'
+            : 'bg-rose-500',
+    };
+  });
+  const maxGradeCount = Math.max(1, ...gradeBuckets.map((b) => b.count));
+
   return (
     <div className="space-y-5">
       {/* SUS Score Card + Benchmark Scale (Maze Block Header style) */}
@@ -151,6 +169,59 @@ export function SusReportTables({
             <MazeStatTile value={sus.rawTable.length} label="Responses" />
           </div>
         </div>
+
+        {/* Visual SUS Summary: Radial Gauge + Grade Distribution Histogram */}
+        {sus.calculationTable.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pt-1">
+            <div className="md:col-span-5 rounded-xl border border-mz-border bg-mz-tile/45 p-4 flex items-center justify-center">
+              <SusRadialGauge
+                score={sus.avgSusScore}
+                interpretation={sus.interpretation}
+                size="md"
+              />
+            </div>
+
+            <div className="md:col-span-7 rounded-xl border border-mz-border bg-mz-tile/45 p-4 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-mz-ink">
+                  Distribusi Grade Responden (Bangor A–F)
+                </span>
+                <span className="text-[11px] text-mz-muted tabular-nums">
+                  {sus.calculationTable.length} responden
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-2.5 items-end h-28 pt-2">
+                {gradeBuckets.map((b) => {
+                  const barHeightPct =
+                    b.count > 0 ? Math.max(12, Math.round((b.count / maxGradeCount) * 100)) : 4;
+                  return (
+                    <div
+                      key={b.grade}
+                      className="flex flex-col items-center gap-1.5 h-full justify-end"
+                      title={`Grade ${b.grade}: ${b.count} responden (${b.pct}%)`}
+                    >
+                      <span className="text-[11px] font-semibold text-mz-ink tabular-nums">
+                        {b.count}
+                      </span>
+                      <div className="w-full max-w-[44px] flex-1 flex items-end">
+                        <div
+                          className={`w-full rounded-t-lg transition-[height] duration-300 ${
+                            b.count > 0 ? b.barCls : 'bg-mz-border/60'
+                          }`}
+                          style={{ height: `${barHeightPct}%` }}
+                        />
+                      </div>
+                      <div className="text-center leading-tight">
+                        <div className="text-xs font-bold text-mz-ink">{b.grade}</div>
+                        <div className="text-[10px] text-mz-muted tabular-nums">{b.pct}%</div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Benchmark Scale 0-100 (3-tier Bangor ruler aligned to sus.ts) */}
         <div className="pt-2">
@@ -217,13 +288,18 @@ export function SusReportTables({
 
       {/* Per-Item SUS Diagnostics (Q1-Q10) */}
       {sus.calculationTable.length > 0 && (
-        <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-5 space-y-3">
+        <div className="bg-mz-surface border border-mz-border rounded-xl p-5 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-ios-ink">
-              Diagnostik per Butir SUS (Q1-Q10)
-            </h3>
-            <span className="text-[11px] text-ios-secondary">
-              Skala kontribusi terkonversi 0.0 - 4.0
+            <div>
+              <h3 className="text-sm font-semibold text-mz-ink">
+                Diagnostik per Butir SUS (Q1–Q10)
+              </h3>
+              <p className="text-[11px] text-mz-muted mt-0.5">
+                Garis putus menandai target sehat ≥ 3.0 / 4.0 · Butir terlemah ditandai otomatis.
+              </p>
+            </div>
+            <span className="text-[11px] text-mz-muted tabular-nums">
+              Skala terkonversi 0.0 – 4.0
             </span>
           </div>
 
@@ -236,10 +312,17 @@ export function SusReportTables({
                     ? 'bg-amber-400'
                     : 'bg-rose-500';
               return (
-                <div key={item.code} className="space-y-1 text-xs">
+                <div
+                  key={item.code}
+                  className={`space-y-1.5 text-xs rounded-lg px-2.5 py-2 border ${
+                    item.isWeakest
+                      ? 'bg-rose-50/45 dark:bg-rose-500/5 border-rose-200/80 dark:border-rose-500/25'
+                      : 'border-transparent'
+                  }`}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-mono font-semibold text-ios-ink shrink-0">
+                      <span className="font-mono font-semibold text-mz-ink shrink-0">
                         {item.code}
                       </span>
                       <span
@@ -248,25 +331,30 @@ export function SusReportTables({
                             ? 'Pernyataan positif'
                             : 'Pernyataan negatif'
                         }
-                        className="px-1.5 py-0.5 rounded-md text-[11px] font-mono border border-ios-sep bg-ios-fill-secondary text-ios-secondary shrink-0"
+                        className="px-1.5 py-0.5 rounded-md text-[11px] font-mono border border-mz-border bg-mz-tile text-mz-muted shrink-0"
                       >
                         {item.polarity === 'positive' ? '+' : '-'}
                       </span>
-                      <span className="text-ios-ink truncate">{item.text}</span>
+                      <span className="text-mz-ink truncate">{item.text}</span>
                       {item.isWeakest && (
                         <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30 shrink-0">
                           Prioritas Perbaikan
                         </span>
                       )}
                     </div>
-                    <span className="font-semibold text-ios-ink tabular-nums shrink-0">
+                    <span className="font-semibold text-mz-ink tabular-nums shrink-0">
                       {item.avgConverted.toFixed(1)} / 4.0
                     </span>
                   </div>
-                  <div className="h-1.5 w-full bg-ios-fill rounded-full overflow-hidden">
+                  <div className="relative h-2 w-full bg-mz-tile rounded-full overflow-hidden">
                     <div
-                      className={`h-1.5 rounded-full ${barCls}`}
+                      className={`h-full rounded-full transition-[width] duration-300 ${barCls}`}
                       style={{ width: `${item.scorePct}%` }}
+                    />
+                    <span
+                      aria-hidden="true"
+                      title="Target sehat: 3.0 / 4.0"
+                      className="absolute top-0 bottom-0 left-[75%] border-l border-dashed border-mz-ink/40"
                     />
                   </div>
                 </div>

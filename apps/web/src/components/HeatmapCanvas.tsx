@@ -397,7 +397,7 @@ export function HeatmapCanvas({
           value={data?.activeUrl || pageUrl}
           onChange={(e) => setPageUrl(e.target.value)}
           aria-label="Filter URL halaman"
-          className="utest-select px-3 py-1.5 text-xs font-mono border border-ios-sep rounded-xl bg-ios-surface text-ios-ink max-w-[210px]"
+          className="utest-select px-3 py-1.5 text-xs font-mono border border-mz-border rounded-xl bg-mz-surface text-mz-ink max-w-[210px]"
         >
           {(data?.pageUrls.length ? data.pageUrls : ['/']).map((u) => (
             <option key={u} value={u}>
@@ -409,7 +409,7 @@ export function HeatmapCanvas({
         <div
           role="group"
           aria-label="Pilih ukuran layar"
-          className="inline-flex rounded-xl bg-ios-fill p-1"
+          className="inline-flex rounded-xl bg-mz-tile border border-mz-border/70 p-0.5"
         >
           {VIEWPORT_OPTIONS.map((opt) => {
             const Icon = opt.icon;
@@ -422,8 +422,8 @@ export function HeatmapCanvas({
                 onClick={() => setViewport(opt.value)}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-[9px] transition-[background-color,color] duration-150 cursor-pointer ${
                   active
-                    ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
-                    : 'text-ios-secondary hover:text-ios-ink'
+                    ? 'bg-mz-surface text-mz-ink shadow-xs'
+                    : 'text-mz-muted hover:text-mz-ink'
                 }`}
               >
                 <Icon className="w-3 h-3" aria-hidden="true" />
@@ -437,7 +437,7 @@ export function HeatmapCanvas({
           value={missionId}
           onChange={(e) => setMissionId(e.target.value)}
           aria-label="Filter task"
-          className="utest-select px-3 py-1.5 text-xs border border-ios-sep rounded-xl bg-ios-surface text-ios-ink max-w-[180px]"
+          className="utest-select px-3 py-1.5 text-xs border border-mz-border rounded-xl bg-mz-surface text-mz-ink max-w-[180px]"
         >
           <option value="">Semua Task</option>
           {missions.map((m) => (
@@ -450,7 +450,7 @@ export function HeatmapCanvas({
         <div
           role="group"
           aria-label="Mode visualisasi klik"
-          className="inline-flex rounded-xl bg-ios-fill p-1"
+          className="inline-flex rounded-xl bg-mz-tile border border-mz-border/70 p-0.5"
         >
           {(
             [
@@ -466,8 +466,8 @@ export function HeatmapCanvas({
               onClick={() => setVisualMode(m.id)}
               className={`px-2.5 py-1 text-xs font-medium rounded-[9px] transition-[background-color,color] duration-150 cursor-pointer ${
                 visualMode === m.id
-                  ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
-                  : 'text-ios-secondary hover:text-ios-ink'
+                  ? 'bg-mz-surface text-mz-ink shadow-xs'
+                  : 'text-mz-muted hover:text-mz-ink'
               }`}
             >
               {m.label}
@@ -489,7 +489,7 @@ export function HeatmapCanvas({
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill-secondary cursor-pointer utest-pressable"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border border-mz-border bg-mz-surface text-mz-ink hover:bg-mz-tile cursor-pointer utest-pressable"
           >
             <Upload className="w-3.5 h-3.5" aria-hidden="true" />
             Upload Latar
@@ -497,7 +497,7 @@ export function HeatmapCanvas({
           <button
             type="button"
             onClick={handleDownloadPng}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl bg-ios-primary text-ios-primary-fg hover:bg-ios-primary-hover cursor-pointer utest-pressable"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl bg-mz-accent text-white hover:bg-mz-accent-hover cursor-pointer utest-pressable"
           >
             <Download className="w-3.5 h-3.5" aria-hidden="true" />
             Unduh PNG
@@ -505,53 +505,69 @@ export function HeatmapCanvas({
         </div>
       </div>
 
-      {/* Controls Strip */}
-      <div className="flex flex-wrap items-center gap-4 text-xs text-ios-ink bg-ios-fill-secondary border border-ios-sep rounded-xl px-3.5 py-2.5">
-        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={onlyProblemClicks}
-            onChange={(e) => setOnlyProblemClicks(e.target.checked)}
-          />
-          Hanya Salah / Rage / Dead
-        </label>
-
-        {data?.prototypeHotspots && data.prototypeHotspots.length > 0 && (
+      {/* Controls Strip + Thermal Density Legend */}
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-mz-ink bg-mz-tile border border-mz-border rounded-xl px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center gap-4">
           <label className="inline-flex items-center gap-1.5 cursor-pointer">
             <input
               type="checkbox"
-              checked={showHotspots}
-              onChange={(e) => setShowHotspots(e.target.checked)}
+              checked={onlyProblemClicks}
+              onChange={(e) => setOnlyProblemClicks(e.target.checked)}
             />
-            Tampilkan Hotspot
+            Hanya Salah / Rage / Dead
           </label>
-        )}
 
-        <label className="inline-flex items-center gap-2 tabular-nums">
-          <span>Radius</span>
-          <input
-            type="range"
-            min={14}
-            max={48}
-            value={radius}
-            onChange={(e) => setRadius(Number(e.target.value))}
-            className="w-20 cursor-pointer"
-          />
-          <span className="text-[11px] text-ios-secondary w-7">{radius}px</span>
-        </label>
+          {data?.prototypeHotspots && data.prototypeHotspots.length > 0 && (
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showHotspots}
+                onChange={(e) => setShowHotspots(e.target.checked)}
+              />
+              Tampilkan Hotspot
+            </label>
+          )}
 
-        <label className="inline-flex items-center gap-2 tabular-nums">
-          <span>Opasitas</span>
-          <input
-            type="range"
-            min={30}
-            max={100}
-            value={opacityPct}
-            onChange={(e) => setOpacityPct(Number(e.target.value))}
-            className="w-20 cursor-pointer"
+          <label className="inline-flex items-center gap-2 tabular-nums">
+            <span>Radius</span>
+            <input
+              type="range"
+              min={14}
+              max={48}
+              value={radius}
+              onChange={(e) => setRadius(Number(e.target.value))}
+              className="w-20 cursor-pointer"
+            />
+            <span className="text-[11px] text-mz-muted w-7">{radius}px</span>
+          </label>
+
+          <label className="inline-flex items-center gap-2 tabular-nums">
+            <span>Opasitas</span>
+            <input
+              type="range"
+              min={30}
+              max={100}
+              value={opacityPct}
+              onChange={(e) => setOpacityPct(Number(e.target.value))}
+              className="w-20 cursor-pointer"
+            />
+            <span className="text-[11px] text-mz-muted w-8">{opacityPct}%</span>
+          </label>
+        </div>
+
+        {/* Thermal Density Spectrum Legend */}
+        <div className="flex items-center gap-2 text-[11px] text-mz-muted shrink-0">
+          <span>Dingin</span>
+          <span
+            aria-label="Spektrum kepadatan klik dari rendah (biru) hingga tinggi (merah)"
+            className="w-24 h-2.5 rounded-full border border-black/10"
+            style={{
+              background:
+                'linear-gradient(90deg, rgba(59,130,246,0.75) 0%, rgba(16,185,129,0.85) 35%, rgba(250,204,21,0.92) 70%, rgba(239,68,68,0.95) 100%)',
+            }}
           />
-          <span className="text-[11px] text-ios-secondary w-8">{opacityPct}%</span>
-        </label>
+          <span>Panas</span>
+        </div>
       </div>
 
       {isLoading ? (
