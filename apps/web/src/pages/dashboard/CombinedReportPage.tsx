@@ -265,24 +265,30 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
       : undefined;
 
   return (
-    <div className="min-h-dvh bg-zinc-50 dark:bg-ios-bg text-zinc-900 dark:text-ios-ink">
-      {/* Sticky Toolbar */}
-      <header className="print:hidden sticky top-0 z-30 bg-white/95 dark:bg-ios-surface/95 backdrop-blur border-b border-zinc-200 dark:border-ios-sep">
+    <div className="mz-workspace min-h-dvh bg-mz-canvas print:bg-white text-mz-ink">
+      {/* Maze Report Sticky Toolbar (non-print) */}
+      <header className="print:hidden sticky top-0 z-30 bg-mz-surface border-b border-mz-border">
         <div className="max-w-6xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <Link
               to="/studies"
-              className={buttonClasses({ variant: 'ghost', size: 'sm' })}
+              aria-label="Kembali ke daftar studi"
+              title="Kembali ke Daftar Studi"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-mz-border bg-mz-surface text-mz-muted hover:text-mz-ink hover:bg-mz-tile shrink-0 transition-colors"
             >
-              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-              Kembali
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             </Link>
-            <span className="text-zinc-300 dark:text-ios-sep-strong" aria-hidden="true">
-              /
-            </span>
-            <h1 className="text-sm font-semibold truncate">PDF Gabungan</h1>
+            <div className="flex items-center gap-1.5 text-sm min-w-0">
+              <Link to="/studies" className="hidden sm:inline text-mz-muted hover:text-mz-ink">
+                Studi
+              </Link>
+              <span aria-hidden="true" className="hidden sm:inline text-mz-muted/60">
+                /
+              </span>
+              <h1 className="font-semibold text-mz-ink truncate">Laporan Gabungan</h1>
+            </div>
             {selectedIds.length > 0 && (
-              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-ios-fill-secondary text-zinc-600 dark:text-ios-secondary tabular-nums">
+              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-mz-accent-soft text-mz-accent tabular-nums shrink-0">
                 {selectedIds.length} studi
               </span>
             )}
@@ -313,7 +319,7 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
                 <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
               )}
             </Button>
-            <ThemeToggleButton />
+            <ThemeToggleButton className="rounded-lg border-mz-border bg-mz-surface text-mz-muted hover:text-mz-ink hover:bg-mz-tile" />
             <Button
               variant="secondary"
               size="sm"
@@ -344,7 +350,7 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
         {/* Control Panels (hidden on print) */}
         <div className="print:hidden space-y-3">
           {/* Preset + Warnings */}
-          <div className="bg-white dark:bg-ios-surface border border-zinc-200 dark:border-ios-sep rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="bg-mz-surface border border-mz-border rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span className="text-xs font-medium text-zinc-600 dark:text-ios-secondary">
                 Mode Tabel

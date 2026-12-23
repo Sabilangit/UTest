@@ -52,8 +52,8 @@
   --ios-sep-strong: #cfd7e3;
   --ios-ink: #111827;
   --ios-secondary: #64748b;
-  --ios-primary: #18181b;
-  --ios-primary-hover: #27272a;
+  --ios-primary: #0068ff;
+  --ios-primary-hover: #0055d4;
   --ios-primary-fg: #ffffff;
   --ios-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03);
   --ios-shadow-sheet: 0 16px 40px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
@@ -98,9 +98,9 @@
   --ios-sep-strong: #343b4a;
   --ios-ink: #f8fafc;
   --ios-secondary: #94a3b8;
-  --ios-primary: #fafafa;
-  --ios-primary-hover: #e4e4e7;
-  --ios-primary-fg: #09090b;
+  --ios-primary: #3b82f6;
+  --ios-primary-hover: #2563eb;
+  --ios-primary-fg: #ffffff;
   --ios-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
   --ios-shadow-sheet: 0 20px 48px rgba(0, 0, 0, 0.55);
 

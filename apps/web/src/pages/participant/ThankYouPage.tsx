@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle2, ExternalLink } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Trophy } from 'lucide-react';
 import { parseThankYouMessage } from '@utest/shared';
 import { apiFetch } from '../../api/client.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
@@ -38,35 +38,32 @@ export function ThankYouPage() {
   return (
     <main
       id="main-content"
-      className="min-h-dvh bg-ios-bg flex items-center justify-center p-4 relative"
+      className="min-h-dvh mz-workspace bg-mz-canvas mz-dot-grid flex items-center justify-center p-4 relative"
     >
       <div className="fixed top-4 right-4 z-20">
-        <ThemeToggleButton />
+        <ThemeToggleButton className="rounded-lg border-mz-border bg-mz-surface hover:bg-mz-tile" />
       </div>
 
-      <div className="w-full max-w-md bg-ios-surface border border-ios-sep rounded-lg p-6 text-center space-y-4 shadow-[var(--ios-shadow-card)]">
+      <div className="w-full max-w-md bg-mz-surface border border-mz-border rounded-2xl p-7 text-center space-y-5 shadow-[0_12px_32px_rgba(15,23,42,0.06)]">
         <div className="flex justify-center">
           <UTestLogo />
         </div>
-        <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/15 dark:border-emerald-500/30 flex items-center justify-center mx-auto">
-          <CheckCircle2
-            className="w-6 h-6 text-emerald-700 dark:text-emerald-300"
-            aria-hidden="true"
-          />
+        <div className="w-13 h-13 rounded-2xl bg-emerald-50 border border-emerald-200/80 dark:bg-emerald-500/15 dark:border-emerald-500/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto">
+          <Trophy className="w-6 h-6" aria-hidden="true" />
         </div>
         <div className="space-y-1.5">
-          <h1 className="text-xl font-bold text-ios-ink tracking-[-0.022em]">
+          <h1 className="text-xl font-bold text-mz-ink tracking-tight">
             {data?.study.thankYouTitle ?? 'Terima kasih!'}
           </h1>
           {parsed.body && (
-            <p className="text-sm text-ios-secondary leading-relaxed whitespace-pre-line">
+            <p className="text-sm text-mz-muted leading-relaxed whitespace-pre-line">
               {parsed.body}
             </p>
           )}
         </div>
 
         {typeof missionCount === 'number' && missionCount > 0 && (
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-ios-fill-secondary border border-ios-sep text-xs text-ios-secondary tabular-nums">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-mz-tile border border-mz-border text-xs text-mz-muted tabular-nums">
             <span>
               {missionCount} Task
               {enableSus ? ' · Kuesioner SUS' : ''} selesai
@@ -88,7 +85,10 @@ export function ThankYouPage() {
           </div>
         )}
 
-        <p className="text-xs text-ios-secondary pt-1">Anda dapat menutup halaman ini sekarang.</p>
+        <div className="pt-2 border-t border-mz-border flex items-center justify-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Jawaban tersimpan · Anda dapat menutup halaman ini.</span>
+        </div>
       </div>
     </main>
   );

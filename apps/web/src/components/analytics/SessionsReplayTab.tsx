@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, Eye, EyeOff, Film, Play, Search, Trash2 } from 'lucide-react';
 import type { SessionQualityFlag } from '@utest/shared';
 import { EmptyState } from '../EmptyState.js';
+import { MazeBlockIcon, MazeStatTile } from '../maze/index.js';
 import { TableSkeleton } from '../Skeletons.js';
 import { SessionStatusBadge, ViewportBadge } from '../StatusBadge.js';
 import { Button, ErrorState, buttonClasses } from '../ui/index.js';
@@ -136,118 +137,145 @@ export function SessionsReplayTab({
     return <EmptyState icon={Film} message="Belum ada sesi responden yang direkam." />;
   }
 
+  const replayReadyCount = sessions.filter((s) => s.hasReplay).length;
+
   return (
-    <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
-      <div className="px-4 py-3.5 border-b border-ios-sep space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-ios-ink">
-            Daftar Sesi Responden
-            <span className="ml-1.5 text-xs font-normal text-ios-secondary tabular-nums">
-              ({filteredSessions.length}
-              {filteredSessions.length !== sessions.length ? ` / ${sessions.length}` : ''})
-            </span>
-          </h2>
-          <div className="flex items-center gap-2">
-            {validSelectedIds.length > 0 && (
-              <Button
-                variant="destructive"
-                size="xs"
-                onClick={() =>
-                  onRequestDelete({
-                    mode: 'selected',
-                    sessionIds: validSelectedIds,
-                    count: validSelectedIds.length,
-                  })
-                }
-                className="tabular-nums py-1.5"
-              >
-                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                Hapus Terpilih ({validSelectedIds.length})
-              </Button>
-            )}
-            <button
-              type="button"
-              onClick={() => onRequestDelete({ mode: 'all', count: sessions.length })}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-xl border border-rose-200 dark:border-rose-500/30 bg-ios-surface text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 cursor-pointer utest-pressable"
-            >
-              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              Reset Semua
-            </button>
+    <div className="space-y-4">
+      {/* Maze Block Header */}
+      <div className="bg-mz-surface border border-mz-border rounded-xl p-5 flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3.5 min-w-0">
+          <MazeBlockIcon kind="replay" size="lg" />
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold text-mz-ink tracking-tight leading-snug">
+              Sesi & Replay Responden
+            </h2>
+            <p className="text-xs text-mz-muted mt-0.5">
+              Putar rekaman layar, tandai momen penting, atau kecualikan sesi outlier dari statistik.
+            </p>
           </div>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-[180px] max-w-xs">
-            <Search
-              className="w-3.5 h-3.5 text-ios-secondary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={sessionSearch}
-              onChange={(e) => setSessionSearch(e.target.value)}
-              placeholder="Cari R1 atau nama..."
-              aria-label="Cari responden"
-              className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-ios-fill text-ios-ink placeholder:text-ios-secondary/75 border border-transparent rounded-xl focus:bg-ios-surface focus:outline-none focus:border-ios-sep-strong"
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-ios-fill p-1">
-            {(
-              [
-                { id: 'all', label: 'Semua' },
-                { id: 'issues', label: 'Bermasalah' },
-                { id: 'quality', label: flaggedCount > 0 ? `Outlier (${flaggedCount})` : 'Outlier' },
-                {
-                  id: 'excluded',
-                  label: excludedCount > 0 ? `Dikecualikan (${excludedCount})` : 'Dikecualikan',
-                },
-                { id: 'low_sus', label: 'SUS <= 70' },
-                { id: 'mobile', label: 'Mobile' },
-                { id: 'desktop', label: 'Desktop' },
-              ] as const
-            ).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                aria-pressed={sessionQuickFilter === f.id}
-                onClick={() => setSessionQuickFilter(f.id)}
-                className={`px-2.5 py-1 text-[11px] font-medium rounded-[9px] cursor-pointer transition-[background-color,color] duration-150 ${
-                  sessionQuickFilter === f.id
-                    ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
-                    : 'text-ios-secondary hover:text-ios-ink'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
+        <div className="flex items-start gap-2 shrink-0">
+          <MazeStatTile value={sessions.length} label="Total Sesi" />
+          <MazeStatTile value={replayReadyCount} label="Ada Replay" />
+          <MazeStatTile
+            value={flaggedCount}
+            label="Outlier"
+            tone={flaggedCount > 0 ? 'amber' : 'default'}
+          />
         </div>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-xs text-left border-collapse">
-          <thead className="bg-ios-fill-secondary text-ios-secondary border-b border-ios-sep">
-            <tr>
-              <th className="w-9 px-3 py-2.5">
-                <input
-                  ref={selectAllRef}
-                  type="checkbox"
-                  checked={allSessionsSelected}
-                  onChange={toggleSelectAll}
-                  aria-label="Pilih semua sesi responden"
-                  className="cursor-pointer align-middle"
-                />
-              </th>
-              <th className="px-4 py-2.5 font-medium">Responden</th>
-              <th className="px-4 py-2.5 font-medium">Nama</th>
-              <th className="px-4 py-2.5 font-medium">Perangkat</th>
-              <th className="px-4 py-2.5 font-medium">Status</th>
-              <th className="px-4 py-2.5 font-medium">Isu</th>
-              <th className="px-4 py-2.5 font-medium">Kualitas</th>
-              <th className="px-4 py-2.5 font-medium">Skor SUS</th>
-              <th className="px-4 py-2.5 font-medium text-right">Aksi</th>
-            </tr>
-          </thead>
+      <div className="bg-mz-surface border border-mz-border rounded-xl overflow-hidden">
+        <div className="px-4 py-3.5 border-b border-mz-border space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-mz-ink">
+              Daftar Sesi
+              <span className="ml-1.5 text-xs font-normal text-mz-muted tabular-nums">
+                ({filteredSessions.length}
+                {filteredSessions.length !== sessions.length ? ` / ${sessions.length}` : ''})
+              </span>
+            </h3>
+            <div className="flex items-center gap-2">
+              {validSelectedIds.length > 0 && (
+                <Button
+                  variant="destructive"
+                  size="xs"
+                  onClick={() =>
+                    onRequestDelete({
+                      mode: 'selected',
+                      sessionIds: validSelectedIds,
+                      count: validSelectedIds.length,
+                    })
+                  }
+                  className="tabular-nums py-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Hapus Terpilih ({validSelectedIds.length})
+                </Button>
+              )}
+              <button
+                type="button"
+                onClick={() => onRequestDelete({ mode: 'all', count: sessions.length })}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-rose-200 dark:border-rose-500/30 bg-mz-surface text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 cursor-pointer utest-pressable"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                Reset Semua
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[180px] max-w-xs">
+              <Search
+                className="w-3.5 h-3.5 text-mz-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={sessionSearch}
+                onChange={(e) => setSessionSearch(e.target.value)}
+                placeholder="Cari R1 atau nama..."
+                aria-label="Cari responden"
+                className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-mz-tile text-mz-ink placeholder:text-mz-muted/75 border border-transparent rounded-lg focus:bg-mz-surface focus:outline-none focus:border-mz-accent"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-mz-border bg-mz-tile p-0.5">
+              {(
+                [
+                  { id: 'all', label: 'Semua' },
+                  { id: 'issues', label: 'Bermasalah' },
+                  { id: 'quality', label: flaggedCount > 0 ? `Outlier (${flaggedCount})` : 'Outlier' },
+                  {
+                    id: 'excluded',
+                    label: excludedCount > 0 ? `Dikecualikan (${excludedCount})` : 'Dikecualikan',
+                  },
+                  { id: 'low_sus', label: 'SUS <= 70' },
+                  { id: 'mobile', label: 'Mobile' },
+                  { id: 'desktop', label: 'Desktop' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  aria-pressed={sessionQuickFilter === f.id}
+                  onClick={() => setSessionQuickFilter(f.id)}
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md cursor-pointer transition-[background-color,color] duration-150 ${
+                    sessionQuickFilter === f.id
+                      ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
+                      : 'text-mz-muted hover:text-mz-ink'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left border-collapse">
+            <thead className="bg-mz-tile text-mz-muted border-b border-mz-border text-[11px] uppercase tracking-wider">
+              <tr>
+                <th className="w-9 px-3 py-3">
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    checked={allSessionsSelected}
+                    onChange={toggleSelectAll}
+                    aria-label="Pilih semua sesi responden"
+                    className="cursor-pointer align-middle"
+                  />
+                </th>
+                <th className="px-4 py-3 font-semibold">Responden</th>
+                <th className="px-4 py-3 font-semibold">Nama</th>
+                <th className="px-4 py-3 font-semibold">Perangkat</th>
+                <th className="px-4 py-3 font-semibold">Status</th>
+                <th className="px-4 py-3 font-semibold">Isu</th>
+                <th className="px-4 py-3 font-semibold">Kualitas</th>
+                <th className="px-4 py-3 font-semibold">Skor SUS</th>
+                <th className="px-4 py-3 font-semibold text-right">Aksi</th>
+              </tr>
+            </thead>
           <tbody className="divide-y divide-ios-sep tabular-nums">
             {filteredSessions.length === 0 ? (
               <tr>
@@ -385,6 +413,7 @@ export function SessionsReplayTab({
             )}
           </tbody>
         </table>
+      </div>
       </div>
     </div>
   );

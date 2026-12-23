@@ -8,6 +8,7 @@ import {
   isSusStraightLining,
 } from '@utest/shared';
 import { apiFetch, ApiError, type SurveyQuestionItem } from '../../api/client.js';
+import { MazeBlockIcon } from '../../components/maze/index.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
 import { Button } from '../../components/ui/index.js';
 import { clearParticipantResumeSession } from '../../utils/participant-session.js';
@@ -111,9 +112,9 @@ export function PostSurveyPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-dvh bg-ios-bg max-w-xl mx-auto px-4 py-10 space-y-4">
+      <div className="min-h-dvh mz-workspace bg-mz-canvas max-w-xl mx-auto px-4 py-10 space-y-4">
         {[1, 2, 3].map((i) => (
-          <div key={i} className="h-28 animate-pulse bg-ios-surface border border-ios-sep rounded-2xl" />
+          <div key={i} className="h-28 animate-pulse bg-mz-surface border border-mz-border rounded-2xl" />
         ))}
       </div>
     );
@@ -169,18 +170,21 @@ export function PostSurveyPage() {
   };
 
   return (
-    <div className="min-h-dvh bg-ios-bg pb-14">
+    <div className="min-h-dvh mz-workspace bg-mz-canvas pb-14">
       {isPreview && (
         <div className="bg-violet-50 border-b border-violet-200 dark:bg-violet-500/15 dark:border-violet-500/30 px-4 py-2 text-center text-xs font-semibold text-violet-700 dark:text-violet-300">
           MODE PREVIEW: Jawaban tidak disimpan
         </div>
       )}
 
-      {/* Sticky Progress Bar (single translucent chrome bar) */}
+      {/* Sticky Progress Bar (Maze single clean chrome bar) */}
       {study?.enableSus && (
-        <div className="sticky top-0 z-20 ios-chrome-bar">
-          <div className="max-w-xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-ios-secondary tabular-nums">
-            <span className="font-semibold text-ios-ink">Kuesioner Akhir</span>
+        <div className="sticky top-0 z-20 bg-mz-surface/95 backdrop-blur-md border-b border-mz-border">
+          <div className="max-w-xl mx-auto px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-mz-muted tabular-nums">
+            <div className="flex items-center gap-2 min-w-0">
+              <MazeBlockIcon kind="survey" size="sm" />
+              <span className="font-semibold text-mz-ink truncate">Kuesioner Akhir</span>
+            </div>
 
             <div className="hidden sm:flex items-center gap-1" aria-label="Navigasi butir SUS">
               {susAnswers.map((ans, idx) => {
@@ -192,14 +196,14 @@ export function PostSurveyPage() {
                     type="button"
                     onClick={() => jumpToQuestion(idx)}
                     aria-label={`Pernyataan ${idx + 1}${ans !== null ? ', sudah dijawab' : ''}`}
-                    className={`min-w-9 min-h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`min-w-8 min-h-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                       ans !== null
-                        ? 'bg-ios-primary text-ios-primary-fg'
+                        ? 'bg-mz-accent text-white'
                         : isMissingFlagged
                           ? 'border border-rose-400 bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
                           : isCurrent
-                            ? 'border border-ios-ink bg-ios-surface text-ios-ink'
-                            : 'border border-ios-sep bg-ios-fill-secondary text-ios-secondary hover:bg-ios-fill'
+                            ? 'border border-mz-accent bg-mz-accent-soft text-mz-accent'
+                            : 'border border-mz-border bg-mz-tile text-mz-muted hover:border-mz-border-strong hover:text-mz-ink'
                     }`}
                   >
                     {idx + 1}
@@ -208,19 +212,19 @@ export function PostSurveyPage() {
               })}
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="hidden md:inline text-[11px] text-ios-secondary">
-                <kbd className="px-1.5 py-0.5 rounded bg-ios-fill-secondary border border-ios-sep text-ios-secondary font-mono">
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="hidden md:inline text-[11px] text-mz-muted">
+                <kbd className="px-1.5 py-0.5 rounded bg-mz-tile border border-mz-border text-mz-muted font-mono">
                   1-5
                 </kbd>
               </span>
-              <span>{answeredCount} / 10</span>
-              <ThemeToggleButton className="w-7 h-7" />
+              <span className="font-medium text-mz-ink">{answeredCount} / 10</span>
+              <ThemeToggleButton className="w-7 h-7 rounded-lg border-mz-border bg-mz-surface hover:bg-mz-tile" />
             </div>
           </div>
-          <div className="h-1 bg-ios-fill">
+          <div className="h-1 bg-mz-tile">
             <div
-              className="h-1 bg-ios-primary transition-[width] duration-200 ease-[var(--ease-out)]"
+              className="h-1 bg-mz-accent transition-[width] duration-200 ease-[var(--ease-out)]"
               style={{ width: `${(answeredCount / 10) * 100}%` }}
             />
           </div>
@@ -229,7 +233,7 @@ export function PostSurveyPage() {
 
       {!study?.enableSus && (
         <div className="max-w-xl mx-auto px-4 pt-4 flex justify-end">
-          <ThemeToggleButton />
+          <ThemeToggleButton className="rounded-lg border-mz-border bg-mz-surface hover:bg-mz-tile" />
         </div>
       )}
 
@@ -247,20 +251,24 @@ export function PostSurveyPage() {
                     cardRefs.current[idx] = el;
                   }}
                   onClick={() => setActiveIndex(idx)}
-                  className={`bg-ios-surface rounded-lg p-4.5 border transition-colors ${
+                  className={`bg-mz-surface rounded-2xl p-5 border transition-all ${
                     isMissing
                       ? 'border-rose-400 bg-rose-50/40 dark:border-rose-500/50 dark:bg-rose-500/10'
                       : isActive
-                        ? 'border-ios-ink shadow-[var(--ios-shadow-card)]'
-                        : 'border-ios-sep'
+                        ? 'border-mz-accent ring-2 ring-mz-accent/10 shadow-[0_4px_16px_rgba(0,104,255,0.06)]'
+                        : 'border-mz-border'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2 mb-3">
+                  <div className="flex items-start justify-between gap-2 mb-3.5">
                     <div className="flex items-start gap-2.5">
-                      <span className="text-xs font-semibold text-ios-secondary tabular-nums mt-0.5">
+                      <span
+                        className={`text-xs font-semibold tabular-nums mt-0.5 ${
+                          isActive ? 'text-mz-accent' : 'text-mz-muted'
+                        }`}
+                      >
                         {q.index}.
                       </span>
-                      <p className="text-sm font-medium text-ios-ink leading-snug">
+                      <p className="text-sm font-medium text-mz-ink leading-snug">
                         {renderSusStatement(q.text, q.polarity)}
                       </p>
                     </div>
@@ -284,17 +292,17 @@ export function PostSurveyPage() {
                           ev.stopPropagation();
                           selectSusScore(idx, num);
                         }}
-                        className={`min-h-[44px] rounded-md border text-sm font-semibold tabular-nums transition-[background-color,border-color,color,transform] duration-150 utest-pressable cursor-pointer ${
+                        className={`min-h-[44px] rounded-xl border text-sm font-semibold tabular-nums transition-[background-color,border-color,color,transform] duration-150 utest-pressable cursor-pointer ${
                           val === num
-                            ? 'bg-ios-primary text-ios-primary-fg border-transparent'
-                            : 'bg-ios-fill-secondary text-ios-ink border-ios-sep hover:bg-ios-fill'
+                            ? 'bg-mz-accent text-white border-transparent shadow-xs'
+                            : 'bg-mz-tile/70 text-mz-ink border-mz-border hover:border-mz-accent/50 hover:bg-mz-accent-soft/40'
                         }`}
                       >
                         {num}
                       </button>
                     ))}
                   </div>
-                  <div className="grid grid-cols-3 text-[11px] text-ios-secondary mt-1.5">
+                  <div className="grid grid-cols-3 text-[11px] text-mz-muted mt-2">
                     <span>Sangat Tidak Setuju</span>
                     <span className="text-center">Netral</span>
                     <span className="text-right">Sangat Setuju</span>
@@ -312,13 +320,13 @@ export function PostSurveyPage() {
                 ref={(el) => {
                   customCardRefs.current[cIdx] = el;
                 }}
-                className={`bg-ios-surface border rounded-lg p-4.5 space-y-2.5 transition-colors ${
+                className={`bg-mz-surface border rounded-2xl p-5 space-y-3 transition-colors ${
                   isMissingCustom
                     ? 'border-rose-400 bg-rose-50/40 dark:border-rose-500/50 dark:bg-rose-500/10'
-                    : 'border-ios-sep'
+                    : 'border-mz-border'
                 }`}
               >
-                <label htmlFor={`custom-q-${q.id}`} className="block text-sm font-medium text-ios-ink">
+                <label htmlFor={`custom-q-${q.id}`} className="block text-sm font-medium text-mz-ink">
                   {q.prompt}
                   {q.isRequired && (
                     <span className="text-rose-600 dark:text-rose-400 ml-0.5">*</span>
@@ -335,10 +343,10 @@ export function PostSurveyPage() {
                           setError('');
                           setCustomAnswers((prev) => ({ ...prev, [q.id]: String(n) }));
                         }}
-                        className={`min-h-[44px] rounded-xl border text-sm font-semibold tabular-nums utest-pressable cursor-pointer ${
+                        className={`min-h-[44px] rounded-xl border text-sm font-semibold tabular-nums transition-colors utest-pressable cursor-pointer ${
                           customAnswers[q.id] === String(n)
-                            ? 'bg-ios-primary text-ios-primary-fg border-transparent'
-                            : 'bg-ios-fill-secondary text-ios-ink border-ios-sep hover:bg-ios-fill'
+                            ? 'bg-mz-accent text-white border-transparent shadow-xs'
+                            : 'bg-mz-tile/70 text-mz-ink border-mz-border hover:border-mz-accent/50 hover:bg-mz-accent-soft/40'
                         }`}
                       >
                         {n}
@@ -360,8 +368,8 @@ export function PostSurveyPage() {
                           }}
                           className={`w-full min-h-[44px] px-3.5 py-2 rounded-xl border text-left text-sm transition-colors utest-pressable cursor-pointer ${
                             selected
-                              ? 'bg-ios-primary text-ios-primary-fg border-transparent font-medium'
-                              : 'bg-ios-fill-secondary text-ios-ink border-ios-sep hover:bg-ios-fill'
+                              ? 'bg-mz-accent text-white border-transparent font-medium shadow-xs'
+                              : 'bg-mz-tile/70 text-mz-ink border-mz-border hover:border-mz-accent/50 hover:bg-mz-accent-soft/40'
                           }`}
                         >
                           {opt}
@@ -379,7 +387,7 @@ export function PostSurveyPage() {
                       setError('');
                       setCustomAnswers((prev) => ({ ...prev, [q.id]: e.target.value }));
                     }}
-                    className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-ios-surface text-ios-ink border border-ios-sep rounded-xl focus:outline-none focus:border-ios-ink"
+                    className="w-full px-3.5 py-2.5 text-base sm:text-sm bg-mz-surface text-mz-ink border border-mz-border rounded-xl focus:outline-none focus:border-mz-accent focus:ring-2 focus:ring-mz-accent/15"
                   />
                 )}
               </div>

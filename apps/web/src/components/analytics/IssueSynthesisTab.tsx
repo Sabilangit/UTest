@@ -23,6 +23,7 @@ import {
 import { apiFetch, ApiError } from '../../api/client.js';
 import { ConfirmDialog } from '../ConfirmDialog.js';
 import { EmptyState } from '../EmptyState.js';
+import { MazeBlockIcon, MazeStatTile } from '../maze/index.js';
 import { Modal } from '../Modal.js';
 import { formatOffset } from '../ReplayViewer.js';
 import { IssueStatusBadge, NielsenSeverityBadge } from '../StatusBadge.js';
@@ -328,10 +329,41 @@ export function IssueSynthesisTab({
     saveMutation.mutate(formState);
   };
 
+  const openIssuesCount = issues.filter((i) => i.status === 'open').length;
+  const resolvedIssuesCount = issues.filter((i) => i.status === 'resolved').length;
+
   return (
     <div className="space-y-4">
+      {/* Maze Block Header */}
+      <div className="bg-mz-surface border border-mz-border rounded-xl p-5 flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3.5 min-w-0">
+          <MazeBlockIcon kind="issues" size="lg" />
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold text-mz-ink tracking-tight leading-snug">
+              Sintesis Isu UX
+            </h2>
+            <p className="text-xs text-mz-muted mt-0.5">
+              Kelompokkan temuan berdasarkan skala severitas Nielsen (S0–S4) dan lacak status perbaikannya.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-start gap-2 shrink-0">
+          <MazeStatTile value={issues.length} label="Total Isu" />
+          <MazeStatTile
+            value={openIssuesCount}
+            label="Terbuka"
+            tone={openIssuesCount > 0 ? 'amber' : 'default'}
+          />
+          <MazeStatTile
+            value={resolvedIssuesCount}
+            label="Selesai"
+            tone={resolvedIssuesCount > 0 ? 'emerald' : 'default'}
+          />
+        </div>
+      </div>
+
       {/* Top Severity Summary + Create CTA */}
-      <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-mz-surface border border-mz-border rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {([4, 3, 2, 1] as const).map((lvl) => {
             const active = severityFilter === lvl;

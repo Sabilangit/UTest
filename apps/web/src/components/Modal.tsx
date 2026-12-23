@@ -190,15 +190,15 @@ export function Modal({
             aria-hidden="true"
             className="sm:hidden w-9 h-1 rounded-full bg-ios-sep-strong mx-auto mt-2.5"
           />
-          <div className="flex items-center justify-between gap-3 px-5 py-3.5 sm:py-4 border-b border-ios-sep">
-            <h2 id={titleId} className="text-base font-semibold text-ios-ink tracking-tight">
+          <div className="flex items-center justify-between gap-3 px-5 py-3.5 sm:py-4 border-b border-mz-border">
+            <h2 id={titleId} className="text-base font-semibold text-mz-ink tracking-tight">
               {title}
             </h2>
             <button
               type="button"
               onClick={onClose}
               aria-label="Tutup dialog"
-              className="ios-touch-target min-w-[36px] min-h-[36px] -mr-1.5 inline-flex items-center justify-center rounded-xl text-ios-secondary hover:text-ios-ink hover:bg-ios-fill-secondary transition-colors utest-pressable cursor-pointer"
+              className="ios-touch-target w-8 h-8 inline-flex items-center justify-center rounded-lg border border-mz-border bg-mz-surface text-mz-muted hover:text-mz-ink hover:bg-mz-tile transition-colors utest-pressable cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>

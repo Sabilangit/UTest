@@ -9,6 +9,7 @@ import {
   Copy,
   Laptop,
   Loader2,
+  MessageSquare,
   Monitor,
   QrCode,
   RotateCcw,
@@ -24,6 +25,7 @@ import type {
   StudyStatus,
 } from '@utest/shared';
 import { apiFetch, ApiError } from '../../api/client.js';
+import { MazeBlockIcon } from '../../components/maze/index.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
 import { Button, Input, Select } from '../../components/ui/index.js';
 import { UTestLogo } from '../../components/UTestLogo.js';
@@ -137,11 +139,11 @@ export function WelcomePage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-dvh bg-ios-bg flex items-center justify-center p-4">
-        <div className="w-full max-w-lg bg-ios-surface border border-ios-sep rounded-2xl p-6 space-y-4 shadow-[var(--ios-shadow-card)]">
-          <div className="h-6 w-32 animate-pulse bg-ios-fill rounded-lg" />
-          <div className="h-4 w-full animate-pulse bg-ios-fill rounded-md" />
-          <div className="h-10 w-full animate-pulse bg-ios-fill rounded-xl" />
+      <div className="min-h-dvh mz-workspace bg-mz-canvas flex items-center justify-center p-4">
+        <div className="w-full max-w-lg bg-mz-surface border border-mz-border rounded-2xl p-6 space-y-4 shadow-[0_12px_32px_rgba(15,23,42,0.06)]">
+          <div className="h-6 w-32 animate-pulse bg-mz-tile rounded-lg" />
+          <div className="h-4 w-full animate-pulse bg-mz-tile rounded-md" />
+          <div className="h-10 w-full animate-pulse bg-mz-tile rounded-xl" />
         </div>
       </div>
     );
@@ -151,11 +153,11 @@ export function WelcomePage() {
     return (
       <main
         id="main-content"
-        className="min-h-dvh bg-ios-bg flex items-center justify-center p-4"
+        className="min-h-dvh mz-workspace bg-mz-canvas mz-dot-grid flex items-center justify-center p-4"
       >
-        <div className="w-full max-w-md bg-ios-surface border border-ios-sep rounded-2xl p-6 text-center space-y-2 shadow-[var(--ios-shadow-card)]">
-          <h1 className="text-base font-semibold text-ios-ink">Studi Tidak Ditemukan</h1>
-          <p className="text-xs text-ios-secondary">Periksa kembali tautan yang Anda buka.</p>
+        <div className="w-full max-w-md bg-mz-surface border border-mz-border rounded-2xl p-6 text-center space-y-2 shadow-[0_12px_32px_rgba(15,23,42,0.06)]">
+          <h1 className="text-base font-semibold text-mz-ink">Studi Tidak Ditemukan</h1>
+          <p className="text-xs text-mz-muted">Periksa kembali tautan yang Anda buka.</p>
         </div>
       </main>
     );
@@ -222,15 +224,15 @@ export function WelcomePage() {
   };
 
   return (
-    <div className="min-h-dvh bg-ios-bg grid grid-cols-1 md:grid-cols-2 relative">
+    <div className="min-h-dvh mz-workspace bg-mz-canvas grid grid-cols-1 md:grid-cols-2 relative">
       <div className="fixed top-4 right-4 z-20">
-        <ThemeToggleButton />
+        <ThemeToggleButton className="rounded-lg border-mz-border bg-mz-surface hover:bg-mz-tile" />
       </div>
 
       {/* Left Pane — Maze-style Clean Welcome & CTA */}
       <main
         id="main-content"
-        className="min-h-dvh bg-ios-surface border-r border-ios-sep flex flex-col justify-between shadow-xs md:shadow-[1px_0_24px_rgba(0,0,0,0.03)] relative z-10"
+        className="min-h-dvh bg-mz-surface border-r border-mz-border flex flex-col justify-between shadow-xs md:shadow-[1px_0_24px_rgba(15,23,42,0.04)] relative z-10"
       >
         <div>
           {study.isPreview && (
@@ -240,8 +242,8 @@ export function WelcomePage() {
           )}
           <div className="px-6 md:px-10 lg:px-14 pt-6 flex items-center justify-between gap-2">
             <UTestLogo />
-            <span className="inline-flex items-center gap-1.5 text-xs text-ios-secondary bg-ios-fill-secondary border border-ios-sep px-2.5 py-1 rounded-full tabular-nums mr-10 md:mr-0">
-              <Clock className="w-3.5 h-3.5 text-ios-secondary" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 text-xs text-mz-muted bg-mz-tile border border-mz-border px-2.5 py-1 rounded-full tabular-nums mr-10 md:mr-0">
+              <Clock className="w-3.5 h-3.5 text-mz-muted" aria-hidden="true" />
               {study.missionCount} Task · ~{estMinutes} mnt
             </span>
           </div>
@@ -249,19 +251,24 @@ export function WelcomePage() {
 
         <div className="flex-1 flex flex-col justify-center px-6 md:px-10 lg:px-14 py-8">
           <div className="w-full max-w-md space-y-5">
-            <div className="space-y-2">
-              <h1 className="text-2xl lg:text-3xl font-semibold text-ios-ink tracking-[-0.025em]">
-                {study.welcomeTitle}
-              </h1>
-              <p className="text-sm lg:text-[15px] text-ios-secondary leading-relaxed">
-                {study.welcomeMessage}
-              </p>
+            <div className="space-y-3">
+              <div className="w-11 h-11 rounded-xl bg-mz-accent-soft text-mz-accent flex items-center justify-center">
+                <MessageSquare className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1.5">
+                <h1 className="text-2xl lg:text-3xl font-bold text-mz-ink tracking-tight">
+                  {study.welcomeTitle}
+                </h1>
+                <p className="text-sm lg:text-[15px] text-mz-muted leading-relaxed">
+                  {study.welcomeMessage}
+                </p>
+              </div>
             </div>
 
             {!blocked && (
-              <ul className="bg-ios-fill-secondary border border-ios-sep rounded-xl p-3.5 space-y-2 text-xs text-ios-ink">
+              <ul className="bg-mz-tile/70 border border-mz-border rounded-xl p-3.5 space-y-2 text-xs text-mz-ink">
                 <li className="flex items-center gap-2.5">
-                  <Compass className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
+                  <Compass className="w-3.5 h-3.5 text-mz-muted shrink-0" aria-hidden="true" />
                   <span>
                     {study.targetType === 'prototype'
                       ? 'Instruksi selalu tampil di panel samping tanpa menutupi layar'
@@ -269,7 +276,7 @@ export function WelcomePage() {
                   </span>
                 </li>
                 <li className="flex items-center gap-2.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-mz-muted shrink-0" aria-hidden="true" />
                   <span>
                     {study.enableSessionReplay || study.enableClickTracking
                       ? 'Tidak ada jawaban salah · input kata sandi otomatis disamarkan'
@@ -277,7 +284,7 @@ export function WelcomePage() {
                   </span>
                 </li>
                 <li className="flex items-center gap-2.5">
-                  <SkipForward className="w-3.5 h-3.5 text-ios-secondary shrink-0" aria-hidden="true" />
+                  <SkipForward className="w-3.5 h-3.5 text-mz-muted shrink-0" aria-hidden="true" />
                   <span>Task dapat dilewati jika Anda merasa buntu</span>
                 </li>
               </ul>
@@ -531,7 +538,7 @@ export function WelcomePage() {
                 })}
 
                 {study.consentEnabled && !study.isPreview && (
-                  <label className="flex items-start gap-2.5 bg-ios-fill-secondary border border-ios-sep rounded-xl p-3 text-xs text-ios-ink cursor-pointer">
+                  <label className="flex items-start gap-2.5 bg-mz-tile/70 border border-mz-border rounded-xl p-3 text-xs text-mz-ink cursor-pointer">
                     <input
                       type="checkbox"
                       checked={consentAccepted}
@@ -539,7 +546,7 @@ export function WelcomePage() {
                         setConsentAccepted(e.target.checked);
                         if (e.target.checked) setError('');
                       }}
-                      className="mt-0.5 shrink-0 accent-zinc-900 dark:accent-zinc-100"
+                      className="mt-0.5 shrink-0 accent-mz-accent"
                     />
                     <span className="leading-relaxed">
                       {study.consentText ||
@@ -553,7 +560,7 @@ export function WelcomePage() {
         </div>
 
         {!blocked && !deviceBlocked && !resumableData && (
-          <div className="sticky bottom-0 border-t border-ios-sep bg-ios-surface px-6 md:px-10 lg:px-14 py-4">
+          <div className="sticky bottom-0 border-t border-mz-border bg-mz-surface px-6 md:px-10 lg:px-14 py-4">
             <Button
               type="submit"
               form="welcome-start-form"
@@ -569,17 +576,30 @@ export function WelcomePage() {
         )}
       </main>
 
-      {/* Right Pane — Calm Neutral Preview Canvas (Maze-style) */}
+      {/* Right Pane — Calm Neutral Preview Canvas (Maze Studio) */}
       <aside
         aria-hidden="true"
-        className="hidden md:flex items-center justify-center bg-zinc-100/80 dark:bg-zinc-900/50 utest-dot-grid p-10"
+        className="hidden md:flex items-center justify-center bg-mz-canvas mz-dot-grid p-10"
       >
-        <div className="text-center max-w-xs space-y-2 select-none">
-          <p className="text-xs font-medium text-ios-secondary tracking-wide uppercase">
-            {study.title}
-          </p>
-          <p className="text-xs text-ios-secondary/80">
-            Klik Mulai Tes di sebelah kiri untuk membuka layar pertama.
+        <div className="w-full max-w-xs bg-mz-surface/95 backdrop-blur-xs border border-mz-border rounded-2xl p-6 shadow-[0_12px_32px_rgba(15,23,42,0.05)] text-center space-y-3.5 select-none">
+          <div className="flex justify-center">
+            <MazeBlockIcon
+              kind={study.targetType === 'prototype' ? 'prototype_task' : 'web_task'}
+              size="lg"
+            />
+          </div>
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-mz-ink tracking-tight">
+              {study.title}
+            </p>
+            <p className="text-xs text-mz-muted tabular-nums">
+              {study.targetType === 'prototype' ? 'Prototype Interaktif' : 'Website Live'} ·{' '}
+              {study.missionCount} Task
+            </p>
+          </div>
+          <p className="text-xs text-mz-muted leading-relaxed pt-2 border-t border-mz-border">
+            Klik <span className="font-semibold text-mz-ink">Mulai Tes</span> di sebelah kiri untuk
+            membuka layar pertama.
           </p>
         </div>
       </aside>

@@ -44,21 +44,21 @@ export function RegisterPage() {
   return (
     <main
       id="main-content"
-      className="min-h-dvh bg-ios-bg utest-dot-grid flex flex-col items-center justify-center p-4 relative"
+      className="mz-workspace min-h-dvh bg-mz-canvas mz-dot-grid flex flex-col items-center justify-center p-4 relative"
     >
       <div className="fixed top-4 right-4 z-20">
-        <ThemeToggleButton />
+        <ThemeToggleButton className="rounded-lg border-mz-border bg-mz-surface" />
       </div>
 
-      <div className="w-full max-w-[380px] space-y-5">
+      <div className="w-full max-w-[400px] space-y-5">
         <div className="flex justify-center">
-          <UTestLogo size={22} />
+          <UTestLogo size={24} />
         </div>
 
-        <div className="bg-ios-surface border border-ios-sep rounded-xl p-6 sm:p-7 space-y-5 shadow-[var(--ios-shadow-card)]">
+        <div className="bg-mz-surface border border-mz-border rounded-2xl p-6 sm:p-7 space-y-5 shadow-[0_12px_32px_rgba(15,23,42,0.06)]">
           <div className="space-y-1">
-            <h1 className="text-lg font-semibold text-ios-ink tracking-[-0.02em]">Buat Akun Baru</h1>
-            <p className="text-xs text-ios-secondary">Platform unmoderated usability testing.</p>
+            <h1 className="text-lg font-bold text-mz-ink tracking-[-0.02em]">Buat Akun Baru</h1>
+            <p className="text-xs text-mz-muted">Platform unmoderated usability testing.</p>
           </div>
 
           {error && (
@@ -153,9 +153,9 @@ export function RegisterPage() {
             </Button>
           </form>
 
-          <p className="text-xs text-ios-secondary text-center pt-1">
+          <p className="text-xs text-mz-muted text-center pt-1">
             Sudah punya akun?{' '}
-            <Link to="/login" className="text-ios-ink font-semibold hover:underline">
+            <Link to="/login" className="text-mz-accent font-semibold hover:underline">
               Masuk
             </Link>
           </p>

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { ViewportBucket } from '@utest/shared';
 import { apiFetch } from '../api/client.js';
+import { MazeBlockIcon, MazeStatTile } from './maze/index.js';
 import { useToast } from './ToastProvider.js';
 
 interface HeatmapClick {
@@ -357,9 +358,40 @@ export function HeatmapCanvas({
   };
 
   const hasHotspotSidebar = Boolean(hotspotBreakdown && hotspotBreakdown.items.length > 0);
+  const problemClicksCount = useMemo(
+    () =>
+      (data?.clicks ?? []).filter((c) => c.isWrongClick || c.isRageClick || c.isDeadClick).length,
+    [data?.clicks],
+  );
 
   return (
-    <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-4 space-y-4">
+    <div className="space-y-4">
+      {/* Maze Block Header */}
+      <div className="bg-mz-surface border border-mz-border rounded-xl p-5 flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3.5 min-w-0">
+          <MazeBlockIcon kind="heatmap" size="lg" />
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold text-mz-ink tracking-tight leading-snug">
+              Heatmap Klik
+            </h2>
+            <p className="text-xs text-mz-muted mt-0.5 truncate">
+              {data?.activeUrl
+                ? data.screenNames?.[data.activeUrl] || data.activeUrl
+                : 'Distribusi klik responden per halaman dan ukuran layar.'}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-start gap-2 shrink-0">
+          <MazeStatTile value={visibleClicks.length} label="Klik Tampil" />
+          <MazeStatTile
+            value={problemClicksCount}
+            label="Klik Bermasalah"
+            tone={problemClicksCount > 0 ? 'rose' : 'default'}
+          />
+        </div>
+      </div>
+
+      <div className="bg-mz-surface border border-mz-border rounded-xl p-4 space-y-4">
       <div className="flex flex-wrap items-center gap-2.5">
         <select
           value={data?.activeUrl || pageUrl}
@@ -640,6 +672,7 @@ export function HeatmapCanvas({
             </span>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

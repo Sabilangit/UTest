@@ -12,6 +12,8 @@ import {
 import { apiFetch, ApiError, type AuthUser } from '../../api/client.js';
 import { AppHeader } from '../../components/AppHeader.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
+import { MazeBlockIcon } from '../../components/maze/index.js';
+import { ThemeToggleButton } from '../../components/ThemeProvider.js';
 import {
   ReplayViewer,
   formatOffset,
@@ -351,94 +353,100 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
   };
 
   return (
-    <div className="min-h-dvh bg-ios-bg pb-12">
-      <AppHeader
-        user={user}
-        breadcrumb={[
-          { label: 'Studi', to: '/studies' },
-          {
-            label: data.studyTitle || 'Analitik',
-            to: `/studies/${studyId}/analytics?tab=replay`,
-          },
-          { label: data.session.participantCode },
-        ]}
-      />
-
-      <div className="bg-ios-surface border-b border-ios-sep">
-        <div className="max-w-6xl mx-auto px-4 min-h-14 py-2.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+    <div className="mz-workspace min-h-dvh bg-mz-canvas text-mz-ink pb-10 flex flex-col">
+      {/* Single-Row Maze Replay Header */}
+      <header className="sticky top-0 z-30 min-h-14 py-2 bg-mz-surface border-b border-mz-border">
+        <div className="max-w-7xl mx-auto px-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <Link
               to={analyticsUrl}
               aria-label="Kembali ke analitik"
-              className="ios-touch-target p-1.5 rounded-xl border border-ios-sep text-ios-secondary hover:text-ios-ink hover:bg-ios-fill-secondary"
+              title="Kembali ke Analitik"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-mz-border bg-mz-surface text-mz-muted hover:text-mz-ink hover:bg-mz-tile shrink-0 transition-colors"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
             </Link>
-            <div className="space-y-0.5">
-              <h1 className="text-sm font-semibold text-ios-ink tabular-nums">
-                {data.session.participantCode} · {data.session.participantName}
-              </h1>
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-ios-secondary tabular-nums">
+            <MazeBlockIcon kind="replay" size="sm" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-sm min-w-0">
+                <Link
+                  to={`/studies/${studyId}/analytics?tab=replay`}
+                  className="hidden sm:inline text-mz-muted hover:text-mz-ink truncate max-w-[180px]"
+                >
+                  {data.studyTitle || 'Analitik'}
+                </Link>
+                <span aria-hidden="true" className="hidden sm:inline text-mz-muted/60">
+                  /
+                </span>
+                <h1 className="font-semibold text-mz-ink truncate tabular-nums">
+                  {data.session.participantCode} · {data.session.participantName}
+                </h1>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-mz-muted tabular-nums mt-0.5">
                 <ViewportBadge bucket={data.session.viewportBucket} />
                 <SessionStatusBadge status={data.session.status} />
-                <span>
+                <span className="px-1.5 py-0.2 rounded bg-mz-tile border border-mz-border text-mz-ink font-medium">
                   SUS {data.session.susScore !== null ? data.session.susScore.toFixed(1) : '-'}
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {(prevSess || nextSess) && (
-              <div className="inline-flex items-center rounded-xl border border-ios-sep bg-ios-surface overflow-hidden text-xs tabular-nums">
+              <div className="inline-flex items-center rounded-lg border border-mz-border bg-mz-surface overflow-hidden text-xs tabular-nums">
                 {prevSess ? (
                   <Link
                     to={`/studies/${studyId}/sessions/${prevSess.id}`}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-ios-ink hover:bg-ios-fill-secondary border-r border-ios-sep"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-mz-ink hover:bg-mz-tile border-r border-mz-border"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
                     {prevSess.participantCode}
                   </Link>
                 ) : (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-ios-secondary/40 border-r border-ios-sep">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-mz-muted/40 border-r border-mz-border">
                     <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
                   </span>
                 )}
                 {nextSess ? (
                   <Link
                     to={`/studies/${studyId}/sessions/${nextSess.id}`}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-ios-ink hover:bg-ios-fill-secondary"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-mz-ink hover:bg-mz-tile"
                   >
                     {nextSess.participantCode}
                     <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </Link>
                 ) : (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-ios-secondary/40">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-mz-muted/40">
                     <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
                   </span>
                 )}
               </div>
             )}
 
+            <ThemeToggleButton className="rounded-lg border-mz-border bg-mz-surface text-mz-muted hover:text-mz-ink hover:bg-mz-tile" />
+
             <button
               type="button"
               onClick={() => setConfirmDeleteOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-500/25 cursor-pointer utest-pressable"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-500/25 cursor-pointer utest-pressable"
             >
               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              Hapus Sesi
+              <span className="hidden sm:inline">Hapus Sesi</span>
             </button>
           </div>
         </div>
-      </div>
+      </header>
 
-      <main id="main-content" className="max-w-6xl mx-auto px-4 py-6">
+      <main id="main-content" className="max-w-7xl w-full mx-auto px-4 py-5">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Left 8 cols: Replay Player */}
           <div className="lg:col-span-8">
-            {missingMoment && <p className="mb-3 rounded-lg border border-ios-sep p-3 text-sm">
-              Momen checkpoint berada di luar rekaman yang tersedia.
-            </p>}
+            {missingMoment && (
+              <p className="mb-3 rounded-xl border border-mz-border bg-mz-surface p-3 text-sm text-mz-ink">
+                Momen checkpoint berada di luar rekaman yang tersedia.
+              </p>
+            )}
             <ErrorBoundary
               compact
               resetKey={sessionId}
@@ -454,17 +462,17 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
             </ErrorBoundary>
           </div>
 
-          {/* Right 4 cols: Watch & Annotate Panel */}
-          <aside className="lg:col-span-4 lg:sticky lg:top-16 bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
-            <div className="px-3.5 py-2.5 border-b border-ios-sep flex items-center justify-between gap-2">
-              <div className="inline-flex rounded-xl bg-ios-fill p-0.5 text-xs">
+          {/* Right 4 cols: Maze Watch & Annotate Panel */}
+          <aside className="lg:col-span-4 lg:sticky lg:top-18 bg-mz-surface border border-mz-border rounded-xl overflow-hidden">
+            <div className="px-4 h-11 border-b border-mz-border flex items-center justify-between gap-2">
+              <div className="flex items-center gap-4 h-full text-xs">
                 <button
                   type="button"
                   onClick={() => setPanelTab('moments')}
-                  className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer transition-colors ${
+                  className={`h-full inline-flex items-center font-medium border-b-2 cursor-pointer transition-colors ${
                     panelTab === 'moments'
-                      ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
-                      : 'text-ios-secondary hover:text-ios-ink'
+                      ? 'border-mz-accent text-mz-accent font-semibold'
+                      : 'border-transparent text-mz-muted hover:text-mz-ink'
                   }`}
                 >
                   Momen ({replayNotes.length})
@@ -472,10 +480,10 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
                 <button
                   type="button"
                   onClick={() => setPanelTab('tasks')}
-                  className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer transition-colors ${
+                  className={`h-full inline-flex items-center font-medium border-b-2 cursor-pointer transition-colors ${
                     panelTab === 'tasks'
-                      ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
-                      : 'text-ios-secondary hover:text-ios-ink'
+                      ? 'border-mz-accent text-mz-accent font-semibold'
+                      : 'border-transparent text-mz-muted hover:text-mz-ink'
                   }`}
                 >
                   Task ({data.missionResults.length})
