@@ -132,6 +132,8 @@ export const studies = pgTable(
     shortCode: varchar('short_code', { length: 16 }).notNull(),
     title: varchar('title', { length: 200 }).notNull(),
     description: text('description').default('').notNull(),
+    projectName: varchar('project_name', { length: 120 }).default('').notNull(),
+    isArchived: boolean('is_archived').default(false).notNull(),
 
     baseUrl: text('base_url').notNull(),
     targetOrigin: varchar('target_origin', { length: 255 }).notNull(),
@@ -168,6 +170,7 @@ export const studies = pgTable(
     enableSessionReplay: boolean('enable_session_replay').default(true).notNull(),
     enableSus: boolean('enable_sus').default(true).notNull(),
     enableWarmup: boolean('enable_warmup').default(false).notNull(),
+    oneResponsePerDevice: boolean('one_response_per_device').default(false).notNull(),
     consentEnabled: boolean('consent_enabled').default(false).notNull(),
     consentText: text('consent_text').default(DEFAULT_CONSENT_TEXT).notNull(),
     devicePolicy: varchar('device_policy', { length: 24 }).default('any').notNull(),

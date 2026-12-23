@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildStudyDropoffFunnel } from './study-funnel.js';
 import { buildOpenTextInsights } from './text-insights.js';
 import { buildFrictionHighlightWindows } from './replay-highlights.js';
+import { detectDuplicateRespondents, evaluateSessionQuality } from './quality.js';
 
 describe('buildStudyDropoffFunnel', () => {
   it('computes retention, step drop-off, and identifies the biggest bottleneck stage', () => {
@@ -154,5 +155,37 @@ describe('buildFrictionHighlightWindows', () => {
     assert.equal(windows.length, 1);
     assert.equal(windows[0].startOffsetMs, 0);
     assert.equal(windows[0].endOffsetMs, 3500);
+  });
+});
+
+describe('detectDuplicateRespondents & idle_outlier quality guard', () => {
+  it('flags case-insensitive duplicate names and ignores generic anonymous names', () => {
+    const dupes = detectDuplicateRespondents([
+      { id: 's1', participantCode: 'R1', participantName: 'Anonim' },
+      { id: 's2', participantCode: 'R2', participantName: 'anonim' },
+      { id: 's3', participantCode: 'R3', participantName: 'fal' },
+      { id: 's4', participantCode: 'R4', participantName: 'FAL' },
+      { id: 's5', participantCode: 'R5', participantName: 'Nabila' },
+    ]);
+
+    assert.equal(dupes.has('s1'), false);
+    assert.equal(dupes.has('s2'), false);
+    assert.deepEqual(dupes.get('s3'), ['R4']);
+    assert.deepEqual(dupes.get('s4'), ['R3']);
+    assert.equal(dupes.has('s5'), false);
+  });
+
+  it('flags duplicate_respondent and idle_outlier accurately in evaluateSessionQuality', () => {
+    const res = evaluateSessionQuality({
+      taskDurationsSec: [45, 50, 1072],
+      taskStatuses: ['success', 'success', 'success'],
+      studyMedianTaskDurationSec: 60,
+      studySessionCount: 8,
+      duplicateOfCodes: ['R6'],
+    });
+    assert.equal(res.isFlagged, true);
+    const codes = res.flags.map((f) => f.code);
+    assert.ok(codes.includes('duplicate_respondent'));
+    assert.ok(codes.includes('idle_outlier'));
   });
 });

@@ -146,6 +146,8 @@ studyRoutes.get('/', async (c) => {
       shortCode: study.shortCode,
       title: study.title,
       description: study.description,
+      projectName: study.projectName ?? '',
+      isArchived: Boolean(study.isArchived),
       baseUrl: study.baseUrl,
       targetType: study.targetType,
       prototypeConfig: study.prototypeConfig,
@@ -185,6 +187,7 @@ studyRoutes.post('/', async (c) => {
   const {
     title,
     description,
+    projectName,
     targetType,
     baseUrl,
     prototypeViewport,
@@ -220,6 +223,7 @@ studyRoutes.post('/', async (c) => {
       shortCode,
       title: title.trim(),
       description: description.trim(),
+      projectName: projectName.trim(),
       baseUrl: effectiveBaseUrl,
       targetOrigin,
       targetType,
@@ -325,7 +329,10 @@ studyRoutes.patch('/:studyId', async (c) => {
       return apiError(c, 409, 'CONFLICT', 'Kuota segmen hanya bisa diatur sebelum menerima peserta.');
     }
     const [updated] = await tx.update(studies).set({
-      ...data, updatedAt: new Date(), ...(data.baseUrl ? { targetOrigin: extractOrigin(data.baseUrl) } : {}),
+      ...data,
+      ...(data.projectName !== undefined ? { projectName: data.projectName.trim() } : {}),
+      updatedAt: new Date(),
+      ...(data.baseUrl ? { targetOrigin: extractOrigin(data.baseUrl) } : {}),
     }).where(eq(studies.id, study.id)).returning();
     invalidateStudyCache(study.id, study.shortCode);
     return c.json({ study: updated });

@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Bookmark, ChevronLeft, ChevronRight, Clock, Trash2, Zap } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Bookmark,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  HardDrive,
+  Trash2,
+  Zap,
+} from 'lucide-react';
 import {
   DEFAULT_ISSUE_TAGS,
   NIELSEN_SEVERITY_LEVELS,
@@ -44,6 +54,8 @@ interface ReplayResponse {
     status: string;
     viewportBucket: string;
     susScore: number | null;
+    replayBytesTotal?: number;
+    maxReplayBytes?: number;
   };
   events: unknown[];
   replayRanges?: { start: number; end: number }[];
@@ -326,6 +338,14 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
   const autoStartHighlights = searchParams.get('highlights') === '1';
   const replayNotes = data.replayNotes ?? [];
   const studyIssues = data.studyIssues ?? [];
+  const replayBytesTotal = data.session.replayBytesTotal ?? 0;
+  const maxReplayBytes = data.session.maxReplayBytes ?? 2 * 1024 * 1024;
+  const replayQuotaPct =
+    maxReplayBytes > 0 ? Math.min(100, Math.round((replayBytesTotal / maxReplayBytes) * 100)) : 0;
+  const formatReplayMb = (bytes: number) =>
+    `${(bytes / (1024 * 1024)).toFixed(bytes >= 1024 * 1024 ? 1 : 2)} MB`;
+  const isReplayQuotaTruncated = replayBytesTotal > 0 && replayQuotaPct >= 98;
+  const isReplayQuotaHigh = replayBytesTotal > 0 && replayQuotaPct >= 80 && !isReplayQuotaTruncated;
 
   const activeCaptureTs = capturedTs?.timestampMs ?? requestedTimestampMs ?? (firstEventTs > 0 ? firstEventTs : Date.now());
   const activeCaptureOffset =
@@ -393,6 +413,38 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
                 <span className="px-1.5 py-0.2 rounded bg-mz-tile border border-mz-border text-mz-ink font-medium">
                   SUS {data.session.susScore !== null ? data.session.susScore.toFixed(1) : '-'}
                 </span>
+                {replayBytesTotal > 0 && (
+                  <span
+                    title={`Ukuran rekaman terkompresi: ${formatReplayMb(replayBytesTotal)} dari kuota ${formatReplayMb(maxReplayBytes)} (${replayQuotaPct}%)`}
+                    className={`inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded border font-medium tabular-nums ${
+                      isReplayQuotaTruncated
+                        ? 'bg-rose-50 dark:bg-rose-500/15 border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300'
+                        : isReplayQuotaHigh
+                          ? 'bg-amber-50 dark:bg-amber-500/15 border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300'
+                          : 'bg-mz-tile border-mz-border text-mz-muted'
+                    }`}
+                  >
+                    <HardDrive className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>
+                      {formatReplayMb(replayBytesTotal)} / {formatReplayMb(maxReplayBytes)}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="hidden sm:inline-block w-9 h-1.5 rounded-full bg-black/10 dark:bg-white/15 overflow-hidden"
+                    >
+                      <span
+                        className={`block h-full rounded-full ${
+                          isReplayQuotaTruncated
+                            ? 'bg-rose-500'
+                            : isReplayQuotaHigh
+                              ? 'bg-amber-500'
+                              : 'bg-mz-accent'
+                        }`}
+                        style={{ width: `${replayQuotaPct}%` }}
+                      />
+                    </span>
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -462,6 +514,22 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
               <p className="mb-3 rounded-xl border border-mz-border bg-mz-surface p-3 text-sm text-mz-ink">
                 Momen checkpoint berada di luar rekaman yang tersedia.
               </p>
+            )}
+            {(isReplayQuotaTruncated || isReplayQuotaHigh) && (
+              <div
+                className={`mb-3 rounded-xl border px-3.5 py-2.5 text-xs flex items-center gap-2 tabular-nums ${
+                  isReplayQuotaTruncated
+                    ? 'border-rose-200 dark:border-rose-500/30 bg-rose-50/80 dark:bg-rose-500/10 text-rose-800 dark:text-rose-200'
+                    : 'border-amber-200 dark:border-amber-500/30 bg-amber-50/80 dark:bg-amber-500/10 text-amber-900 dark:text-amber-200'
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {isReplayQuotaTruncated
+                    ? `Kuota rekaman sesi penuh (${formatReplayMb(replayBytesTotal)} / ${formatReplayMb(maxReplayBytes)}). Bagian akhir rekaman terpotong otomatis, namun metrik task & klik tetap utuh.`
+                    : `Ukuran rekaman mendekati batas kuota (${replayQuotaPct}% · ${formatReplayMb(replayBytesTotal)} / ${formatReplayMb(maxReplayBytes)}).`}
+                </span>
+              </div>
             )}
             <ErrorBoundary
               compact

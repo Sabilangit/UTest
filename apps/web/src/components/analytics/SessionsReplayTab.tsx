@@ -24,6 +24,8 @@ export interface ReplaySessionItem {
   avgTaskDurationSec?: number | null;
   issueCount?: number;
   failedTaskCount?: number;
+  replayBytesTotal?: number;
+  maxReplayBytes?: number;
 }
 
 export type ReplayDeleteRequest =
@@ -291,6 +293,14 @@ export function SessionsReplayTab({
                 const isSelected = validSelectedIds.includes(s.id);
                 const isExcluded = Boolean(s.excludedFromStats);
                 const qualityFlags = s.qualityFlags ?? [];
+                const replayBytesTotal = s.replayBytesTotal ?? 0;
+                const maxReplayBytes = s.maxReplayBytes ?? 2 * 1024 * 1024;
+                const replayQuotaPct =
+                  s.hasReplay && maxReplayBytes > 0
+                    ? Math.min(100, Math.round((replayBytesTotal / maxReplayBytes) * 100))
+                    : 0;
+                const showQuotaBadge = s.hasReplay && replayQuotaPct >= 80;
+                const isQuotaTruncated = replayQuotaPct >= 98;
                 const susPill =
                   s.susScore === null
                     ? 'text-ios-secondary'
@@ -328,7 +338,21 @@ export function SessionsReplayTab({
                       <ViewportBadge bucket={s.viewportBucket} />
                     </td>
                     <td className="px-4 py-2.5">
-                      <SessionStatusBadge status={s.status} />
+                      <div className="inline-flex flex-wrap items-center gap-1">
+                        <SessionStatusBadge status={s.status} />
+                        {showQuotaBadge && (
+                          <span
+                            title={`Rekaman ${(replayBytesTotal / (1024 * 1024)).toFixed(2)} / ${(maxReplayBytes / (1024 * 1024)).toFixed(1)} MB (${replayQuotaPct}%)`}
+                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium border tabular-nums ${
+                              isQuotaTruncated
+                                ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+                                : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
+                            }`}
+                          >
+                            {isQuotaTruncated ? 'Kuota Penuh' : `Kuota ${replayQuotaPct}%`}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-2.5">
                       {(s.issueCount ?? 0) > 0 ? (
@@ -342,16 +366,24 @@ export function SessionsReplayTab({
                     <td className="px-4 py-2.5">
                       {qualityFlags.length > 0 ? (
                         <div className="flex flex-wrap gap-1">
-                          {qualityFlags.map((flag) => (
-                            <span
-                              key={flag.code}
-                              title={flag.detail}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30"
-                            >
-                              <AlertTriangle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                              {flag.label}
-                            </span>
-                          ))}
+                          {qualityFlags.map((flag) => {
+                            const isHighRisk =
+                              flag.code === 'duplicate_respondent' || flag.code === 'all_failed';
+                            return (
+                              <span
+                                key={flag.code}
+                                title={flag.detail}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                                  isHighRisk
+                                    ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+                                    : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
+                                }`}
+                              >
+                                <AlertTriangle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                                {flag.label}
+                              </span>
+                            );
+                          })}
                         </div>
                       ) : (
                         <span className="text-ios-secondary text-[11px]">Normal</span>

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { updateStudySchema } from '@utest/shared';
+import { createStudySchema, updateStudySchema } from '@utest/shared';
 import { app } from '../app.js';
 import { AUTH_COOKIE_NAME, signAuthToken, verifyAuthToken } from '../services/auth.js';
 
@@ -130,5 +130,40 @@ describe('API Request Validation Contracts', () => {
 
     const parsedInvalid = updateStudySchema.safeParse({ enableWarmup: 'yes' });
     assert.equal(parsedInvalid.success, false);
+  });
+
+  it('validates projectName, isArchived, and oneResponsePerDevice fields', () => {
+    const createOk = createStudySchema.safeParse({
+      title: 'Studi Checkout',
+      targetType: 'web',
+      baseUrl: 'https://example.com',
+      projectName: 'Redesign Q2',
+    });
+    assert.equal(createOk.success, true);
+    assert.equal(createOk.data?.projectName, 'Redesign Q2');
+
+    const createTooLong = createStudySchema.safeParse({
+      title: 'Studi Checkout',
+      targetType: 'web',
+      baseUrl: 'https://example.com',
+      projectName: 'X'.repeat(121),
+    });
+    assert.equal(createTooLong.success, false);
+
+    const updateOk = updateStudySchema.safeParse({
+      projectName: 'Checkout Sprint 4',
+      isArchived: true,
+      oneResponsePerDevice: true,
+    });
+    assert.equal(updateOk.success, true);
+    assert.equal(updateOk.data?.projectName, 'Checkout Sprint 4');
+    assert.equal(updateOk.data?.isArchived, true);
+    assert.equal(updateOk.data?.oneResponsePerDevice, true);
+
+    const updateBad = updateStudySchema.safeParse({
+      isArchived: 'true',
+      oneResponsePerDevice: 1,
+    });
+    assert.equal(updateBad.success, false);
   });
 });

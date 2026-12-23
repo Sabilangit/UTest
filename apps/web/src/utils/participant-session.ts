@@ -1,4 +1,5 @@
 const RESUME_KEY_PREFIX = 'utest_resume_v1_';
+const COMPLETED_KEY_PREFIX = 'utest_completed_v1_';
 const RESUME_TTL_MS = 24 * 60 * 60 * 1000;
 
 export interface ParticipantResumeEntry {
@@ -54,5 +55,23 @@ export function clearParticipantResumeSession(shortCode: string) {
     localStorage.removeItem(`${RESUME_KEY_PREFIX}${shortCode}`);
   } catch {
     // ignore
+  }
+}
+
+export function markParticipantStudyCompleted(shortCode: string) {
+  if (!shortCode) return;
+  try {
+    localStorage.setItem(`${COMPLETED_KEY_PREFIX}${shortCode}`, String(Date.now()));
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+export function hasParticipantCompletedStudy(shortCode: string): boolean {
+  if (!shortCode) return false;
+  try {
+    return Boolean(localStorage.getItem(`${COMPLETED_KEY_PREFIX}${shortCode}`));
+  } catch {
+    return false;
   }
 }

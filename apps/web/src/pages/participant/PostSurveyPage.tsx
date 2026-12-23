@@ -11,7 +11,10 @@ import { apiFetch, ApiError, type SurveyQuestionItem } from '../../api/client.js
 import { MazeBlockIcon } from '../../components/maze/index.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
 import { Button } from '../../components/ui/index.js';
-import { clearParticipantResumeSession } from '../../utils/participant-session.js';
+import {
+  clearParticipantResumeSession,
+  markParticipantStudyCompleted,
+} from '../../utils/participant-session.js';
 import { loadThankYouPage } from '../../utils/routePreload.js';
 
 function renderSusStatement(text: string, polarity: 'positive' | 'negative') {
@@ -171,7 +174,10 @@ export function PostSurveyPage() {
         }),
       });
       clearParticipantResumeSession(shortCode);
-      navigate(`/t/${shortCode}/thanks`);
+      if (!isPreview) {
+        markParticipantStudyCompleted(shortCode);
+      }
+      navigate(`/t/${shortCode}/thanks${isPreview ? '?preview=1' : ''}`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Gagal mengirim jawaban.');
       setSubmitting(false);

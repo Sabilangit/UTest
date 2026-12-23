@@ -4,6 +4,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Check,
+  CheckCircle2,
   Clock,
   Compass,
   Copy,
@@ -31,6 +32,8 @@ import { Button, Input, Select } from '../../components/ui/index.js';
 import { UTestLogo } from '../../components/UTestLogo.js';
 import {
   clearParticipantResumeSession,
+  hasParticipantCompletedStudy,
+  markParticipantStudyCompleted,
   readParticipantResumeSession,
   saveParticipantResumeSession,
 } from '../../utils/participant-session.js';
@@ -57,6 +60,7 @@ interface PublicStudyInfo {
   consentEnabled?: boolean;
   consentText?: string;
   devicePolicy?: StudyDevicePolicy;
+  oneResponsePerDevice?: boolean;
 }
 
 interface SessionResumeStatus {
@@ -94,6 +98,13 @@ export function WelcomePage() {
   const [storedResume] = useState(() =>
     previewToken ? null : readParticipantResumeSession(shortCode),
   );
+  const [deviceCompleted, setDeviceCompleted] = useState(() =>
+    previewToken ? false : hasParticipantCompletedStudy(shortCode),
+  );
+
+  useEffect(() => {
+    setDeviceCompleted(previewToken ? false : hasParticipantCompletedStudy(shortCode));
+  }, [shortCode, previewToken]);
 
   useEffect(() => {
     const onResize = () => setViewportWidth(window.innerWidth);
@@ -124,8 +135,12 @@ export function WelcomePage() {
   useEffect(() => {
     if (resumeQuery.data && !resumeQuery.data.resumable) {
       clearParticipantResumeSession(shortCode);
+      if (resumeQuery.data.reason === 'completed' && !previewToken) {
+        markParticipantStudyCompleted(shortCode);
+        setDeviceCompleted(true);
+      }
     }
-  }, [resumeQuery.data, shortCode]);
+  }, [resumeQuery.data, shortCode, previewToken]);
 
   const devicePolicy = data?.study?.devicePolicy ?? 'any';
   const needQrNow =
@@ -185,16 +200,26 @@ export function WelcomePage() {
 
   const study = data.study;
   const blocked = !study.isPreview && (study.status !== 'active' || study.isQuotaReached);
+  const alreadyCompletedOnDevice =
+    !blocked && !study.isPreview && Boolean(study.oneResponsePerDevice) && deviceCompleted;
   const estMinutes = Math.max(2, Math.ceil(study.missionCount * 1.5));
   const isMobileViewport = viewportWidth < 640;
   const effectivePolicy: StudyDevicePolicy = study.devicePolicy ?? 'any';
   const deviceBlockedDesktopOnly =
-    !blocked && !study.isPreview && effectivePolicy === 'desktop_only' && isMobileViewport;
+    !blocked &&
+    !alreadyCompletedOnDevice &&
+    !study.isPreview &&
+    effectivePolicy === 'desktop_only' &&
+    isMobileViewport;
   const deviceBlockedMobileOnly =
-    !blocked && !study.isPreview && effectivePolicy === 'mobile_only' && !isMobileViewport;
+    !blocked &&
+    !alreadyCompletedOnDevice &&
+    !study.isPreview &&
+    effectivePolicy === 'mobile_only' &&
+    !isMobileViewport;
   const deviceBlocked = deviceBlockedDesktopOnly || deviceBlockedMobileOnly;
   const resumableData =
-    !blocked && !deviceBlocked && !resumeDismissed && resumeQuery.data?.resumable
+    !blocked && !alreadyCompletedOnDevice && !deviceBlocked && !resumeDismissed && resumeQuery.data?.resumable
       ? resumeQuery.data
       : null;
 
@@ -325,7 +350,7 @@ export function WelcomePage() {
               </div>
             </div>
 
-            {!blocked && (
+            {!blocked && !alreadyCompletedOnDevice && (
               <ul className="bg-mz-tile/70 border border-mz-border rounded-xl p-3.5 space-y-2 text-xs text-mz-ink">
                 <li className="flex items-center gap-2.5">
                   <Compass className="w-3.5 h-3.5 text-mz-muted shrink-0" aria-hidden="true" />
@@ -351,6 +376,7 @@ export function WelcomePage() {
             )}
 
             {!blocked &&
+              !alreadyCompletedOnDevice &&
               !study.isPreview &&
               effectivePolicy === 'prefer_desktop' &&
               isMobileViewport && (
@@ -367,6 +393,7 @@ export function WelcomePage() {
               )}
 
             {!blocked &&
+              !alreadyCompletedOnDevice &&
               effectivePolicy === 'any' &&
               study.targetType === 'prototype' &&
               study.prototypeViewport === 'mobile' &&
@@ -409,6 +436,7 @@ export function WelcomePage() {
               )}
 
             {!blocked &&
+              !alreadyCompletedOnDevice &&
               effectivePolicy === 'any' &&
               study.targetType === 'prototype' &&
               study.prototypeViewport === 'desktop' &&
@@ -424,6 +452,23 @@ export function WelcomePage() {
                 {study.isQuotaReached
                   ? 'Kuota responden untuk studi ini sudah penuh.'
                   : 'Studi ini sedang tidak menerima responden.'}
+              </div>
+            ) : alreadyCompletedOnDevice ? (
+              <div className="bg-emerald-50/70 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 rounded-2xl p-4 space-y-2">
+                <div className="flex items-start gap-2.5">
+                  <CheckCircle2
+                    className="w-4 h-4 text-emerald-700 dark:text-emerald-300 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <div className="space-y-1">
+                    <div className="text-sm font-semibold text-mz-ink">
+                      Anda sudah menyelesaikan studi ini
+                    </div>
+                    <p className="text-xs text-mz-muted leading-relaxed">
+                      Peneliti membatasi 1 respons per perangkat untuk menjaga keakuratan data. Terima kasih atas partisipasi Anda.
+                    </p>
+                  </div>
+                </div>
               </div>
             ) : deviceBlockedDesktopOnly ? (
               <div className="bg-ios-fill-secondary border border-ios-sep rounded-2xl p-4 space-y-3">

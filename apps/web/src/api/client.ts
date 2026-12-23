@@ -53,6 +53,8 @@ export interface StudyListItem {
   shortCode: string;
   title: string;
   description: string;
+  projectName?: string;
+  isArchived?: boolean;
   baseUrl: string;
   targetType?: StudyTargetType;
   prototypeConfig?: PrototypeConfig | null;
@@ -105,6 +107,8 @@ export interface StudyDetail {
   shortCode: string;
   title: string;
   description: string;
+  projectName?: string;
+  isArchived?: boolean;
   baseUrl: string;
   targetOrigin: string;
   targetType?: StudyTargetType;
@@ -131,6 +135,7 @@ export interface StudyDetail {
   consentEnabled?: boolean;
   consentText?: string;
   devicePolicy?: StudyDevicePolicy;
+  oneResponsePerDevice?: boolean;
   verifiedAt: string | null;
   previewRunAt: string | null;
   missions: MissionItem[];

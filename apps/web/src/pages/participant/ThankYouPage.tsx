@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle2, ExternalLink } from 'lucide-react';
 import { parseThankYouMessage } from '@utest/shared';
@@ -7,13 +7,22 @@ import { apiFetch } from '../../api/client.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
 import { buttonClasses } from '../../components/ui/index.js';
 import { UTestLogo } from '../../components/UTestLogo.js';
-import { clearParticipantResumeSession } from '../../utils/participant-session.js';
+import {
+  clearParticipantResumeSession,
+  markParticipantStudyCompleted,
+} from '../../utils/participant-session.js';
 
 export function ThankYouPage() {
   const { shortCode = '' } = useParams();
+  const [searchParams] = useSearchParams();
+  const isPreview = searchParams.get('preview') === '1';
+
   useEffect(() => {
     clearParticipantResumeSession(shortCode);
-  }, [shortCode]);
+    if (!isPreview) {
+      markParticipantStudyCompleted(shortCode);
+    }
+  }, [shortCode, isPreview]);
   const { data } = useQuery({
     queryKey: ['public-study-thanks', shortCode],
     queryFn: () =>

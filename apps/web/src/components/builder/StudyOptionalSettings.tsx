@@ -395,12 +395,16 @@ export function StudyOptionalSettings({
       <CollapsibleSection
         title="Privasi & Perangkat"
         badge={
-          studyDraft.consentEnabled || (studyDraft.devicePolicy && studyDraft.devicePolicy !== 'any')
+          studyDraft.consentEnabled ||
+          studyDraft.oneResponsePerDevice ||
+          (studyDraft.devicePolicy && studyDraft.devicePolicy !== 'any')
             ? 'Aktif'
             : 'Opsional'
         }
         badgeVariant={
-          studyDraft.consentEnabled || (studyDraft.devicePolicy && studyDraft.devicePolicy !== 'any')
+          studyDraft.consentEnabled ||
+          studyDraft.oneResponsePerDevice ||
+          (studyDraft.devicePolicy && studyDraft.devicePolicy !== 'any')
             ? 'active'
             : 'optional'
         }
@@ -439,6 +443,25 @@ export function StudyOptionalSettings({
               />
             </div>
           )}
+
+          <div className="flex items-center justify-between gap-3 pt-2 border-t border-ios-sep">
+            <div className="space-y-0.5">
+              <label
+                htmlFor={`${uid}-one-response`}
+                className="font-medium text-ios-ink cursor-pointer block"
+              >
+                1 Respons per Perangkat
+              </label>
+              <p className="text-[11px] text-ios-secondary">
+                Cegah pengisian ulang dari perangkat yang sama.
+              </p>
+            </div>
+            <Switch
+              id={`${uid}-one-response`}
+              checked={Boolean(studyDraft.oneResponsePerDevice)}
+              onCheckedChange={(checked) => onUpdateField('oneResponsePerDevice', checked)}
+            />
+          </div>
 
           <div className="pt-2 border-t border-ios-sep">
             <label htmlFor={`${uid}-device-policy`} className="block text-ios-secondary mb-1">

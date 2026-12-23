@@ -8,6 +8,7 @@ import {
   computeNumericMedian,
   createReplayNoteSchema,
   createStudyIssueSchema,
+  detectDuplicateRespondents,
   evaluateSessionQuality,
   excludeSessionSchema,
   extractScreenId,
@@ -35,6 +36,7 @@ import {
   studyRetests,
 } from '../db/schema.js';
 import { getCheckpointReport } from '../services/checkpoint-report.js';
+import { env } from '../config/env.js';
 import { requireAuth, type AuthVariables } from '../middleware/auth.js';
 import { getOwnedStudy } from '../utils/study-access.js';
 import { apiError } from '../utils/api-error.js';
@@ -553,6 +555,16 @@ analyticsRoutes.get('/:studyId/sessions', async (c) => {
     }
   }
   const studyMedianTaskDurationSec = computeNumericMedian(perSessionAvgDurations);
+  const duplicatesBySessionId = detectDuplicateRespondents(
+    rows.map((s) => ({
+      id: s.id,
+      participantCode: `R${s.participantSeq ?? '?'}`,
+      participantName: s.participantName || '',
+      participantProfile: s.participantProfile,
+      userAgent: s.userAgent,
+      startedAtMs: s.startedAt.getTime(),
+    })),
+  );
 
   return c.json({
     sessions: rows.map((s) => {
@@ -568,6 +580,7 @@ analyticsRoutes.get('/:studyId/sessions', async (c) => {
         taskStatuses: counts.statuses,
         studyMedianTaskDurationSec,
         studySessionCount: rows.length,
+        duplicateOfCodes: duplicatesBySessionId.get(s.id),
       });
       return {
         id: s.id,
@@ -579,6 +592,8 @@ analyticsRoutes.get('/:studyId/sessions', async (c) => {
         startedAt: s.startedAt,
         completedAt: s.completedAt,
         hasReplay: s.replayBytesTotal > 0,
+        replayBytesTotal: s.replayBytesTotal,
+        maxReplayBytes: env.MAX_REPLAY_BYTES_PER_SESSION,
         excludedFromStats: s.excludedFromStats,
         qualityFlags: quality.flags,
         avgTaskDurationSec: quality.avgTaskDurationSec,
@@ -939,6 +954,8 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
       viewportBucket: sess.viewportBucket,
       susScore: sess.susScore,
       startedAt: sess.startedAt,
+      replayBytesTotal: sess.replayBytesTotal,
+      maxReplayBytes: env.MAX_REPLAY_BYTES_PER_SESSION,
     },
     events,
     replayRanges,

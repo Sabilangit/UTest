@@ -3,6 +3,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
   Award,
   BarChart3,
   Check,
@@ -10,6 +12,8 @@ import {
   FileSpreadsheet,
   FileText,
   FlaskConical,
+  Folder,
+  FolderInput,
   LayoutGrid,
   Link2,
   List,
@@ -81,10 +85,14 @@ export function StudyListPage({ user }: { user: AuthUser }) {
     'web_sus_3tasks',
   );
   const [title, setTitle] = useState('');
+  const [createProjectName, setCreateProjectName] = useState('');
   const [baseUrl, setBaseUrl] = useState('http://localhost:5500');
   const [maxRespondents, setMaxRespondents] = useState('');
   const [createError, setCreateError] = useState('');
   const [copiedStudyId, setCopiedStudyId] = useState<string | null>(null);
+  const [projectFilter, setProjectFilter] = useState<string>('all');
+  const [projectModalTarget, setProjectModalTarget] = useState<StudyListItem | null>(null);
+  const [projectDraft, setProjectDraft] = useState('');
 
   useEffect(() => {
     if (searchParams.get('create') === '1') {
@@ -135,6 +143,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
         method: 'POST',
         body: JSON.stringify({
           title,
+          projectName: createProjectName.trim(),
           targetType,
           baseUrl: targetType === 'web' ? baseUrl : '',
           prototypeViewport,
@@ -153,10 +162,37 @@ export function StudyListPage({ user }: { user: AuthUser }) {
       queryClient.invalidateQueries({ queryKey: ['studies'] });
       toast('Studi berhasil dibuat');
       setCreateOpen(false);
+      setTitle('');
+      setCreateProjectName('');
+      setMaxRespondents('');
       navigate(`/studies/${res.study.id}/edit`);
     },
     onError: (err) => {
       setCreateError(err instanceof ApiError ? err.message : 'Gagal membuat studi.');
+    },
+  });
+
+  const updateStudyMetaMutation = useMutation({
+    mutationFn: (payload: {
+      studyId: string;
+      projectName?: string;
+      isArchived?: boolean;
+      successMessage: string;
+    }) =>
+      apiFetch(`/api/studies/${payload.studyId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          ...(payload.projectName !== undefined ? { projectName: payload.projectName } : {}),
+          ...(payload.isArchived !== undefined ? { isArchived: payload.isArchived } : {}),
+        }),
+      }),
+    onSuccess: (_res, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['studies'] });
+      toast(vars.successMessage);
+      setProjectModalTarget(null);
+    },
+    onError: (err) => {
+      toast(err instanceof ApiError ? err.message : 'Gagal memperbarui studi', 'error');
     },
   });
 
@@ -212,15 +248,65 @@ export function StudyListPage({ user }: { user: AuthUser }) {
   };
 
   const studies = data?.studies ?? [];
-  const activeCount = studies.filter((s) => s.status === 'active').length;
-  const draftCount = studies.filter((s) => s.status === 'draft').length;
-  const pausedCount = studies.filter((s) => s.status === 'paused').length;
-  const webCount = studies.filter((s) => (s.targetType ?? 'web') === 'web').length;
-  const protoCount = studies.filter((s) => s.targetType === 'prototype').length;
-  const issueStudiesCount = studies.filter((s) => (s.openIssueCount ?? 0) > 0).length;
-  const totalOpenIssues = studies.reduce((sum, s) => sum + (s.openIssueCount ?? 0), 0);
-  const totalRespondents = studies.reduce((sum, s) => sum + s.completedCount, 0);
-  const susValues = studies
+  const nonArchivedStudies = studies.filter((s) => !s.isArchived);
+  const archivedStudies = studies.filter((s) => Boolean(s.isArchived));
+
+  const projectMap = new Map<string, StudyListItem[]>();
+  for (const s of nonArchivedStudies) {
+    const name = (s.projectName ?? '').trim();
+    if (!name) continue;
+    const list = projectMap.get(name) ?? [];
+    list.push(s);
+    projectMap.set(name, list);
+  }
+  const projectNames = Array.from(projectMap.keys()).sort((a, b) => a.localeCompare(b, 'id'));
+  const unassignedCount = nonArchivedStudies.filter((s) => !(s.projectName ?? '').trim()).length;
+
+  useEffect(() => {
+    if (projectFilter === 'all') return;
+    if (projectFilter === '__archived__') {
+      if (archivedStudies.length === 0) setProjectFilter('all');
+      return;
+    }
+    if (projectFilter === '__unassigned__') {
+      if (unassignedCount === 0) setProjectFilter('all');
+      return;
+    }
+    if (!projectMap.has(projectFilter)) {
+      setProjectFilter('all');
+    }
+  }, [projectFilter, archivedStudies.length, unassignedCount, studies]);
+
+  const activeNamedProject =
+    projectFilter !== 'all' &&
+    projectFilter !== '__unassigned__' &&
+    projectFilter !== '__archived__'
+      ? projectFilter
+      : null;
+
+  const projectScopedStudies =
+    projectFilter === '__archived__'
+      ? archivedStudies
+      : projectFilter === '__unassigned__'
+        ? nonArchivedStudies.filter((s) => !(s.projectName ?? '').trim())
+        : activeNamedProject
+          ? (projectMap.get(activeNamedProject) ?? [])
+          : nonArchivedStudies;
+
+  const activeProjectCombinedIds =
+    activeNamedProject && projectScopedStudies.length >= 2
+      ? projectScopedStudies.map((s) => s.id)
+      : null;
+
+  const activeCount = projectScopedStudies.filter((s) => s.status === 'active').length;
+  const draftCount = projectScopedStudies.filter((s) => s.status === 'draft').length;
+  const pausedCount = projectScopedStudies.filter((s) => s.status === 'paused').length;
+  const webCount = projectScopedStudies.filter((s) => (s.targetType ?? 'web') === 'web').length;
+  const protoCount = projectScopedStudies.filter((s) => s.targetType === 'prototype').length;
+  const issueStudiesCount = projectScopedStudies.filter((s) => (s.openIssueCount ?? 0) > 0).length;
+  const totalOpenIssues = projectScopedStudies.reduce((sum, s) => sum + (s.openIssueCount ?? 0), 0);
+  const totalRespondents = projectScopedStudies.reduce((sum, s) => sum + s.completedCount, 0);
+  const susValues = projectScopedStudies
     .map((s) => s.avgSusScore)
     .filter((v): v is number => typeof v === 'number');
   const avgPortfolioSus =
@@ -229,8 +315,12 @@ export function StudyListPage({ user }: { user: AuthUser }) {
       : null;
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const hasActiveFilter = statusFilter !== 'all' || typeFilter !== 'all' || normalizedQuery !== '';
-  const filteredStudies = studies
+  const hasActiveFilter =
+    statusFilter !== 'all' ||
+    typeFilter !== 'all' ||
+    normalizedQuery !== '' ||
+    projectFilter !== 'all';
+  const filteredStudies = projectScopedStudies
     .filter((s) => {
       const studyType = s.targetType ?? 'web';
       if (typeFilter !== 'all' && studyType !== typeFilter) return false;
@@ -242,6 +332,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
       if (
         normalizedQuery &&
         !s.title.toLowerCase().includes(normalizedQuery) &&
+        !(s.projectName ?? '').toLowerCase().includes(normalizedQuery) &&
         !s.baseUrl.toLowerCase().includes(normalizedQuery) &&
         !(s.prototypeConfig?.figmaFileName ?? '').toLowerCase().includes(normalizedQuery)
       ) {
@@ -259,6 +350,29 @@ export function StudyListPage({ user }: { user: AuthUser }) {
       }
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
+
+  const openCreateModal = () => {
+    if (activeNamedProject && !createProjectName) {
+      setCreateProjectName(activeNamedProject);
+    }
+    setCreateOpen(true);
+  };
+
+  const openProjectModal = (study: StudyListItem) => {
+    setProjectModalTarget(study);
+    setProjectDraft(study.projectName ?? '');
+  };
+
+  const handleProjectModalSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!projectModalTarget) return;
+    const trimmed = projectDraft.trim();
+    updateStudyMetaMutation.mutate({
+      studyId: projectModalTarget.id,
+      projectName: trimmed,
+      successMessage: trimmed ? `Dipindahkan ke proyek "${trimmed}"` : 'Studi dilepas dari proyek',
+    });
+  };
 
   return (
     <div className="mz-workspace min-h-dvh bg-mz-canvas text-mz-ink">
@@ -280,7 +394,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                 Gabungkan Laporan
               </Button>
             )}
-            <Button variant="primary" size="md" onClick={() => setCreateOpen(true)}>
+            <Button variant="primary" size="md" onClick={openCreateModal}>
               <Plus className="w-4 h-4" aria-hidden="true" />
               Buat Study
             </Button>
@@ -307,7 +421,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                 <FlaskConical className="w-3.5 h-3.5 text-mz-muted" aria-hidden="true" />
               </div>
               <div className="text-2xl font-bold text-mz-ink tabular-nums mt-1.5">
-                {studies.length}
+                {projectScopedStudies.length}
               </div>
               <div className="text-[11px] text-mz-muted mt-0.5 tabular-nums">
                 {webCount} Web · {protoCount} Figma
@@ -403,6 +517,104 @@ export function StudyListPage({ user }: { user: AuthUser }) {
           </div>
         )}
 
+        {/* Project / Folder & Archive Strip */}
+        {!isLoading && (projectNames.length > 0 || archivedStudies.length > 0) && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div
+              role="group"
+              aria-label="Filter proyek dan arsip"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              <button
+                type="button"
+                aria-pressed={projectFilter === 'all'}
+                onClick={() => setProjectFilter('all')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors utest-pressable ${
+                  projectFilter === 'all'
+                    ? 'bg-mz-ink text-mz-surface border-mz-ink font-semibold'
+                    : 'bg-mz-surface text-mz-muted border-mz-border hover:text-mz-ink hover:border-mz-border-strong'
+                }`}
+              >
+                <span>Semua Proyek</span>
+                <span className="text-[11px] tabular-nums opacity-75">
+                  {nonArchivedStudies.length}
+                </span>
+              </button>
+
+              {projectNames.map((name) => {
+                const count = projectMap.get(name)?.length ?? 0;
+                const active = projectFilter === name;
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setProjectFilter(active ? 'all' : name)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors utest-pressable ${
+                      active
+                        ? 'bg-mz-accent-soft text-mz-accent border-mz-accent/50 font-semibold'
+                        : 'bg-mz-surface text-mz-ink border-mz-border hover:border-mz-border-strong'
+                    }`}
+                  >
+                    <Folder className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="max-w-[180px] truncate">{name}</span>
+                    <span className="text-[11px] tabular-nums opacity-75">{count}</span>
+                  </button>
+                );
+              })}
+
+              {projectNames.length > 0 && unassignedCount > 0 && (
+                <button
+                  type="button"
+                  aria-pressed={projectFilter === '__unassigned__'}
+                  onClick={() =>
+                    setProjectFilter(projectFilter === '__unassigned__' ? 'all' : '__unassigned__')
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors utest-pressable ${
+                    projectFilter === '__unassigned__'
+                      ? 'bg-mz-ink text-mz-surface border-mz-ink font-semibold'
+                      : 'bg-mz-surface text-mz-muted border-mz-border hover:text-mz-ink hover:border-mz-border-strong'
+                  }`}
+                >
+                  <span>Tanpa Proyek</span>
+                  <span className="text-[11px] tabular-nums opacity-75">{unassignedCount}</span>
+                </button>
+              )}
+
+              {archivedStudies.length > 0 && (
+                <button
+                  type="button"
+                  aria-pressed={projectFilter === '__archived__'}
+                  onClick={() =>
+                    setProjectFilter(projectFilter === '__archived__' ? 'all' : '__archived__')
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors utest-pressable ${
+                    projectFilter === '__archived__'
+                      ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100 font-semibold'
+                      : 'bg-mz-surface text-mz-muted border-mz-border hover:text-mz-ink hover:border-mz-border-strong'
+                  }`}
+                >
+                  <Archive className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Arsip</span>
+                  <span className="text-[11px] tabular-nums opacity-75">
+                    {archivedStudies.length}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {activeProjectCombinedIds && activeNamedProject && (
+              <Link
+                to={`/studies/combined-report?ids=${encodeURIComponent(activeProjectCombinedIds.join(','))}`}
+                className={buttonClasses({ variant: 'primary', size: 'xs' })}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Laporan Gabungan Proyek ({activeProjectCombinedIds.length})</span>
+              </Link>
+            )}
+          </div>
+        )}
+
         {/* Filter & View Bar */}
         {!isLoading && studies.length > 0 && (
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
@@ -416,7 +628,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari judul, URL, atau file Figma..."
+                  placeholder="Cari judul, proyek, URL, atau Figma..."
                   aria-label="Cari studi"
                   className="w-full pl-8 pr-8 py-1.5 text-xs sm:text-sm bg-mz-surface text-mz-ink placeholder:text-mz-muted border border-mz-border focus:border-mz-accent rounded-lg focus:outline-none transition-[background-color,border-color] duration-150"
                 />
@@ -434,7 +646,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
 
               {hasActiveFilter && (
                 <span className="text-[11px] text-mz-muted tabular-nums whitespace-nowrap">
-                  {filteredStudies.length} dari {studies.length} studi
+                  {filteredStudies.length} dari {projectScopedStudies.length} studi
                 </span>
               )}
             </div>
@@ -447,7 +659,7 @@ export function StudyListPage({ user }: { user: AuthUser }) {
               >
                 {(
                   [
-                    { id: 'all', label: 'Semua', count: studies.length },
+                    { id: 'all', label: 'Semua', count: projectScopedStudies.length },
                     { id: 'active', label: 'Aktif', count: activeCount },
                     { id: 'draft', label: 'Draft', count: draftCount },
                     { id: 'paused', label: 'Dijeda', count: pausedCount },
@@ -558,19 +770,31 @@ export function StudyListPage({ user }: { user: AuthUser }) {
         ) : filteredStudies.length === 0 ? (
           <div className="bg-mz-surface border border-mz-border rounded-xl p-8 text-center space-y-3">
             <p className="text-sm text-mz-muted">
-              Tidak ada studi yang cocok dengan pencarian atau filter ini.
+              {nonArchivedStudies.length === 0 && archivedStudies.length > 0 && projectFilter === 'all'
+                ? 'Semua studi saat ini berada di Arsip.'
+                : 'Tidak ada studi yang cocok dengan pencarian atau filter ini.'}
             </p>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setSearchQuery('');
-                setStatusFilter('all');
-                setTypeFilter('all');
-              }}
-            >
-              Reset Filter
-            </Button>
+            <div className="inline-flex items-center gap-2">
+              {nonArchivedStudies.length === 0 && archivedStudies.length > 0 && projectFilter === 'all' ? (
+                <Button variant="secondary" size="sm" onClick={() => setProjectFilter('__archived__')}>
+                  <Archive className="w-3.5 h-3.5" aria-hidden="true" />
+                  Buka Arsip ({archivedStudies.length})
+                </Button>
+              ) : (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setStatusFilter('all');
+                    setTypeFilter('all');
+                    setProjectFilter('all');
+                  }}
+                >
+                  Reset Filter
+                </Button>
+              )}
+            </div>
           </div>
         ) : viewMode === 'table' ? (
           <div className="bg-mz-surface border border-mz-border rounded-xl overflow-hidden">
@@ -608,11 +832,28 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                               >
                                 {study.title}
                               </Link>
-                              <span className="text-[11px] font-mono text-mz-muted truncate block">
-                                {study.targetType === 'prototype'
-                                  ? study.prototypeConfig?.figmaFileName || 'Prototype Figma'
-                                  : study.baseUrl}
-                              </span>
+                              <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                                {study.projectName?.trim() && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setProjectFilter(study.projectName!.trim())}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-mz-tile border border-mz-border text-[10px] font-medium text-mz-ink hover:border-mz-accent/50 shrink-0 cursor-pointer"
+                                  >
+                                    <Folder className="w-2.5 h-2.5 text-mz-muted" aria-hidden="true" />
+                                    <span className="max-w-[110px] truncate">{study.projectName}</span>
+                                  </button>
+                                )}
+                                {study.isArchived && (
+                                  <span className="inline-flex items-center px-1.5 py-0.2 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-[10px] font-medium text-mz-muted shrink-0">
+                                    Arsip
+                                  </span>
+                                )}
+                                <span className="text-[11px] font-mono text-mz-muted truncate">
+                                  {study.targetType === 'prototype'
+                                    ? study.prototypeConfig?.figmaFileName || 'Prototype Figma'
+                                    : study.baseUrl}
+                                </span>
+                              </div>
                             </div>
                           </div>
                         </td>
@@ -705,6 +946,26 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                                   onSelect: () => setShareTarget(study),
                                 },
                                 {
+                                  id: 'project',
+                                  label: study.projectName ? 'Ubah Proyek...' : 'Masukkan Proyek...',
+                                  icon: FolderInput,
+                                  onSelect: () => openProjectModal(study),
+                                },
+                                {
+                                  id: 'archive',
+                                  label: study.isArchived ? 'Keluarkan dari Arsip' : 'Arsipkan',
+                                  icon: study.isArchived ? ArchiveRestore : Archive,
+                                  disabled: updateStudyMetaMutation.isPending,
+                                  onSelect: () =>
+                                    updateStudyMetaMutation.mutate({
+                                      studyId: study.id,
+                                      isArchived: !study.isArchived,
+                                      successMessage: study.isArchived
+                                        ? 'Studi dikeluarkan dari arsip'
+                                        : 'Studi diarsipkan',
+                                    }),
+                                },
+                                {
                                   id: 'duplicate',
                                   label: 'Duplikat',
                                   icon: Copy,
@@ -794,18 +1055,37 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                       <StudyStatusBadge status={study.status} />
                     </div>
 
-                    {study.verifiedAt && (
-                      <div className="flex items-center">
-                        <span
-                          title="Tracker terverifikasi"
-                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30"
-                        >
+                    {(study.verifiedAt || study.projectName?.trim() || study.isArchived) && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {study.projectName?.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => setProjectFilter(study.projectName!.trim())}
+                            title={`Filter proyek ${study.projectName}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-mz-tile text-mz-ink border border-mz-border hover:border-mz-accent/50 transition-colors cursor-pointer"
+                          >
+                            <Folder className="w-3 h-3 text-mz-muted shrink-0" aria-hidden="true" />
+                            <span className="max-w-[160px] truncate">{study.projectName}</span>
+                          </button>
+                        )}
+                        {study.isArchived && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-zinc-100 text-zinc-600 border border-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-700">
+                            <Archive className="w-3 h-3 shrink-0" aria-hidden="true" />
+                            Arsip
+                          </span>
+                        )}
+                        {study.verifiedAt && (
                           <span
-                            aria-hidden="true"
-                            className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400"
-                          />
-                          Tracker terpasang
-                        </span>
+                            title="Tracker terverifikasi"
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400"
+                            />
+                            Tracker terpasang
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -949,6 +1229,26 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                             label: 'Bagikan & QR',
                             icon: Share2,
                             onSelect: () => setShareTarget(study),
+                          },
+                          {
+                            id: 'project',
+                            label: study.projectName ? 'Ubah Proyek...' : 'Masukkan Proyek...',
+                            icon: FolderInput,
+                            onSelect: () => openProjectModal(study),
+                          },
+                          {
+                            id: 'archive',
+                            label: study.isArchived ? 'Keluarkan dari Arsip' : 'Arsipkan',
+                            icon: study.isArchived ? ArchiveRestore : Archive,
+                            disabled: updateStudyMetaMutation.isPending,
+                            onSelect: () =>
+                              updateStudyMetaMutation.mutate({
+                                studyId: study.id,
+                                isArchived: !study.isArchived,
+                                successMessage: study.isArchived
+                                  ? 'Studi dikeluarkan dari arsip'
+                                  : 'Studi diarsipkan',
+                              }),
                           },
                           {
                             id: 'duplicate',
@@ -1121,23 +1421,42 @@ export function StudyListPage({ user }: { user: AuthUser }) {
             </div>
           )}
 
-          <div>
-            <label
-              htmlFor="create-study-max"
-              className="block text-xs font-medium text-mz-ink mb-1.5"
-            >
-              Batas Responden
-            </label>
-            <Input
-              id="create-study-max"
-              type="number"
-              min={1}
-              max={10000}
-              value={maxRespondents}
-              onChange={(e) => setMaxRespondents(e.target.value)}
-              placeholder="Kosongkan jika tanpa batas"
-              className="tabular-nums"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="create-study-project"
+                className="block text-xs font-medium text-mz-ink mb-1.5"
+              >
+                Proyek / Folder
+              </label>
+              <Input
+                id="create-study-project"
+                type="text"
+                maxLength={120}
+                list="utest-project-list"
+                value={createProjectName}
+                onChange={(e) => setCreateProjectName(e.target.value)}
+                placeholder="Opsional, misal: Checkout Q2"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="create-study-max"
+                className="block text-xs font-medium text-mz-ink mb-1.5"
+              >
+                Batas Responden
+              </label>
+              <Input
+                id="create-study-max"
+                type="number"
+                min={1}
+                max={10000}
+                value={maxRespondents}
+                onChange={(e) => setMaxRespondents(e.target.value)}
+                placeholder="Kosongkan jika tanpa batas"
+                className="tabular-nums"
+              />
+            </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-3 border-t border-mz-border">
@@ -1146,6 +1465,93 @@ export function StudyListPage({ user }: { user: AuthUser }) {
             </Button>
             <Button type="submit" variant="primary" size="sm" loading={createMutation.isPending}>
               {createMutation.isPending ? 'Membuat...' : 'Buat Study'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <datalist id="utest-project-list">
+        {projectNames.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+
+      <Modal
+        open={Boolean(projectModalTarget)}
+        title="Atur Proyek Studi"
+        onClose={() => setProjectModalTarget(null)}
+      >
+        <form onSubmit={handleProjectModalSubmit} className="space-y-4">
+          <div className="text-xs text-mz-muted">
+            Studi: <span className="font-semibold text-mz-ink">{projectModalTarget?.title}</span>
+          </div>
+          <div>
+            <label
+              htmlFor="move-study-project"
+              className="block text-xs font-medium text-mz-ink mb-1.5"
+            >
+              Nama Proyek / Folder
+            </label>
+            <Input
+              id="move-study-project"
+              type="text"
+              maxLength={120}
+              list="utest-project-list"
+              value={projectDraft}
+              onChange={(e) => setProjectDraft(e.target.value)}
+              placeholder="Contoh: Redesign Checkout Q2"
+              autoFocus
+            />
+          </div>
+
+          {projectNames.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium text-mz-muted">Proyek Tersedia</div>
+              <div className="flex flex-wrap gap-1.5">
+                {projectNames.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => setProjectDraft(name)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs border cursor-pointer transition-colors ${
+                      projectDraft.trim() === name
+                        ? 'bg-mz-accent-soft text-mz-accent border-mz-accent/50 font-semibold'
+                        : 'bg-mz-tile text-mz-ink border-mz-border hover:border-mz-border-strong'
+                    }`}
+                  >
+                    <Folder className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    {name}
+                  </button>
+                ))}
+                {projectDraft.trim() !== '' && (
+                  <button
+                    type="button"
+                    onClick={() => setProjectDraft('')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs border border-mz-border text-mz-muted hover:text-mz-ink cursor-pointer"
+                  >
+                    <X className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    Lepas Proyek
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-mz-border">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setProjectModalTarget(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              loading={updateStudyMetaMutation.isPending}
+            >
+              Simpan
             </Button>
           </div>
         </form>

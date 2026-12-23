@@ -267,6 +267,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
           consentEnabled: draft.consentEnabled,
           consentText: draft.consentText,
           devicePolicy: draft.devicePolicy,
+          oneResponsePerDevice: Boolean(draft.oneResponsePerDevice),
         }),
       }),
     onSuccess: () => {

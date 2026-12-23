@@ -153,6 +153,7 @@ publicRunnerRoutes.get('/studies/:shortCode', async (c) => {
       missionCount: studyMissions.length,
       enableSus: study.enableSus,
       enableWarmup: study.enableWarmup,
+      oneResponsePerDevice: study.oneResponsePerDevice,
       enableClickTracking: study.enableClickTracking,
       enableSessionReplay: study.enableSessionReplay,
       consentEnabled: study.consentEnabled,
@@ -442,7 +443,7 @@ publicRunnerRoutes.get('/runner/config', async (c) => {
   const needsSurvey = study.enableSus || studyQuestions.length > 0;
   const returnPath = needsSurvey
     ? `/t/${study.shortCode}/survey?sessionToken=${encodeURIComponent(session.sessionToken)}${session.isPreview ? '&preview=1' : ''}`
-    : `/t/${study.shortCode}/thanks`;
+    : `/t/${study.shortCode}/thanks${session.isPreview ? '?preview=1' : ''}`;
 
   let usedHint = false;
   let hintSource: string = 'none';

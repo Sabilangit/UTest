@@ -2,6 +2,8 @@ import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clearParticipantResumeSession,
+  hasParticipantCompletedStudy,
+  markParticipantStudyCompleted,
   readParticipantResumeSession,
   saveParticipantResumeSession,
 } from '../src/utils/participant-session.js';
@@ -61,6 +63,15 @@ describe('Participant Session Resume Storage', () => {
 
     storage.setItem('utest_resume_v1_broken', '{invalid-json');
     assert.equal(readParticipantResumeSession('broken'), null);
+  });
+
+  it('tracks per-study completion markers for 1-response-per-device lock', () => {
+    assert.equal(hasParticipantCompletedStudy(''), false);
+    assert.equal(hasParticipantCompletedStudy('study-a'), false);
+
+    markParticipantStudyCompleted('study-a');
+    assert.equal(hasParticipantCompletedStudy('study-a'), true);
+    assert.equal(hasParticipantCompletedStudy('study-b'), false);
   });
 });
 

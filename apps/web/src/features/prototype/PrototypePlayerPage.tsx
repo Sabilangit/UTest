@@ -537,10 +537,10 @@ export function PrototypePlayerPage() {
           const jsonBytes = new TextEncoder().encode(JSON.stringify(batch));
 
           if (sync) {
-            const gz = gzipSync(jsonBytes, { level: 5 });
+            const gz = gzipSync(jsonBytes, { level: 6 });
             dispatchChunk(gz, seqIdx, batch.length, hasFullSnapshot, firstTs, lastTs);
           } else {
-            gzip(jsonBytes, { level: 5 }, (err, gz) => {
+            gzip(jsonBytes, { level: 6 }, (err, gz) => {
               if (err || !gz) return;
               dispatchChunk(gz, seqIdx, batch.length, hasFullSnapshot, firstTs, lastTs);
             });
@@ -551,15 +551,25 @@ export function PrototypePlayerPage() {
         const stop = record({
           emit(ev) {
             events.push(ev);
-            if (events.length >= 40) flushReplay(false);
+            if (events.length >= 60) flushReplay(false);
           },
           blockSelector: '#utest-proto-mission-bar, #utest-proto-mission-bar-mobile, #utest-proto-mission-drawer-mobile',
           maskAllInputs: true,
           sampling: {
-            mousemove: 50,
-            mouseInteraction: true,
-            scroll: 150,
-            media: 800,
+            mousemove: 120,
+            mouseInteraction: {
+              MouseUp: false,
+              MouseDown: false,
+              ContextMenu: true,
+              Focus: false,
+              Blur: false,
+              TouchStart: false,
+              TouchEnd: false,
+              Click: true,
+              DblClick: true,
+            },
+            scroll: 250,
+            media: 1000,
             input: 'last',
           },
           slimDOMOptions: {
@@ -567,10 +577,16 @@ export function PrototypePlayerPage() {
             comment: true,
             headFavicon: true,
             headWhitespace: true,
+            headMetaDescKeywords: true,
+            headMetaSocial: true,
+            headMetaRobots: true,
+            headMetaHttpEquiv: true,
+            headMetaAuthorship: true,
+            headMetaVerification: true,
           },
         });
         replayStopRef.current = stop ?? null;
-        flushTimer = window.setInterval(() => flushReplay(false), 5000);
+        flushTimer = window.setInterval(() => flushReplay(false), 6000);
       } catch {
         // Ignore replay init errors so participant flow never blocks
       }
