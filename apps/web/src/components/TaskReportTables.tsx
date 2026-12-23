@@ -1,8 +1,24 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowDown, ArrowUp, ArrowUpDown, Copy, Download, Play, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Copy,
+  Download,
+  LogOut,
+  MousePointerClick,
+  Play,
+  Trash2,
+  Trophy,
+} from 'lucide-react';
 import { apiFetch } from '../api/client.js';
 import { copyTableToClipboard } from '../utils/copyTable.js';
+import {
+  MazeBlockIcon,
+  MazeHeroMetricStrip,
+  MazeStatTile,
+} from './maze/index.js';
 import { HintSourceBadge, MissionStatusBadge, SeqScoreBadge } from './StatusBadge.js';
 import { useToast } from './ToastProvider.js';
 import { Button, buttonClasses } from './ui/index.js';
@@ -82,6 +98,8 @@ export function TaskReportTables({
   studyId,
   tasks,
   initialTaskIdx = 0,
+  targetType = 'web',
+  hideTaskSelector = false,
   onQualitativeUpdated,
   onRequestDeleteSession,
   renderCheckpointReport,
@@ -90,6 +108,8 @@ export function TaskReportTables({
   studyId: string;
   tasks: TaskTableData[];
   initialTaskIdx?: number;
+  targetType?: 'web' | 'prototype';
+  hideTaskSelector?: boolean;
   renderCheckpointReport?: (missionId: string, index: number) => ReactNode;
   onSelectTask?: (index: number) => void;
   onQualitativeUpdated: () => void;
@@ -182,46 +202,146 @@ export function TaskReportTables({
     }
   };
 
+  const totalAttempts = task.quantitative.length;
+  const assistedCount = task.quantitative.filter((q) => q.status === 'success' && q.usedHint).length;
+  const dropOffPct =
+    totalAttempts > 0 ? Math.round((task.issueSummary.failedCount / totalAttempts) * 1000) / 10 : 0;
+  const misclickAttempts = task.quantitative.filter(
+    (q) =>
+      q.wrongClickCount > 0 ||
+      q.offPathCount > 0 ||
+      q.rageClickCount > 0 ||
+      q.deadClickCount > 0,
+  ).length;
+  const misclickRatePct =
+    totalAttempts > 0 ? Math.round((misclickAttempts / totalAttempts) * 1000) / 10 : 0;
+
   return (
-    <div className="space-y-4">
-      {/* Task Selector Pills */}
-      <div className="flex flex-wrap items-center gap-2">
-        {tasks.map((t, idx) => {
-          const active = idx === selectedIdx;
-          const issues = t.issueSummary.issueFlaggedCount;
-          return (
-            <button
-              key={t.missionId}
-              type="button"
-              aria-pressed={active}
-              onClick={() => { setSelectedIdx(idx); onSelectTask?.(idx); }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border cursor-pointer transition-colors utest-pressable ${
-                active
-                  ? 'bg-ios-primary text-ios-primary-fg border-transparent'
-                  : 'bg-ios-surface text-ios-ink border-ios-sep hover:bg-ios-fill-secondary'
-              }`}
+    <div className="space-y-5">
+      {/* Task Selector Pills (shown only when not controlled by left rail) */}
+      {!hideTaskSelector && (
+        <div className="flex flex-wrap items-center gap-2">
+          {tasks.map((t, idx) => {
+            const active = idx === selectedIdx;
+            const issues = t.issueSummary.issueFlaggedCount;
+            return (
+              <button
+                key={t.missionId}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  setSelectedIdx(idx);
+                  onSelectTask?.(idx);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border cursor-pointer transition-colors utest-pressable ${
+                  active
+                    ? 'bg-mz-accent text-white border-transparent'
+                    : 'bg-mz-surface text-mz-ink border-mz-border hover:bg-mz-tile'
+                }`}
+              >
+                <span>Task {t.orderIndex}</span>
+                {issues > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${
+                      active
+                        ? 'bg-amber-400 text-zinc-950'
+                        : 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
+                    }`}
+                  >
+                    {issues} isu
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Maze Block Result Header (16.png & 18.png) */}
+      <div className="bg-mz-surface border border-mz-border rounded-xl p-5 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <MazeBlockIcon
+              kind={targetType === 'prototype' ? 'prototype_task' : 'web_task'}
+              size="lg"
+            />
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold text-mz-ink tracking-tight leading-snug">
+                Task {task.orderIndex}: {task.title}
+              </h2>
+              <div className="text-xs text-mz-muted mt-0.5">
+                {targetType === 'prototype' ? 'Figma Prototype' : 'Web Task'} · Goal Based
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2 shrink-0">
+            <MazeStatTile
+              value={`${task.summary.avgDurationSec.toFixed(1)}s`}
+              label="Avg. duration"
+            />
+            <MazeStatTile
+              value={totalAttempts}
+              label="Responses"
+            />
+            <a
+              href={`/api/studies/${studyId}/export.csv?type=quantitative&missionId=${task.missionId}`}
+              title="Unduh CSV kuantitatif task ini"
+              aria-label="Unduh CSV kuantitatif task ini"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-mz-border bg-mz-surface text-mz-muted hover:text-mz-ink hover:bg-mz-tile transition-colors"
             >
-              <span>Task {t.orderIndex}</span>
-              {issues > 0 && (
-                <span
-                  className={`px-1.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${
-                    active
-                      ? 'bg-amber-400 text-zinc-950'
-                      : 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
-                  }`}
-                >
-                  {issues} isu
-                </span>
-              )}
-            </button>
-          );
-        })}
+              <Download className="w-4 h-4" aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+
+        {/* Maze 3-Column Hero Metrics (18.png) */}
+        <MazeHeroMetricStrip
+          items={[
+            {
+              id: 'success',
+              icon: Trophy,
+              value: `${task.summary.successRatePct.toFixed(1)}%`,
+              label: 'Success rate',
+              sublabel: `${task.issueSummary.unassistedSuccessCount} murni · ${assistedCount} dengan hint`,
+              tone:
+                totalAttempts === 0
+                  ? 'default'
+                  : task.summary.successRatePct >= 80
+                    ? 'emerald'
+                    : task.summary.successRatePct >= 50
+                      ? 'amber'
+                      : 'rose',
+            },
+            {
+              id: 'dropoff',
+              icon: LogOut,
+              value: `${dropOffPct.toFixed(1)}%`,
+              label: 'Drop-off / Gagal',
+              sublabel: `${task.issueSummary.failedCount} dari ${totalAttempts} percobaan`,
+              tone: task.issueSummary.failedCount > 0 ? 'rose' : 'default',
+            },
+            {
+              id: 'misclick',
+              icon: MousePointerClick,
+              value: `${misclickRatePct.toFixed(1)}%`,
+              label: 'Misclick & friksi',
+              sublabel: `${task.summary.wrongClickTotal} salah klik · ${task.summary.rageClickTotal + task.summary.deadClickTotal} rage/dead`,
+              tone:
+                misclickRatePct > 30
+                  ? 'rose'
+                  : misclickRatePct > 0
+                    ? 'amber'
+                    : 'default',
+            },
+          ]}
+        />
       </div>
 
       {renderCheckpointReport?.(task.missionId, tasks.indexOf(task))}
 
       {/* Hairline 6-stat Issue Summary Bar */}
-      <div className="bg-ios-surface border border-ios-sep rounded-xl shadow-[var(--ios-shadow-card)] overflow-hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-ios-sep">
+      <div className="bg-mz-surface border border-mz-border rounded-xl overflow-hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-mz-border">
         {[
           {
             label: 'Sukses Murni',
@@ -255,10 +375,10 @@ export function TaskReportTables({
           },
         ].map((s) => (
           <div key={s.label} className="px-3.5 py-3">
-            <div className="text-[11px] text-ios-secondary">{s.label}</div>
+            <div className="text-[11px] text-mz-muted">{s.label}</div>
             <div
               className={`text-lg font-semibold tabular-nums mt-0.5 ${
-                s.val > 0 ? s.cls : 'text-ios-secondary'
+                s.val > 0 ? s.cls : 'text-mz-muted'
               }`}
             >
               {s.val}
@@ -267,12 +387,15 @@ export function TaskReportTables({
         ))}
       </div>
 
-      {/* Quantitative Table */}
-      <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
-        <div className="px-4 py-3 border-b border-ios-sep flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-ios-ink">
-            Tabel Kuantitatif: Task {task.orderIndex}: {task.title}
-          </h3>
+      {/* Quantitative Table (Maze Responses Table style - 16.png) */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h3 className="text-base font-bold text-mz-ink tracking-tight">Responses</h3>
+            <p className="text-xs text-mz-muted">
+              Data kuantitatif waktu, jumlah klik, dan tingkat keberhasilan per responden.
+            </p>
+          </div>
           <div className="flex items-center gap-1.5">
             <Button
               variant="secondary"
@@ -318,72 +441,73 @@ export function TaskReportTables({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left border-collapse">
-            <thead className="bg-ios-fill-secondary text-ios-secondary border-b border-ios-sep">
-              <tr>
-                <th
-                  aria-sort={getAriaSort('participantCode')}
-                  className="sticky left-0 z-10 bg-ios-surface border-r border-ios-sep px-3 py-2.5 font-medium"
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('participantCode')}
-                    className="inline-flex items-center gap-1 hover:text-ios-ink cursor-pointer"
+        <div className="bg-mz-surface border border-mz-border rounded-xl overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse">
+              <thead className="bg-mz-tile text-mz-muted border-b border-mz-border text-[11px] uppercase tracking-wider">
+                <tr>
+                  <th
+                    aria-sort={getAriaSort('participantCode')}
+                    className="sticky left-0 z-10 bg-mz-tile border-r border-mz-border px-3.5 py-3 font-semibold"
                   >
-                    Responden
-                    {renderSortIcon('participantCode')}
-                  </button>
-                </th>
-                <th
-                  aria-sort={getAriaSort('durationSec')}
-                  className="px-3 py-2.5 font-medium text-right"
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('durationSec')}
-                    className="inline-flex items-center justify-end gap-1 ml-auto hover:text-ios-ink cursor-pointer"
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('participantCode')}
+                      className="inline-flex items-center gap-1 hover:text-mz-ink cursor-pointer uppercase"
+                    >
+                      Responden
+                      {renderSortIcon('participantCode')}
+                    </button>
+                  </th>
+                  <th
+                    aria-sort={getAriaSort('durationSec')}
+                    className="px-3.5 py-3 font-semibold text-right"
                   >
-                    Waktu (dtk)
-                    {renderSortIcon('durationSec')}
-                  </button>
-                </th>
-                <th
-                  aria-sort={getAriaSort('clickCount')}
-                  className="px-3 py-2.5 font-medium text-right"
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('clickCount')}
-                    className="inline-flex items-center justify-end gap-1 ml-auto hover:text-ios-ink cursor-pointer"
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('durationSec')}
+                      className="inline-flex items-center justify-end gap-1 ml-auto hover:text-mz-ink cursor-pointer uppercase"
+                    >
+                      Waktu (dtk)
+                      {renderSortIcon('durationSec')}
+                    </button>
+                  </th>
+                  <th
+                    aria-sort={getAriaSort('clickCount')}
+                    className="px-3.5 py-3 font-semibold text-right"
                   >
-                    Klik
-                    {renderSortIcon('clickCount')}
-                  </button>
-                </th>
-                <th
-                  aria-sort={getAriaSort('wrongClickCount')}
-                  className="px-3 py-2.5 font-medium text-right"
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('wrongClickCount')}
-                    className="inline-flex items-center justify-end gap-1 ml-auto hover:text-ios-ink cursor-pointer"
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('clickCount')}
+                      className="inline-flex items-center justify-end gap-1 ml-auto hover:text-mz-ink cursor-pointer uppercase"
+                    >
+                      Klik
+                      {renderSortIcon('clickCount')}
+                    </button>
+                  </th>
+                  <th
+                    aria-sort={getAriaSort('wrongClickCount')}
+                    className="px-3.5 py-3 font-semibold text-right"
                   >
-                    Salah Klik
-                    {renderSortIcon('wrongClickCount')}
-                  </button>
-                </th>
-                <th className="px-3 py-2.5 font-medium text-right">Nyasar</th>
-                <th className="px-3 py-2.5 font-medium text-right">Rage / Dead</th>
-                <th className="px-3 py-2.5 font-medium">Petunjuk</th>
-                <th className="px-3 py-2.5 font-medium">Status</th>
-                <th className="px-3 py-2.5 font-medium text-right">Success Rate</th>
-                {onRequestDeleteSession && (
-                  <th className="px-3 py-2.5 font-medium text-right">Aksi</th>
-                )}
-              </tr>
-            </thead>
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('wrongClickCount')}
+                      className="inline-flex items-center justify-end gap-1 ml-auto hover:text-mz-ink cursor-pointer uppercase"
+                    >
+                      Salah Klik
+                      {renderSortIcon('wrongClickCount')}
+                    </button>
+                  </th>
+                  <th className="px-3.5 py-3 font-semibold text-right">Nyasar</th>
+                  <th className="px-3.5 py-3 font-semibold text-right">Rage / Dead</th>
+                  <th className="px-3.5 py-3 font-semibold">Petunjuk</th>
+                  <th className="px-3.5 py-3 font-semibold">Outcome</th>
+                  <th className="px-3.5 py-3 font-semibold text-right">Success</th>
+                  {onRequestDeleteSession && (
+                    <th className="px-3.5 py-3 font-semibold text-right">Aksi</th>
+                  )}
+                </tr>
+              </thead>
             <tbody className="divide-y divide-ios-sep tabular-nums">
               {sortedQuant.length === 0 ? (
                 <tr>
@@ -471,39 +595,40 @@ export function TaskReportTables({
                 })
               )}
               {task.quantitative.length > 0 && (
-                <tr className="bg-ios-fill-secondary font-semibold text-ios-ink border-t-2 border-ios-sep">
-                  <td className="sticky left-0 z-10 bg-ios-surface border-r border-ios-sep px-3 py-2.5">
+                <tr className="bg-mz-tile font-semibold text-mz-ink border-t-2 border-mz-border">
+                  <td className="sticky left-0 z-10 bg-mz-tile border-r border-mz-border px-3.5 py-2.5">
                     Rata-rata / Total
                   </td>
-                  <td className="px-3 py-2.5 text-right">{task.summary.avgDurationSec.toFixed(2)}</td>
-                  <td className="px-3 py-2.5 text-right">{task.summary.avgClicks}</td>
-                  <td className="px-3 py-2.5 text-right">{task.summary.wrongClickTotal}</td>
-                  <td className="px-3 py-2.5 text-right">{task.summary.offPathTotal}</td>
-                  <td className="px-3 py-2.5 text-right">
+                  <td className="px-3.5 py-2.5 text-right">{task.summary.avgDurationSec.toFixed(2)}</td>
+                  <td className="px-3.5 py-2.5 text-right">{task.summary.avgClicks}</td>
+                  <td className="px-3.5 py-2.5 text-right">{task.summary.wrongClickTotal}</td>
+                  <td className="px-3.5 py-2.5 text-right">{task.summary.offPathTotal}</td>
+                  <td className="px-3.5 py-2.5 text-right">
                     {task.summary.rageClickTotal} / {task.summary.deadClickTotal}
                   </td>
-                  <td className="px-3 py-2.5 text-ios-secondary">-</td>
-                  <td className="px-3 py-2.5 text-ios-secondary">-</td>
-                  <td className="px-3 py-2.5 text-right">{task.summary.successRatePct}%</td>
+                  <td className="px-3.5 py-2.5 text-mz-muted">-</td>
+                  <td className="px-3.5 py-2.5 text-mz-muted">-</td>
+                  <td className="px-3.5 py-2.5 text-right">{task.summary.successRatePct}%</td>
                   {onRequestDeleteSession && (
-                    <td className="px-3 py-2.5 text-right text-ios-secondary">-</td>
+                    <td className="px-3.5 py-2.5 text-right text-mz-muted">-</td>
                   )}
                 </tr>
               )}
             </tbody>
           </table>
+          </div>
         </div>
       </div>
 
       {/* Qualitative & Task Issue Table */}
-      <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] overflow-hidden">
-        <div className="px-4 py-3 border-b border-ios-sep flex flex-wrap items-center justify-between gap-2">
+      <div className="bg-mz-surface border border-mz-border rounded-xl overflow-hidden">
+        <div className="px-4 py-3 border-b border-mz-border flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <h3 className="text-sm font-semibold text-ios-ink">
-              Tabel Kualitatif & Task Issue: Task {task.orderIndex}
+            <h3 className="text-sm font-semibold text-mz-ink">
+              Kualitatif & Task Issue: Task {task.orderIndex}
             </h3>
             {saveStatus === 'saving' ? (
-              <span className="text-[11px] text-ios-secondary">Menyimpan...</span>
+              <span className="text-[11px] text-mz-muted">Menyimpan...</span>
             ) : saveStatus === 'saved' ? (
               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
                 <span
@@ -515,7 +640,7 @@ export function TaskReportTables({
             ) : null}
           </div>
           <div className="flex items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 text-xs text-ios-ink cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-xs text-mz-ink cursor-pointer">
               <input
                 type="checkbox"
                 checked={onlyIssues}
@@ -534,15 +659,15 @@ export function TaskReportTables({
         </div>
 
         {(task.feedbackTagCounts?.length ?? 0) > 0 && (
-          <div className="px-4 py-2.5 border-b border-ios-sep bg-ios-fill-secondary/60 flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-ios-secondary font-medium mr-1">Tag Cepat Responden:</span>
+          <div className="px-4 py-2.5 border-b border-mz-border bg-mz-tile/60 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-mz-muted font-medium mr-1">Tag Cepat Responden:</span>
             {task.feedbackTagCounts!.map((item) => (
               <span
                 key={item.tag}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-ios-sep bg-ios-surface text-ios-ink"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-mz-border bg-mz-surface text-mz-ink"
               >
                 <span>{item.tag}</span>
-                <strong className="tabular-nums text-ios-secondary">{item.count}</strong>
+                <strong className="tabular-nums text-mz-muted">{item.count}</strong>
               </span>
             ))}
           </div>
@@ -550,17 +675,17 @@ export function TaskReportTables({
 
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
-            <thead className="bg-ios-fill-secondary text-ios-secondary border-b border-ios-sep">
+            <thead className="bg-mz-tile text-mz-muted border-b border-mz-border text-[11px] uppercase tracking-wider">
               <tr>
-                <th className="sticky left-0 z-10 bg-ios-surface border-r border-ios-sep px-3 py-2.5 font-medium">
+                <th className="sticky left-0 z-10 bg-mz-tile border-r border-mz-border px-3.5 py-3 font-semibold">
                   Responden
                 </th>
-                <th className="px-3 py-2.5 font-medium">Status</th>
-                <th className="px-3 py-2.5 font-medium text-center">SEQ</th>
-                <th className="px-3 py-2.5 font-medium">Feedback Responden</th>
-                <th className="px-3 py-2.5 font-medium min-w-[200px]">Task Issue</th>
-                <th className="px-3 py-2.5 font-medium min-w-[200px]">Catatan Peneliti</th>
-                <th className="px-3 py-2.5 font-medium text-right">Aksi</th>
+                <th className="px-3.5 py-3 font-semibold">Status</th>
+                <th className="px-3.5 py-3 font-semibold text-center">SEQ</th>
+                <th className="px-3.5 py-3 font-semibold">Feedback Responden</th>
+                <th className="px-3.5 py-3 font-semibold min-w-[200px]">Task Issue</th>
+                <th className="px-3.5 py-3 font-semibold min-w-[200px]">Catatan Peneliti</th>
+                <th className="px-3.5 py-3 font-semibold text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-ios-sep">

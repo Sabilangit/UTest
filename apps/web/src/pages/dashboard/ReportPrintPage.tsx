@@ -3,11 +3,13 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Download,
   FileText,
   Loader2,
+  Pencil,
   Printer,
   RotateCcw,
   Trash2,
@@ -371,118 +373,145 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
   );
 
   return (
-    <div className="min-h-dvh bg-ios-bg print:bg-white pb-12 print:pb-0">
-      {/* Non-print Sticky Toolbar */}
-      <div className="print:hidden ios-chrome-bar px-4 py-3 sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <Link
-                to={`/studies/${studyId}/analytics`}
+    <div className="mz-workspace min-h-dvh bg-mz-canvas print:bg-white pb-12 print:pb-0">
+      {/* Non-print Maze Report Top Bar (17.png & 18.png) */}
+      <div className="print:hidden bg-mz-surface border-b border-mz-border sticky top-0 z-20">
+        <div className="max-w-6xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <Link
+              to={`/studies/${studyId}/analytics`}
+              aria-label="Kembali ke analitik"
+              title="Kembali ke Analitik"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-mz-border bg-mz-surface text-mz-muted hover:text-mz-ink hover:bg-mz-tile shrink-0 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            </Link>
+
+            <div className="flex items-center gap-1.5 text-sm min-w-0">
+              <span className="text-mz-muted truncate max-w-[160px] sm:max-w-[220px]">
+                {data.study.title}
+              </span>
+              <span aria-hidden="true" className="text-mz-muted/60">
+                /
+              </span>
+              <span className="font-semibold text-mz-ink shrink-0">Report</span>
+            </div>
+
+            <div
+              role="group"
+              aria-label="Format laporan"
+              className="inline-flex rounded-lg border border-mz-border bg-mz-tile p-0.5 text-xs"
+            >
+              <button
+                type="button"
+                aria-pressed={format === 'academic'}
+                onClick={() => setFormat('academic')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                  format === 'academic'
+                    ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
+                    : 'text-mz-muted hover:text-mz-ink'
+                }`}
+              >
+                <FileText className="w-3 h-3" aria-hidden="true" />
+                Akademik
+              </button>
+              <button
+                type="button"
+                aria-pressed={format === 'summary'}
+                onClick={() => setFormat('summary')}
+                className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                  format === 'summary'
+                    ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
+                    : 'text-mz-muted hover:text-mz-ink'
+                }`}
+              >
+                Ringkas
+              </button>
+            </div>
+
+            {format === 'academic' && (
+              <button
+                type="button"
+                aria-expanded={metaOpen}
+                onClick={() => setMetaOpen((v) => !v)}
                 className={buttonClasses({ variant: 'secondary', size: 'sm' })}
               >
-                <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                Kembali
-              </Link>
-
-              <div
-                role="group"
-                aria-label="Format laporan"
-                className="inline-flex rounded-lg border border-ios-sep bg-ios-fill-secondary p-0.5 text-xs"
-              >
-                <button
-                  type="button"
-                  aria-pressed={format === 'academic'}
-                  onClick={() => setFormat('academic')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium cursor-pointer ${
-                    format === 'academic'
-                      ? 'bg-ios-primary text-ios-primary-fg'
-                      : 'text-ios-secondary hover:text-ios-ink'
-                  }`}
-                >
-                  <FileText className="w-3 h-3" aria-hidden="true" />
-                  Akademik
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={format === 'summary'}
-                  onClick={() => setFormat('summary')}
-                  className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
-                    format === 'summary'
-                      ? 'bg-ios-primary text-ios-primary-fg'
-                      : 'text-ios-secondary hover:text-ios-ink'
-                  }`}
-                >
-                  Ringkas
-                </button>
-              </div>
-
-              {format === 'academic' && (
-                <button
-                  type="button"
-                  aria-expanded={metaOpen}
-                  onClick={() => setMetaOpen((v) => !v)}
-                  className={buttonClasses({ variant: 'secondary', size: 'sm' })}
-                >
-                  Sampul & Bab
-                  {metaOpen ? (
-                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                  )}
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <ThemeToggleButton />
-              {actionButtons}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-ios-secondary">
-            {hasSegFilter && (
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-zinc-900 text-white font-medium">
-                <span>Segmen: {activeSegmentLabel}</span>
-                <button
-                  type="button"
-                  onClick={clearSegmentFilter}
-                  className="underline hover:opacity-80 cursor-pointer"
-                >
-                  Reset
-                </button>
-              </span>
+                Sampul & Bab
+                {metaOpen ? (
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+              </button>
             )}
-            {(
-              [
-                { key: 'narrative', label: 'Narasi' },
-                { key: 'scenarios', label: 'Skenario' },
-                ...(format === 'summary' ? [{ key: 'funnel' as const, label: 'Funnel' }] : []),
-                { key: 'quantitative', label: 'Kuantitatif' },
-                { key: 'qualitative', label: 'Kualitatif' },
-                { key: 'issues', label: 'Temuan Isu' },
-                { key: 'sus', label: 'SUS Lengkap' },
-                { key: 'susDiagnostics', label: 'Diagnostik Q1–Q10' },
-                { key: 'customSurvey', label: 'Survei' },
-                { key: 'profiles', label: 'Profil' },
-                ...((data.crossTabs?.length ?? 0) > 0
-                  ? [{ key: 'crossTabs' as const, label: 'Cross-Tab Segmen' }]
-                  : []),
-              ] as const
-            ).map((item) => (
-              <label key={item.key} className="inline-flex items-center gap-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={sections[item.key]}
-                  onChange={() => toggleSection(item.key)}
-                />
-                {item.label}
-              </label>
-            ))}
           </div>
 
-          {format === 'academic' && metaOpen && (
-            <div className="bg-ios-surface border border-ios-sep rounded-xl p-4 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <span
+              title="Data laporan siap cetak"
+              className="hidden lg:inline-flex items-center justify-center w-7 h-7 text-emerald-600 dark:text-emerald-400"
+            >
+              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <Link
+              to={`/studies/${studyId}/edit`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-mz-accent/35 bg-mz-surface hover:bg-mz-accent-soft/50 text-xs font-medium text-mz-accent transition-colors"
+            >
+              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Edit</span>
+            </Link>
+            <ThemeToggleButton className="rounded-lg border-mz-border bg-mz-surface text-mz-muted hover:text-mz-ink hover:bg-mz-tile" />
+            <span aria-hidden="true" className="hidden sm:block h-5 w-px bg-mz-border" />
+            {actionButtons}
+          </div>
+        </div>
+
+        {/* Section Filter & Cover Config Strip */}
+        <div className="border-t border-mz-border/80 bg-mz-canvas/70">
+          <div className="max-w-6xl mx-auto px-4 py-2 space-y-2.5">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-mz-muted">
+              {hasSegFilter && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-mz-accent text-white font-medium">
+                  <span>Segmen: {activeSegmentLabel}</span>
+                  <button
+                    type="button"
+                    onClick={clearSegmentFilter}
+                    className="underline hover:opacity-80 cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                </span>
+              )}
+              {(
+                [
+                  { key: 'narrative', label: 'Narasi' },
+                  { key: 'scenarios', label: 'Skenario' },
+                  ...(format === 'summary' ? [{ key: 'funnel' as const, label: 'Funnel' }] : []),
+                  { key: 'quantitative', label: 'Kuantitatif' },
+                  { key: 'qualitative', label: 'Kualitatif' },
+                  { key: 'issues', label: 'Temuan Isu' },
+                  { key: 'sus', label: 'SUS Lengkap' },
+                  { key: 'susDiagnostics', label: 'Diagnostik Q1–Q10' },
+                  { key: 'customSurvey', label: 'Survei' },
+                  { key: 'profiles', label: 'Profil' },
+                  ...((data.crossTabs?.length ?? 0) > 0
+                    ? [{ key: 'crossTabs' as const, label: 'Cross-Tab Segmen' }]
+                    : []),
+                ] as const
+              ).map((item) => (
+                <label key={item.key} className="inline-flex items-center gap-1 cursor-pointer hover:text-mz-ink">
+                  <input
+                    type="checkbox"
+                    checked={sections[item.key]}
+                    onChange={() => toggleSection(item.key)}
+                  />
+                  {item.label}
+                </label>
+              ))}
+            </div>
+
+            {format === 'academic' && metaOpen && (
+              <div className="bg-mz-surface border border-mz-border rounded-xl p-4 space-y-3 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-ios-ink">Pengaturan Sampul & Bab Akademik</span>
                 <button
@@ -646,8 +675,9 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                   </div>
                 </div>
               )}
-            </div>
-          )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

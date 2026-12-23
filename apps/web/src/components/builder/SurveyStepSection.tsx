@@ -12,6 +12,7 @@ interface SurveyStepSectionProps {
   onToggleSus: (val: boolean) => void;
   questionsDraft: SurveyQuestionDraft[];
   onChangeQuestions: (next: SurveyQuestionDraft[]) => void;
+  compact?: boolean;
 }
 
 export function SurveyStepSection({
@@ -19,11 +20,12 @@ export function SurveyStepSection({
   onToggleSus,
   questionsDraft,
   onChangeQuestions,
+  compact = false,
 }: SurveyStepSectionProps) {
   const susSwitchId = useId();
 
   return (
-    <div className="max-w-3xl space-y-4">
+    <div className={compact ? 'space-y-4' : 'max-w-3xl space-y-4'}>
       <Card className="p-5 flex items-center justify-between gap-4">
         <div>
           <label htmlFor={susSwitchId} className="text-sm font-semibold text-ios-ink cursor-pointer">

@@ -102,9 +102,9 @@ export function TabList<T extends string>({
             tabIndex={active ? 0 : -1}
             onKeyDown={(e) => handleKeyDown(e, idx)}
             onClick={() => onChange(item.id)}
-            className={`py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+            className={`py-3 text-xs font-medium whitespace-nowrap border-b-2 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
               active
-                ? 'border-ios-ink text-ios-ink'
+                ? 'border-ios-primary text-ios-primary'
                 : 'border-transparent text-ios-secondary hover:text-ios-ink'
             }`}
           >

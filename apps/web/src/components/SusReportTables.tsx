@@ -11,6 +11,7 @@ import {
 } from '@utest/shared';
 import { copyTableToClipboard } from '../utils/copyTable.js';
 import { CollapsibleSection } from './CollapsibleSection.js';
+import { MazeBlockIcon, MazeStatTile } from './maze/index.js';
 import { SessionStatusBadge, ViewportBadge } from './StatusBadge.js';
 import { SusRatingRuler } from './SusRatingRuler.js';
 import type { DeleteSessionRequest } from './TaskReportTables.js';
@@ -95,37 +96,60 @@ export function SusReportTables({
   });
 
   return (
-    <div className="space-y-4">
-      {/* SUS Score Card + Benchmark Scale */}
-      <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="text-xs text-ios-secondary">Skor Akhir SUS</div>
-            <div className="text-3xl font-bold text-ios-ink tabular-nums tracking-[-0.03em] mt-0.5">
-              {sus.avgSusScore !== null ? sus.avgSusScore.toFixed(1) : '-'}
+    <div className="space-y-5">
+      {/* SUS Score Card + Benchmark Scale (Maze Block Header style) */}
+      <div className="bg-mz-surface border border-mz-border rounded-xl p-5 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <MazeBlockIcon kind="survey" size="lg" />
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold text-mz-ink tracking-tight leading-snug">
+                SUS & Profil Responden
+              </h2>
+              <div className="flex flex-wrap items-center gap-1.5 mt-1 text-xs">
+                {sus.interpretation ? (
+                  <>
+                    <span className="px-2 py-0.5 rounded-full border border-mz-border bg-mz-tile font-medium text-mz-ink">
+                      Grade {sus.interpretation.grade}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full border border-mz-border bg-mz-tile font-medium text-mz-ink">
+                      {sus.interpretation.adjective}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full border font-medium ${
+                        sus.interpretation.acceptability === 'Acceptable'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                          : sus.interpretation.acceptability === 'Marginal'
+                            ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
+                            : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+                      }`}
+                    >
+                      {sus.interpretation.acceptability}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-mz-muted">System Usability Scale (10 Butir Baku)</span>
+                )}
+              </div>
             </div>
           </div>
-          {sus.interpretation && (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="px-2.5 py-1 rounded-full border border-ios-sep bg-ios-fill-secondary font-medium text-ios-ink">
-                Grade {sus.interpretation.grade}
-              </span>
-              <span className="px-2.5 py-1 rounded-full border border-ios-sep bg-ios-fill-secondary font-medium text-ios-ink">
-                {sus.interpretation.adjective}
-              </span>
-              <span
-                className={`px-2.5 py-1 rounded-full border font-medium ${
-                  sus.interpretation.acceptability === 'Acceptable'
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
-                    : sus.interpretation.acceptability === 'Marginal'
-                      ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
-                      : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
-                }`}
-              >
-                {sus.interpretation.acceptability}
-              </span>
-            </div>
-          )}
+
+          <div className="flex items-start gap-2 shrink-0">
+            <MazeStatTile
+              value={sus.avgSusScore !== null ? sus.avgSusScore.toFixed(1) : '—'}
+              label="Avg. SUS"
+              tone={
+                sus.avgSusScore === null
+                  ? 'default'
+                  : sus.avgSusScore > 70
+                    ? 'emerald'
+                    : sus.avgSusScore >= 50
+                      ? 'amber'
+                      : 'rose'
+              }
+            />
+            <MazeStatTile value={sus.rawTable.length} label="Responses" />
+          </div>
         </div>
 
         {/* Benchmark Scale 0-100 (3-tier Bangor ruler aligned to sus.ts) */}
@@ -287,18 +311,18 @@ export function SusReportTables({
         {showRaw && (
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left border-collapse tabular-nums">
-              <thead className="bg-ios-fill-secondary text-ios-secondary border-b border-ios-sep">
+              <thead className="bg-mz-tile text-mz-muted border-b border-mz-border text-[11px] uppercase tracking-wider">
                 <tr>
-                  <th className="sticky left-0 z-10 bg-ios-surface border-r border-ios-sep px-3 py-2 font-medium">
+                  <th className="sticky left-0 z-10 bg-mz-tile border-r border-mz-border px-3 py-2.5 font-semibold">
                     Responden
                   </th>
                   {Array.from({ length: 10 }, (_, i) => (
-                    <th key={i} className="px-3 py-2 text-center font-medium">
+                    <th key={i} className="px-3 py-2.5 text-center font-semibold">
                       Q{i + 1}
                     </th>
                   ))}
                   {onRequestDeleteSession && (
-                    <th className="px-3 py-2 font-medium text-right">Aksi</th>
+                    <th className="px-3 py-2.5 font-semibold text-right">Aksi</th>
                   )}
                 </tr>
               </thead>
@@ -523,19 +547,19 @@ export function SusReportTables({
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
-            <thead className="bg-ios-fill-secondary text-ios-secondary border-b border-ios-sep">
+            <thead className="bg-mz-tile text-mz-muted border-b border-mz-border text-[11px] uppercase tracking-wider">
               <tr>
-                <th className="px-3 py-2 font-medium">Responden</th>
-                <th className="px-3 py-2 font-medium">Nama</th>
-                <th className="px-3 py-2 font-medium">Perangkat</th>
+                <th className="px-3 py-2.5 font-semibold">Responden</th>
+                <th className="px-3 py-2.5 font-semibold">Nama</th>
+                <th className="px-3 py-2.5 font-semibold">Perangkat</th>
                 {profileFields.map((f) => (
-                  <th key={f.id} className="px-3 py-2 font-medium">
+                  <th key={f.id} className="px-3 py-2.5 font-semibold">
                     {f.label}
                   </th>
                 ))}
-                <th className="px-3 py-2 font-medium">Status</th>
+                <th className="px-3 py-2.5 font-semibold">Status</th>
                 {onRequestDeleteSession && (
-                  <th className="px-3 py-2 font-medium text-right">Aksi</th>
+                  <th className="px-3 py-2.5 font-semibold text-right">Aksi</th>
                 )}
               </tr>
             </thead>

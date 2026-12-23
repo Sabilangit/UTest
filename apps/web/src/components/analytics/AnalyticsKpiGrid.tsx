@@ -1,5 +1,10 @@
-import { AlertTriangle, Award, ChevronRight } from 'lucide-react';
+import { AlertTriangle, Award, ChevronRight, Clock, Layers, Trophy } from 'lucide-react';
 import type { SusInterpretation, UsabilityMetricsSummary } from '@utest/shared';
+import {
+  MazeBlockIcon,
+  MazeHeroMetricStrip,
+  MazeStatTile,
+} from '../maze/index.js';
 import { NarrativeCard } from '../NarrativeCard.js';
 import { Card } from '../ui/index.js';
 
@@ -14,6 +19,8 @@ export interface FunnelItem {
 }
 
 interface AnalyticsKpiGridProps {
+  studyTitle?: string;
+  targetType?: 'web' | 'prototype';
   narrativeSummary?: string;
   totalSessions: number;
   completedCount: number;
@@ -29,6 +36,8 @@ interface AnalyticsKpiGridProps {
 }
 
 export function AnalyticsKpiGrid({
+  studyTitle,
+  targetType = 'web',
   narrativeSummary,
   totalSessions,
   completedCount,
@@ -106,7 +115,103 @@ export function AnalyticsKpiGrid({
 
   return (
     <div className="space-y-5">
-      {/* Asymmetric Apple Health-inspired Overview: Brief + Bottleneck (7/12) vs Health Scorecard (5/12) */}
+      {/* Maze Report Intro & Overview Header Card (17.png & 18.png) */}
+      <div className="bg-mz-surface border border-mz-border rounded-xl p-5 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <MazeBlockIcon kind="overview" size="lg" />
+            <div className="min-w-0">
+              <h2 className="text-lg sm:text-xl font-bold text-mz-ink tracking-tight leading-snug">
+                {studyTitle || 'Ringkasan Studi'}
+              </h2>
+              <div className="text-xs text-mz-muted mt-0.5 tabular-nums">
+                {targetType === 'prototype' ? 'Figma Prototype Study' : 'Web Usability Study'} ·{' '}
+                {funnel.length} task
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2 shrink-0">
+            <MazeStatTile
+              value={
+                <>
+                  {completedCount}
+                  {maxRespondents ? (
+                    <span className="text-xs font-normal text-mz-muted">/{maxRespondents}</span>
+                  ) : null}
+                </>
+              }
+              label="Responses"
+            />
+            <MazeStatTile
+              value={`${avgTaskDurationSec}s`}
+              label="Avg. duration"
+            />
+            <MazeStatTile
+              value={funnel.length}
+              label="Tasks"
+            />
+          </div>
+        </div>
+
+        <MazeHeroMetricStrip
+          items={[
+            {
+              id: 'completion',
+              icon: Trophy,
+              value: `${overallCompletionRate}%`,
+              label: 'Completion rate',
+              sublabel: totalSessions > 0 ? `${completionLevel.label} · ${totalSessions} sesi masuk` : 'Belum ada sesi',
+              tone:
+                totalSessions === 0
+                  ? 'default'
+                  : overallCompletionRate >= 80
+                    ? 'emerald'
+                    : overallCompletionRate >= 50
+                      ? 'amber'
+                      : 'rose',
+            },
+            {
+              id: 'sus',
+              icon: Award,
+              value: avgSusScore !== null ? avgSusScore.toFixed(1) : '—',
+              label: 'Skor SUS',
+              sublabel: susInterpretation
+                ? `Grade ${susInterpretation.grade} · ${susInterpretation.acceptability}`
+                : 'Belum ada data SUS',
+              tone:
+                avgSusScore === null
+                  ? 'default'
+                  : avgSusScore > 70
+                    ? 'emerald'
+                    : avgSusScore >= 50
+                      ? 'amber'
+                      : 'rose',
+            },
+            {
+              id: 'efficiency',
+              icon: usabilityMetrics ? Layers : Clock,
+              value: usabilityMetrics
+                ? `${usabilityMetrics.errorRatePct.toFixed(1)}%`
+                : `${avgTaskDurationSec}s`,
+              label: usabilityMetrics ? 'Error rate' : 'Durasi rata-rata',
+              sublabel: usabilityMetrics
+                ? `${usabilityMetrics.totalErrorAttempts}/${usabilityMetrics.totalOpportunities} percobaan ada error`
+                : 'Per task',
+              tone:
+                !usabilityMetrics || usabilityMetrics.totalOpportunities === 0
+                  ? 'default'
+                  : usabilityMetrics.errorRatePct > 25
+                    ? 'rose'
+                    : usabilityMetrics.errorRatePct > 0
+                      ? 'amber'
+                      : 'emerald',
+            },
+          ]}
+        />
+      </div>
+
+      {/* Narrative + Bottleneck vs SUS Health Card */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div className="lg:col-span-7 space-y-4">
           {narrativeSummary && <NarrativeCard summary={narrativeSummary} />}
@@ -115,11 +220,11 @@ export function AnalyticsKpiGrid({
             <button
               type="button"
               onClick={() => onOpenTaskTab(bottleneck.idx)}
-              className="w-full text-left bg-ios-surface border border-ios-sep utest-card-hover rounded-lg shadow-[var(--ios-shadow-card)] p-4 flex items-center justify-between gap-3 cursor-pointer group"
+              className="w-full text-left bg-mz-surface border border-mz-border utest-card-hover rounded-xl p-4 flex items-center justify-between gap-3 cursor-pointer group"
             >
               <div className="flex items-start gap-3 min-w-0">
                 <div
-                  className={`w-9 h-9 rounded-md border flex items-center justify-center shrink-0 ${
+                  className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${
                     bottleneck.failPct > 0
                       ? 'bg-rose-50 border-rose-200 text-rose-700 dark:bg-rose-500/15 dark:border-rose-500/30 dark:text-rose-300'
                       : 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-500/15 dark:border-amber-500/30 dark:text-amber-300'
@@ -128,13 +233,13 @@ export function AnalyticsKpiGrid({
                   <AlertTriangle className="w-4 h-4" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[11px] font-semibold text-ios-secondary">
+                  <div className="text-[11px] font-semibold text-mz-muted">
                     Titik Friksi Utama
                   </div>
-                  <div className="text-sm font-semibold text-ios-ink truncate mt-0.5">
+                  <div className="text-sm font-semibold text-mz-ink truncate mt-0.5">
                     Task {bottleneck.item.orderIndex}: {bottleneck.item.title}
                   </div>
-                  <div className="text-xs text-ios-secondary tabular-nums mt-0.5">
+                  <div className="text-xs text-mz-muted tabular-nums mt-0.5">
                     {bottleneck.failPct > 0
                       ? `${bottleneck.failPct}% gagal / drop-off`
                       : `${bottleneck.assistPct}% butuh petunjuk`}
@@ -144,10 +249,10 @@ export function AnalyticsKpiGrid({
                   </div>
                 </div>
               </div>
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-ios-ink shrink-0">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-mz-accent shrink-0">
                 <span className="hidden sm:inline">Periksa</span>
                 <ChevronRight
-                  className="w-4 h-4 text-ios-secondary group-hover:translate-x-0.5 transition-transform"
+                  className="w-4 h-4 group-hover:translate-x-0.5 transition-transform"
                   aria-hidden="true"
                 />
               </span>
@@ -156,25 +261,25 @@ export function AnalyticsKpiGrid({
         </div>
 
         {/* Unified Study Health Scorecard */}
-        <Card className="lg:col-span-5 overflow-hidden">
+        <Card className="lg:col-span-5 overflow-hidden rounded-xl border-mz-border">
           <button
             type="button"
             onClick={onOpenSusTab}
-            className="w-full p-5 text-left hover:bg-ios-fill-secondary transition-colors cursor-pointer group"
+            className="w-full p-5 text-left hover:bg-mz-tile/60 transition-colors cursor-pointer group"
           >
-            <div className="flex items-center justify-between text-xs text-ios-secondary">
+            <div className="flex items-center justify-between text-xs text-mz-muted">
               <span className="inline-flex items-center gap-1.5 font-medium">
-                <Award className="w-3.5 h-3.5 text-ios-secondary" aria-hidden="true" />
+                <Award className="w-3.5 h-3.5 text-mz-muted" aria-hidden="true" />
                 Skor SUS Keseluruhan
               </span>
               <ChevronRight
-                className="w-4 h-4 text-ios-secondary group-hover:translate-x-0.5 transition-transform"
+                className="w-4 h-4 text-mz-muted group-hover:translate-x-0.5 transition-transform"
                 aria-hidden="true"
               />
             </div>
 
             <div className="flex items-baseline justify-between gap-2 mt-2">
-              <span className="text-3xl font-bold text-ios-ink tabular-nums tracking-[-0.03em]">
+              <span className="text-3xl font-bold text-mz-ink tabular-nums tracking-[-0.03em]">
                 {avgSusScore !== null ? avgSusScore.toFixed(1) : '-'}
               </span>
               {avgSusScore !== null && susInterpretation && (
@@ -189,7 +294,7 @@ export function AnalyticsKpiGrid({
             {clampedSus !== null ? (
               <div className="mt-3 space-y-1">
                 <div
-                  className="relative h-2 w-full bg-ios-fill rounded-full overflow-hidden"
+                  className="relative h-2 w-full bg-mz-tile rounded-full overflow-hidden"
                   title="Skor 0 sampai 100 (Acceptable > 70, Grade B >= 68)"
                 >
                   <div
@@ -198,30 +303,30 @@ export function AnalyticsKpiGrid({
                   />
                   <span
                     aria-hidden="true"
-                    className="absolute top-0 bottom-0 left-[50%] w-px bg-ios-ink/30"
+                    className="absolute top-0 bottom-0 left-[50%] w-px bg-mz-ink/30"
                   />
                   <span
                     aria-hidden="true"
-                    className="absolute top-0 bottom-0 left-[70%] w-0.5 bg-ios-ink/45"
+                    className="absolute top-0 bottom-0 left-[70%] w-0.5 bg-mz-ink/45"
                   />
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-ios-secondary tabular-nums">
+                <div className="flex items-center justify-between text-[11px] text-mz-muted tabular-nums">
                   <span>{susInterpretation ? susInterpretation.acceptability : 'Skala 0-100'}</span>
                   <span>Acceptable &gt; 70</span>
                 </div>
               </div>
             ) : (
-              <div className="text-[11px] text-ios-secondary mt-2">Belum ada data SUS</div>
+              <div className="text-[11px] text-mz-muted mt-2">Belum ada data SUS</div>
             )}
           </button>
 
-          <div className="grid grid-cols-3 divide-x divide-ios-sep border-t border-ios-sep bg-ios-fill-secondary">
+          <div className="grid grid-cols-3 divide-x divide-mz-border border-t border-mz-border bg-mz-tile">
             <div className="p-3.5">
-              <div className="text-[11px] text-ios-secondary">Responden</div>
-              <div className="text-lg font-semibold text-ios-ink tabular-nums mt-0.5">
+              <div className="text-[11px] text-mz-muted">Responden</div>
+              <div className="text-lg font-semibold text-mz-ink tabular-nums mt-0.5">
                 {completedCount}
                 {maxRespondents ? (
-                  <span className="text-xs font-normal text-ios-secondary">/{maxRespondents}</span>
+                  <span className="text-xs font-normal text-mz-muted">/{maxRespondents}</span>
                 ) : null}
               </div>
               {quotaPct !== null ? (
@@ -231,27 +336,27 @@ export function AnalyticsKpiGrid({
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-label={`Kuota responden ${quotaPct}%`}
-                  className="h-1 w-full bg-ios-fill rounded-full overflow-hidden mt-1.5"
+                  className="h-1 w-full bg-mz-border rounded-full overflow-hidden mt-1.5"
                 >
                   <div
                     className={`h-full transition-[width] duration-200 ease-[var(--ease-out)] ${
                       quotaPct === 100
                         ? 'bg-emerald-600 dark:bg-emerald-400'
-                        : 'bg-ios-primary'
+                        : 'bg-mz-accent'
                     }`}
                     style={{ width: `${quotaPct}%` }}
                   />
                 </div>
               ) : (
-                <div className="text-[11px] text-ios-secondary tabular-nums mt-0.5">
+                <div className="text-[11px] text-mz-muted tabular-nums mt-0.5">
                   {totalSessions} masuk
                 </div>
               )}
             </div>
 
             <div className="p-3.5">
-              <div className="text-[11px] text-ios-secondary">Completion</div>
-              <div className="text-lg font-semibold text-ios-ink tabular-nums mt-0.5">
+              <div className="text-[11px] text-mz-muted">Completion</div>
+              <div className="text-lg font-semibold text-mz-ink tabular-nums mt-0.5">
                 {overallCompletionRate}%
               </div>
               {totalSessions > 0 ? (
@@ -259,17 +364,17 @@ export function AnalyticsKpiGrid({
                   {completionLevel.label}
                 </div>
               ) : (
-                <div className="text-[11px] text-ios-secondary mt-0.5">Sesi selesai</div>
+                <div className="text-[11px] text-mz-muted mt-0.5">Sesi selesai</div>
               )}
             </div>
 
             <div className="p-3.5">
-              <div className="text-[11px] text-ios-secondary">Durasi Rata-rata</div>
-              <div className="text-lg font-semibold text-ios-ink tabular-nums mt-0.5">
+              <div className="text-[11px] text-mz-muted">Durasi Rata-rata</div>
+              <div className="text-lg font-semibold text-mz-ink tabular-nums mt-0.5">
                 {avgTaskDurationSec}{' '}
-                <span className="text-xs font-normal text-ios-secondary">dtk</span>
+                <span className="text-xs font-normal text-mz-muted">dtk</span>
               </div>
-              <div className="text-[11px] text-ios-secondary mt-0.5">Per task</div>
+              <div className="text-[11px] text-mz-muted mt-0.5">Per task</div>
             </div>
           </div>
         </Card>

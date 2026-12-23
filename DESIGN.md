@@ -1,36 +1,39 @@
 # DESIGN.md: UTest Visual & Interaction Direction
 
-**Design Read:** Workbench riset *unmoderated usability testing* untuk UX researcher dan product designer, bergaya **iOS Graphite Precision Instrument** (system grouped surfaces, optical typography, single translucent chrome bar, fisika spring/sheet, dan warna semantik murni untuk data UX).
+**Design Read:** Workbench riset *unmoderated usability testing* untuk UX researcher dan product designer. Halaman **Study Edit** (`/studies/:id/edit`), **Results / Analytics** (`/studies/:id/analytics`), dan **toolbar layar Report** (`/studies/:id/report-print`) mengadopsi **Maze Studio Visual Language (Opsi A — User Override)** dengan permukaan putih bersih + stage cool off-white, hairline border, 3-kolom Builder studio, 2-kolom Master-Detail Results, ikon block berkode warna, dan aksen primer **Maze Electric Blue (`#0068FF`)**.
 
-**Dial:** `ENERGY 1 / RHYTHM 2 / MOTION 1`
+## 1. Recorded Direction & Overrides
+- **User-Requested Maze Studio Visual System (Opsi A Override):** Pengguna secara eksplisit meminta tampilan fitur Edit, Hasil, dan toolbar layar Report mengadopsi gaya visual Maze.co dengan **Maze Electric Blue (`#0068FF`)** sebagai warna aksi primer, indikator aktif, border block terpilih, dan tab aktif, disertai **color-coded square block icons** untuk pemindaian instan antar tipe block.
+- **Data Semantics Preserved:** Warna semantik data UX tetap murni dan tidak bercampur dengan chrome — `emerald` (Sukses Murni / Saved / Acceptable), `amber` (Hint / Warning / Marginal), `rose` (Salah Klik / Error Validasi / Drop-off / Not Acceptable), dan `violet` (Mode Preview dry-run).
+- **Functional & Print Contract Preserved:** Perubahan bersifat visual murni (zero perubahan API, database, maupun Tracker SDK). Halaman cetak/PDF akademik (`ReportPrintPage` `.utest-print-paper` / `@media print`) tetap terkunci ke kertas putih + tinta gelap formal.
 
-## 1. Recorded Direction & Overrides (R-30, R-37)
-- **User-Requested iOS Visual Language (R-30 Override):** Pengguna secara eksplisit meminta gaya antarmuka iOS. Seluruh permukaan grouped, corner radii berhierarki, segmented control, inset grouped list, translucent chrome bar, dan fisika bottom sheet mengikuti Apple HIG, sambil menjaga identitas fungsional UTest.
-- **Graphite Primary Accent (`AGENTS.md` Alignment):** Seluruh aksi primer menggunakan Graphite/Ink (`#18181B` pada Light Mode, `#F5F5F7` pada Dark Mode) tanpa chrome biru atau ungu mencolok, agar warna semantik data (`emerald`, `amber`, `rose`) dan Mode Preview (`violet`) tetap langsung terbaca dalam 2 detik.
+## 2. Token Warna & Permukaan (Maze Studio `.mz-workspace`)
 
-## 2. Token Warna & Permukaan (Light + Dark Mode, WCAG AA >= 4.5:1)
-
-| Token | Light Mode | Dark Mode | Tujuan (R-31) |
+| Token | Light Mode (Primary Maze) | Dark Mode Fallback | Tujuan |
 | :--- | :--- | :--- | :--- |
-| `--ios-bg` | `#F2F2F7` | `#000000` | Latar kanvas grouped iOS untuk memisahkan kartu dari latar tanpa shadow berat |
-| `--ios-surface` | `#FFFFFF` | `#1C1C1E` | Permukaan kartu utama, tabel, dan grup pengaturan |
-| `--ios-elevated` | `#FFFFFF` | `#2C2C2E` | Lapisan mengambang: modal, sheet, dropdown, command palette, dan toast |
-| `--ios-fill` | `rgba(118,118,128,0.12)` | `rgba(118,118,128,0.24)` | Search bar *filled* dan track segmented control khas iOS |
-| `--ios-fill-secondary` | `rgba(120,120,128,0.08)` | `rgba(120,120,128,0.18)` | Telemetry band inset dan micro-bar latar |
-| `--ios-chrome` | `rgba(249,249,251,0.78)` | `rgba(28,28,30,0.78)` | Satu lapis bar navigasi translucent (`blur(20px) saturate(180%)`) |
-| `--ios-sep` | `rgba(60,60,67,0.12)` | `rgba(84,84,88,0.48)` | Hairline divider antar baris dan tepi kartu |
-| `--ios-ink` | `#18181B` | `#F5F5F7` | Teks utama kontras tinggi |
-| `--ios-secondary` | `#52525B` | `#A1A1AA` | Metadata dan label sekunder (rasio kontras >= 5.2:1 di kedua mode) |
-| `--ios-primary` / `fg` | `#18181B` / `#FFFFFF` | `#F5F5F7` / `#111113` | Aksi primer monokrom tegas |
-| Semantik Data | `emerald` / `amber` / `rose` (`-50` / `-700`) | Translusen (`-500/15` + teks `-300` + border `-500/30`) | Eksklusif untuk status, SUS, isu task, dan Preview (`violet`) |
+| `--mz-surface` | `#FFFFFF` | `#111318` | Top bar tunggal, Block Rail, Inspector, kartu konten & tabel |
+| `--mz-canvas` | `#F7F8FA` | `#0B0D12` | Stage kanan Builder (Preview / Flow Map / Kanvas) & latar Report |
+| `--mz-tile` | `#F4F6FA` | `#171A21` | Stat tiles (`Avg. duration`, `Responses`) & header tabel uppercase |
+| `--mz-border` | `#E6EAF0` | `#242934` | Hairline divider `1px` antar kolom, kartu, dan baris |
+| `--mz-border-strong` | `#D0D7E2` | `#343B4A` | Hover border & kontrol interaktif |
+| `--mz-accent` | `#0068FF` | `#3B82F6` | Tombol CTA primer (`Publish`, `Import`, `Ekspor`), border aktif, tab underline |
+| `--mz-accent-hover` | `#0055D4` | `#2563EB` | Hover CTA primer |
+| `--mz-accent-soft` | `#EBF3FF` | `rgba(59,130,246,0.16)` | Pill navigasi aktif & latar lembut kartu block terpilih |
+| `--mz-ink` | `#111827` | `#F8FAFC` | Teks utama kontras tinggi |
+| `--mz-muted` | `#64748B` | `#94A3B8` | Metadata, sublabel block, dan header tabel |
 
-## 3. Keputusan Tipografi, Radius, Material, & Motion (R-31)
-- **Tipografi Optical:** Stack `-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif` dengan `font-optical-sizing: auto`. *Large Title* menggunakan `1.75rem`, `line-height: 1.15`, dan `letter-spacing: -0.028em`; angka riset wajib `tabular-nums` dan monospace `JetBrains Mono`.
-- **Variasi Radius (R-11):** `12px` (`rounded-xl`) untuk kontrol input/tombol/segment, `16px` (`rounded-2xl`) untuk kartu konten dan toast, `22px` (`rounded-[22px]`) untuk modal desktop, dan `24px` pada mobile bottom sheet.
-- **Dose Cap Material & Shadow (R-10, R-12):** Hanya `AppHeader` (dan backdrop modal saat aktif) yang memakai `backdrop-filter`; kartu konten tetap solid. Mendukung fallback solid untuk `prefers-reduced-transparency: reduce` dan border tegas pada `prefers-contrast: more`.
-- **Motion Craft (MOTION 1):**
-  - Easing: `--ease-out: cubic-bezier(0.23, 1, 0.32, 1)`, `--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1)`, `--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1)`.
-  - Tactile press: `:active { transform: scale(0.97); }` dalam `140ms var(--ease-out)`.
-  - Aksi keyboard (`Ctrl+K` Command Palette, navigasi angka SUS) berjalan `0ms` instan.
-  - Hover elevation dikurung di `@media (hover: hover) and (pointer: fine)` agar bebas sticky hover di perangkat sentuh.
-  - Print PDF (`ReportPrintPage`) terkunci ke permukaan kertas putih dan tinta gelap terlepas dari tema aktif.
+## 3. Color-Coded Block Icons (`32×32` / `40×40` `rounded-lg`)
+- **Welcome / Thank You / Overview:** `#111827` (Hitam pekat, ikon putih)
+- **Web Task / Figma Prototype Task:** `#0068FF` (Maze Blue, ikon putih)
+- **SUS & Survei:** `#0D9488` (Teal, ikon putih)
+- **Heatmap:** `#8B5CF6` (Violet, ikon putih)
+- **Sintesis Isu:** `#E11D48` (Coral/Rose, ikon putih)
+- **Sesi & Replay:** `#4F46E5` (Indigo, ikon putih)
+- **Pengaturan Studi:** `#475569` (Slate, ikon putih)
+
+## 4. Layout Architecture & Motion
+- **Single-Row Study Top Bar (`h-14`):** `← Studi / {Title}` di kiri, navigasi mode terpusat (`Setup · Build · Sebar · Analyze · Report ↗`) di tengah, status simpan (`✓`) + aksi utama di kanan.
+- **3-Column Full-Viewport Builder (`Build`):** Left Block Rail (`280px`) · Middle Configuration Inspector (`420px`) · Right Interactive Stage (`flex-1` dengan tab `Preview` / `Kanvas` / `Uji Live` / `Flow Map`).
+- **2-Column Master-Detail Results (`Analyze`):** Collapsible Left Results Rail (`268px` ↔ icon rail `64px`) · Right Results Canvas dengan filter pill ringkas, Block Header + Stat Tiles, 3-Column Hero Metrics, tabel border `1px` header uppercase, dan sticky bottom pager (`← Sebelumnya / Selanjutnya →`).
+- **Tipografi & Angka:** `Inter` untuk UI; `tabular-nums` + `JetBrains Mono` wajib untuk angka metrik, skor SUS, URL, dan CSS selector.
+- **Motion & Accessibility:** Transisi halus `140ms–200ms` dengan dukungan `prefers-reduced-motion`, fokus keyboard terlihat jelas (`outline: 2px solid var(--mz-accent)`), dan print paper lock pada `.utest-print-paper`.

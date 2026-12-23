@@ -1,13 +1,16 @@
 import { useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowLeft,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Download,
   FileSpreadsheet,
   FileText,
-  Pencil,
+  Filter,
+  PanelLeftClose,
+  PanelLeftOpen,
   Printer,
   Share2,
   Users,
@@ -52,11 +55,16 @@ import {
   type ReplaySessionItem,
 } from '../../components/analytics/SessionsReplayTab.js';
 import {
+  MazeBlockCard,
+  MazeBlockIcon,
+  StudyWorkspaceHeader,
+  type MazeBlockIconKind,
+} from '../../components/maze/index.js';
+import {
   DropdownMenu,
   ErrorBoundary,
   ErrorState,
   Select,
-  TabList,
   buttonClasses,
 } from '../../components/ui/index.js';
 
@@ -150,6 +158,8 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
   };
 
   const [shareOpen, setShareOpen] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState<DeleteDialogState>(null);
   const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
   const [viewportFilter, setViewportFilter] = useState<'all' | ViewportBucket>(() => {
@@ -353,34 +363,105 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
 
   const { study, analytics } = overviewQuery.data;
   const tables = tablesQuery.data;
+  const taskIconKind: MazeBlockIconKind =
+    study.targetType === 'prototype' ? 'prototype_task' : 'web_task';
+
+  type ResultNavItem = {
+    key: string;
+    tab: 'overview' | 'tasks' | 'issues' | 'sus' | 'heatmap' | 'replay';
+    taskIdx?: number;
+    icon: MazeBlockIconKind;
+    title: string;
+    subtitle: string;
+  };
+
+  const navSequence: ResultNavItem[] = [
+    {
+      key: 'overview',
+      tab: 'overview',
+      icon: 'overview',
+      title: 'Overview',
+      subtitle: `${analytics.completedCount} responden${analytics.avgSusScore !== null ? ` · SUS ${analytics.avgSusScore.toFixed(0)}` : ''}`,
+    },
+    ...tables.tasks.map((t, idx) => ({
+      key: `task-${t.missionId}`,
+      tab: 'tasks' as const,
+      taskIdx: idx,
+      icon: taskIconKind,
+      title: t.title || `Task ${t.orderIndex}`,
+      subtitle: `${t.summary.successRatePct}% sukses · ${t.summary.avgDurationSec.toFixed(1)}s`,
+    })),
+    {
+      key: 'issues',
+      tab: 'issues',
+      icon: 'issues',
+      title: 'Sintesis Isu',
+      subtitle: `${tables.issues?.length ?? 0} temuan`,
+    },
+    {
+      key: 'sus',
+      tab: 'sus',
+      icon: 'survey',
+      title: 'SUS & Profil',
+      subtitle:
+        analytics.avgSusScore !== null
+          ? `Skor ${analytics.avgSusScore.toFixed(1)}`
+          : 'Kuesioner & Profil',
+    },
+    {
+      key: 'heatmap',
+      tab: 'heatmap',
+      icon: 'heatmap',
+      title: 'Heatmap',
+      subtitle: 'Peta klik visual',
+    },
+    {
+      key: 'replay',
+      tab: 'replay',
+      icon: 'replay',
+      title: 'Sesi & Replay',
+      subtitle: `${analytics.totalSessions} rekaman sesi`,
+    },
+  ];
+
+  const activeNavIndex = navSequence.findIndex((item) =>
+    item.tab === 'tasks' ? tab === 'tasks' && item.taskIdx === selectedTaskIdx : item.tab === tab,
+  );
+  const prevNavItem = activeNavIndex > 0 ? navSequence[activeNavIndex - 1] : null;
+  const nextNavItem =
+    activeNavIndex >= 0 && activeNavIndex < navSequence.length - 1
+      ? navSequence[activeNavIndex + 1]
+      : null;
+
+  const hasSegFilter =
+    viewportFilter !== 'all' || Boolean(profileFieldFilter && profileValueFilter);
+
+  const activeFilterCount =
+    (viewportFilter !== 'all' ? 1 : 0) + (profileFieldFilter && profileValueFilter ? 1 : 0);
 
   return (
-    <div className="min-h-dvh bg-ios-bg pb-16">
-      <AppHeader
+    <div className="mz-workspace min-h-dvh bg-mz-canvas text-mz-ink flex flex-col">
+      <StudyWorkspaceHeader
         user={user}
-        breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: study.title }]}
-      />
-
-      <div className="bg-ios-surface border-b border-ios-sep">
-        <div className="max-w-6xl mx-auto px-4 min-h-14 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Link
-              to="/studies"
-              aria-label="Kembali ke daftar studi"
-              className="ios-touch-target p-1.5 rounded-xl border border-ios-sep text-ios-secondary hover:text-ios-ink hover:bg-ios-fill-secondary shrink-0"
+        studyId={studyId}
+        studyTitle={study.title}
+        targetBadge={study.targetType === 'prototype' ? 'Figma' : 'Web'}
+        activeSection="analyze"
+        rightActions={
+          <>
+            <button
+              type="button"
+              onClick={() => setShareOpen(true)}
+              aria-label="Bagikan studi"
+              className={buttonClasses({ variant: 'secondary', size: 'sm' })}
             >
-              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            </Link>
-            <h1 className="text-base font-semibold text-ios-ink tracking-tight truncate">
-              {study.title}
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Bagikan</span>
+            </button>
             <DropdownMenu
               variant="primary"
               size="sm"
-              menuWidthClass="w-44"
+              menuWidthClass="w-48"
               label={
                 <>
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -415,376 +496,634 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                 },
               ]}
             />
+          </>
+        }
+      />
+
+      {/* MAZE 2-COLUMN MASTER-DETAIL RESULTS WORKSPACE */}
+      <div className="flex-1 lg:h-[calc(100dvh-56px)] lg:overflow-hidden flex flex-col lg:flex-row bg-mz-surface">
+        {/* LEFT RESULTS RAIL (Collapsible to icon rail like Maze 18.png) */}
+        <aside
+          aria-label="Navigasi hasil studi"
+          className={`bg-mz-surface border-b lg:border-b-0 lg:border-r border-mz-border flex flex-col lg:h-full lg:overflow-hidden shrink-0 transition-[width] duration-200 ${
+            railCollapsed ? 'lg:w-[72px]' : 'lg:w-[280px]'
+          }`}
+        >
+          {/* Rail Header / Collapse Toggle */}
+          <div
+            className={`hidden lg:flex items-center border-b border-mz-border h-11 px-3 shrink-0 ${
+              railCollapsed ? 'justify-center' : 'justify-between'
+            }`}
+          >
+            {!railCollapsed && (
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-mz-muted">
+                Hasil Studi
+              </span>
+            )}
             <button
               type="button"
-              onClick={() => setShareOpen(true)}
-              aria-label="Bagikan studi"
-              className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+              onClick={() => setRailCollapsed((v) => !v)}
+              aria-label={railCollapsed ? 'Perlebar sidebar hasil' : 'Perkecil sidebar hasil'}
+              title={railCollapsed ? 'Perlebar sidebar' : 'Perkecil ke mode ikon'}
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-mz-muted hover:text-mz-ink hover:bg-mz-tile cursor-pointer"
             >
-              <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Bagikan</span>
+              {railCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
+              )}
             </button>
-            <Link
-              to={`/studies/${studyId}/edit`}
-              aria-label="Edit studi"
-              className={buttonClasses({ variant: 'secondary', size: 'sm' })}
-            >
-              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Edit</span>
-            </Link>
           </div>
-        </div>
 
-        <div className="max-w-6xl mx-auto px-4 pb-3 pt-0.5 overflow-x-auto">
-          <TabList
-            variant="segmented"
-            idPrefix="analytics"
-            ariaLabel="Navigasi analitik studi"
-            value={tab}
-            onChange={(next) => setTab(next)}
-            items={[
-              { id: 'overview', label: 'Overview' },
-              { id: 'tasks', label: `Tabel Task (${tables.tasks.length})` },
-              {
-                id: 'issues',
-                label:
-                  (tables.issues?.length ?? 0) > 0
-                    ? `Sintesis Isu (${tables.issues!.length})`
-                    : 'Sintesis Isu',
-              },
-              { id: 'sus', label: 'SUS & Profil' },
-              { id: 'heatmap', label: 'Heatmap' },
-              { id: 'replay', label: 'Sesi & Replay' },
-            ]}
-          />
-        </div>
-      </div>
+          {/* Mobile Horizontal Quick Strip + Desktop Vertical Block List */}
+          <div className="flex lg:hidden items-center gap-1.5 px-3 py-2.5 overflow-x-auto">
+            {navSequence.map((item) => {
+              const active =
+                item.tab === 'tasks'
+                  ? tab === 'tasks' && item.taskIdx === selectedTaskIdx
+                  : tab === item.tab;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setTab(item.tab, item.taskIdx)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border cursor-pointer ${
+                    active
+                      ? 'border-mz-accent bg-mz-accent-soft text-mz-accent font-semibold'
+                      : 'border-mz-border bg-mz-surface text-mz-ink'
+                  }`}
+                >
+                  <MazeBlockIcon kind={item.icon} size="sm" className="w-5 h-5 rounded-md" />
+                  <span>{item.title}</span>
+                </button>
+              );
+            })}
+          </div>
 
-      <main id="main-content" className="max-w-6xl mx-auto px-4 py-6 space-y-5">
-        {(tab === 'overview' || tab === 'tasks' || tab === 'sus') &&
-          analytics.filterOptions &&
-          analytics.filterOptions.totalUnfilteredSessions > 0 && (() => {
-            const opts = analytics.filterOptions!;
-            const fieldsWithValues = study.profileFields.filter(
-              (f) => (opts.profileValues[f.id] ?? []).length > 0,
-            );
-            const activeFieldId = profileFieldFilter || fieldsWithValues[0]?.id || '';
-            const activeValues = activeFieldId ? opts.profileValues[activeFieldId] ?? [] : [];
-            const hasSegFilter =
-              viewportFilter !== 'all' || Boolean(profileFieldFilter && profileValueFilter);
+          <div className="hidden lg:flex flex-col flex-1 overflow-y-auto p-3 space-y-4">
+            {/* Group 1: Ringkasan */}
+            <div className="space-y-1.5">
+              {!railCollapsed && (
+                <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-mz-muted">
+                  Ringkasan
+                </div>
+              )}
+              <MazeBlockCard
+                icon="overview"
+                title="Overview"
+                subtitle={`${analytics.completedCount} responden${analytics.avgSusScore !== null ? ` · SUS ${analytics.avgSusScore.toFixed(0)}` : ''}`}
+                active={tab === 'overview'}
+                collapsed={railCollapsed}
+                onClick={() => setTab('overview')}
+              />
+              <MazeBlockCard
+                icon="issues"
+                title="Sintesis Isu"
+                subtitle={`${tables.issues?.length ?? 0} temuan`}
+                active={tab === 'issues'}
+                collapsed={railCollapsed}
+                onClick={() => setTab('issues')}
+              />
+            </div>
 
-            return (
-              <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-medium text-ios-secondary mr-1">Segmen:</span>
-                  {(
-                    [
-                      { id: 'all', label: 'Semua', count: opts.totalUnfilteredSessions },
-                      { id: 'desktop', label: 'Desktop', count: opts.viewports.desktop },
-                      { id: 'mobile', label: 'Mobile', count: opts.viewports.mobile },
-                      { id: 'tablet', label: 'Tablet', count: opts.viewports.tablet },
-                    ] as const
-                  )
-                    .filter((item) => item.id === 'all' || item.count > 0)
-                    .map((item) => {
-                      const active = viewportFilter === item.id;
-                      return (
+            {/* Group 2: Per Task (Direct 1-click like Maze 16.png) */}
+            {tables.tasks.length > 0 && (
+              <div className="space-y-1.5">
+                {!railCollapsed && (
+                  <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-mz-muted">
+                    Task ({tables.tasks.length})
+                  </div>
+                )}
+                {tables.tasks.map((t, idx) => {
+                  const active = tab === 'tasks' && selectedTaskIdx === idx;
+                  const issueCount = t.issueSummary.issueFlaggedCount;
+                  return (
+                    <MazeBlockCard
+                      key={t.missionId}
+                      icon={taskIconKind}
+                      title={t.title || `Task ${t.orderIndex}`}
+                      subtitle={`Task ${t.orderIndex} · ${t.summary.successRatePct}% sukses`}
+                      active={active}
+                      collapsed={railCollapsed}
+                      badge={
+                        !railCollapsed && issueCount > 0 ? (
+                          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold tabular-nums bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 shrink-0">
+                            {issueCount} isu
+                          </span>
+                        ) : undefined
+                      }
+                      onClick={() => setTab('tasks', idx)}
+                    />
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Group 3: Survei & Rekaman */}
+            <div className="space-y-1.5">
+              {!railCollapsed && (
+                <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-mz-muted">
+                  Survei & Rekaman
+                </div>
+              )}
+              <MazeBlockCard
+                icon="survey"
+                title="SUS & Profil"
+                subtitle={
+                  analytics.avgSusScore !== null
+                    ? `SUS ${analytics.avgSusScore.toFixed(1)}`
+                    : 'Kuesioner & Profil'
+                }
+                active={tab === 'sus'}
+                collapsed={railCollapsed}
+                onClick={() => setTab('sus')}
+              />
+              <MazeBlockCard
+                icon="heatmap"
+                title="Heatmap"
+                subtitle="Peta klik visual"
+                active={tab === 'heatmap'}
+                collapsed={railCollapsed}
+                onClick={() => setTab('heatmap')}
+              />
+              <MazeBlockCard
+                icon="replay"
+                title="Sesi & Replay"
+                subtitle={`${analytics.totalSessions} sesi`}
+                active={tab === 'replay'}
+                collapsed={railCollapsed}
+                onClick={() => setTab('replay')}
+              />
+            </div>
+          </div>
+        </aside>
+
+        {/* RIGHT RESULTS MAIN AREA + STICKY BOTTOM PAGER */}
+        <div className="flex-1 flex flex-col lg:h-full lg:overflow-hidden bg-mz-canvas">
+          <main id="main-content" className="flex-1 overflow-y-auto">
+            <div className="max-w-5xl mx-auto px-4 sm:px-7 py-6 space-y-5">
+              {/* Maze Clean Filter Trigger & Active Filter Chips (16.png) */}
+              {(tab === 'overview' || tab === 'tasks' || tab === 'sus') &&
+                analytics.filterOptions &&
+                analytics.filterOptions.totalUnfilteredSessions > 0 &&
+                (() => {
+                  const opts = analytics.filterOptions!;
+                  const fieldsWithValues = study.profileFields.filter(
+                    (f) => (opts.profileValues[f.id] ?? []).length > 0,
+                  );
+                  const activeFieldId = profileFieldFilter || fieldsWithValues[0]?.id || '';
+                  const activeValues = activeFieldId ? opts.profileValues[activeFieldId] ?? [] : [];
+
+                  return (
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
-                          key={item.id}
                           type="button"
-                          aria-pressed={active}
-                          onClick={() => setViewportFilter(item.id)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border font-medium cursor-pointer utest-pressable ${
-                            active
-                              ? 'bg-ios-primary text-ios-primary-fg border-transparent'
-                              : 'bg-ios-fill-secondary text-ios-ink border-ios-sep hover:bg-ios-fill'
+                          onClick={() => setFilterOpen((v) => !v)}
+                          aria-expanded={filterOpen}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                            filterOpen || hasSegFilter
+                              ? 'border-mz-accent/50 bg-mz-accent-soft text-mz-accent'
+                              : 'border-mz-border bg-mz-surface text-mz-accent hover:bg-mz-accent-soft/40'
                           }`}
                         >
-                          <span>{item.label}</span>
-                          <span
-                            className={`text-[11px] tabular-nums ${
-                              active ? 'text-ios-primary-fg opacity-75' : 'text-ios-secondary'
-                            }`}
-                          >
-                            {item.count}
-                          </span>
+                          <Filter className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{hasSegFilter ? `Filter (${activeFilterCount})` : 'Add filters'}</span>
                         </button>
-                      );
-                    })}
-                </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {fieldsWithValues.length > 0 && (
-                    <div className="flex items-center gap-1.5">
-                      {fieldsWithValues.length > 1 && (
-                        <Select
-                          controlSize="sm"
-                          value={activeFieldId}
-                          onChange={(e) => {
-                            setProfileFieldFilter(e.target.value);
-                            setProfileValueFilter('');
-                          }}
-                          aria-label="Pilih field profil"
-                          className="py-1"
-                        >
-                          {fieldsWithValues.map((f) => (
-                            <option key={f.id} value={f.id}>
-                              {f.label}
-                            </option>
-                          ))}
-                        </Select>
+                        {viewportFilter !== 'all' && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-mz-accent/30 bg-mz-accent-soft/60 text-xs font-medium text-mz-accent">
+                            <span>Perangkat: {viewportFilter}</span>
+                            <button
+                              type="button"
+                              onClick={() => setViewportFilter('all')}
+                              aria-label="Hapus filter perangkat"
+                              className="hover:opacity-75 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                          </span>
+                        )}
+
+                        {profileFieldFilter && profileValueFilter && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-mz-accent/30 bg-mz-accent-soft/60 text-xs font-medium text-mz-accent">
+                            <span>
+                              {study.profileFields.find((f) => f.id === profileFieldFilter)?.label ?? 'Profil'}:{' '}
+                              {profileValueFilter}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setProfileFieldFilter('');
+                                setProfileValueFilter('');
+                              }}
+                              aria-label="Hapus filter profil"
+                              className="hover:opacity-75 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                          </span>
+                        )}
+
+                        {hasSegFilter && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setViewportFilter('all');
+                              setProfileFieldFilter('');
+                              setProfileValueFilter('');
+                            }}
+                            className="text-xs text-mz-muted hover:text-mz-ink underline cursor-pointer"
+                          >
+                            Reset semua
+                          </button>
+                        )}
+                      </div>
+
+                      {filterOpen && (
+                        <div className="bg-mz-surface border border-mz-border rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-medium text-mz-muted mr-1">
+                              Perangkat:
+                            </span>
+                            {(
+                              [
+                                { id: 'all', label: 'Semua', count: opts.totalUnfilteredSessions },
+                                { id: 'desktop', label: 'Desktop', count: opts.viewports.desktop },
+                                { id: 'mobile', label: 'Mobile', count: opts.viewports.mobile },
+                                { id: 'tablet', label: 'Tablet', count: opts.viewports.tablet },
+                              ] as const
+                            )
+                              .filter((item) => item.id === 'all' || item.count > 0)
+                              .map((item) => {
+                                const active = viewportFilter === item.id;
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() => setViewportFilter(item.id)}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border font-medium cursor-pointer utest-pressable ${
+                                      active
+                                        ? 'bg-mz-accent text-white border-transparent'
+                                        : 'bg-mz-tile text-mz-ink border-mz-border hover:border-mz-border-strong'
+                                    }`}
+                                  >
+                                    <span>{item.label}</span>
+                                    <span
+                                      className={`text-[11px] tabular-nums ${
+                                        active ? 'text-white/80' : 'text-mz-muted'
+                                      }`}
+                                    >
+                                      {item.count}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                          </div>
+
+                          {fieldsWithValues.length > 0 && (
+                            <div className="flex items-center gap-1.5">
+                              {fieldsWithValues.length > 1 && (
+                                <Select
+                                  controlSize="sm"
+                                  value={activeFieldId}
+                                  onChange={(e) => {
+                                    setProfileFieldFilter(e.target.value);
+                                    setProfileValueFilter('');
+                                  }}
+                                  aria-label="Pilih field profil"
+                                  className="py-1"
+                                >
+                                  {fieldsWithValues.map((f) => (
+                                    <option key={f.id} value={f.id}>
+                                      {f.label}
+                                    </option>
+                                  ))}
+                                </Select>
+                              )}
+                              <Select
+                                controlSize="sm"
+                                value={profileValueFilter}
+                                onChange={(e) => {
+                                  setProfileFieldFilter(activeFieldId);
+                                  setProfileValueFilter(e.target.value);
+                                }}
+                                aria-label="Filter nilai profil"
+                                className="py-1"
+                              >
+                                <option value="">
+                                  Semua {fieldsWithValues.find((f) => f.id === activeFieldId)?.label ?? 'Profil'}
+                                </option>
+                                {activeValues.map((val) => (
+                                  <option key={val} value={val}>
+                                    {val}
+                                  </option>
+                                ))}
+                              </Select>
+                            </div>
+                          )}
+                        </div>
                       )}
-                      <Select
-                        controlSize="sm"
-                        value={profileValueFilter}
-                        onChange={(e) => {
-                          setProfileFieldFilter(activeFieldId);
-                          setProfileValueFilter(e.target.value);
-                        }}
-                        aria-label="Filter nilai profil"
-                        className="py-1"
-                      >
-                        <option value="">
-                          Semua {fieldsWithValues.find((f) => f.id === activeFieldId)?.label ?? 'Profil'}
-                        </option>
-                        {activeValues.map((val) => (
-                          <option key={val} value={val}>
-                            {val}
-                          </option>
-                        ))}
-                      </Select>
                     </div>
+                  );
+                })()}
+
+              {analytics.filterOptions && (analytics.filterOptions.excludedCount ?? 0) > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200">
+                  <span className="tabular-nums">
+                    {analytics.filterOptions.excludedCount} sesi ditandai outlier / dikecualikan dari statistik &amp; laporan.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTab('replay')}
+                    className="font-semibold underline hover:opacity-80 cursor-pointer"
+                  >
+                    Kelola di Sesi &amp; Replay
+                  </button>
+                </div>
+              )}
+
+              {tab === 'overview' && (
+                <div
+                  id="analytics-panel-overview"
+                  role="tabpanel"
+                  className="space-y-5"
+                >
+                  {analytics.totalSessions === 0 && (
+                    <EmptyState
+                      icon={Users}
+                      message="Belum ada responden yang menyelesaikan studi ini."
+                      ctaLabel="Bagikan Studi"
+                      onCta={() => setShareOpen(true)}
+                    />
                   )}
 
-                  {hasSegFilter && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setViewportFilter('all');
-                        setProfileFieldFilter('');
-                        setProfileValueFilter('');
+                  {study.targetType === 'web' && <RetestComparison studyId={studyId} />}
+
+                  {analytics.inviteSources?.some((item) => item.started > 0) && (
+                    <section className="space-y-2 rounded-xl border border-mz-border bg-mz-surface p-4 text-sm">
+                      <h2 className="font-semibold text-mz-ink">Sumber undangan</h2>
+                      <p className="text-xs text-mz-muted">
+                        Sumber mengikuti tautan yang dipakai peserta.
+                      </p>
+                      <table className="w-full text-left text-xs tabular-nums">
+                        <thead className="text-[11px] uppercase tracking-wider text-mz-muted">
+                          <tr>
+                            <th className="py-2">Sumber</th>
+                            <th className="py-2">Mulai</th>
+                            <th className="py-2">Selesai</th>
+                            <th className="py-2">Rasio</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {analytics.inviteSources.map((item) => (
+                            <tr key={item.source} className="border-t border-mz-border">
+                              <th scope="row" className="py-2 font-normal text-mz-ink">
+                                {{
+                                  direct: 'Tautan langsung',
+                                  whatsapp: 'WhatsApp',
+                                  qr: 'QR',
+                                  unknown: 'Tidak diketahui',
+                                }[item.source]}
+                              </th>
+                              <td>{item.started}</td>
+                              <td>{item.completed}</td>
+                              <td>
+                                {item.started
+                                  ? `${Math.round((100 * item.completed) / item.started)}%`
+                                  : '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </section>
+                  )}
+
+                  {analytics.segmentQuotas && (
+                    <section className="space-y-2 rounded-xl border border-mz-border bg-mz-surface p-4 text-sm">
+                      <h2 className="font-semibold text-mz-ink">Kuota segmen</h2>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs tabular-nums">
+                          <thead className="text-[11px] uppercase tracking-wider text-mz-muted">
+                            <tr>
+                              <th className="py-2">Segmen</th>
+                              <th className="py-2">Selesai</th>
+                              <th className="py-2">Aktif</th>
+                              <th className="py-2">Tersisa</th>
+                              <th className="py-2">Batas</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {analytics.segmentQuotas.map((row) => (
+                              <tr key={row.segment} className="border-t border-mz-border">
+                                <th scope="row" className="py-2 font-normal text-mz-ink">
+                                  {row.segment}
+                                </th>
+                                <td>{row.completed}</td>
+                                <td>{row.active}</td>
+                                <td>{row.remaining}</td>
+                                <td>{row.limit}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  )}
+
+                  <AnalyticsKpiGrid
+                    studyTitle={study.title}
+                    targetType={study.targetType ?? 'web'}
+                    narrativeSummary={analytics.narrativeSummary}
+                    totalSessions={analytics.totalSessions}
+                    completedCount={analytics.completedCount}
+                    maxRespondents={analytics.maxRespondents}
+                    overallCompletionRate={analytics.overallCompletionRate}
+                    avgTaskDurationSec={analytics.avgTaskDurationSec}
+                    avgSusScore={analytics.avgSusScore}
+                    susInterpretation={analytics.susInterpretation}
+                    usabilityMetrics={analytics.usabilityMetrics}
+                    funnel={analytics.funnel}
+                    onOpenSusTab={() => setTab('sus')}
+                    onOpenTaskTab={(fIdx) => setTab('tasks', fIdx)}
+                  />
+
+                  {analytics.crossTabs && analytics.crossTabs.length > 0 && (
+                    <CrossTabComparisonCard
+                      groups={analytics.crossTabs}
+                      activeViewport={viewportFilter}
+                      activeProfileField={profileFieldFilter}
+                      activeProfileValue={profileValueFilter}
+                      onSelectSegment={(filter: SegmentCrossTabRow['filterParam']) => {
+                        if (filter.viewport) {
+                          setViewportFilter(filter.viewport);
+                          setProfileFieldFilter('');
+                          setProfileValueFilter('');
+                        } else if (filter.profileFieldId && filter.profileValue) {
+                          setViewportFilter('all');
+                          setProfileFieldFilter(filter.profileFieldId);
+                          setProfileValueFilter(filter.profileValue);
+                        } else {
+                          setViewportFilter('all');
+                          setProfileFieldFilter('');
+                          setProfileValueFilter('');
+                        }
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-ios-sep bg-ios-surface text-ios-secondary hover:text-ios-ink hover:bg-ios-fill-secondary cursor-pointer"
-                    >
-                      <X className="w-3 h-3" aria-hidden="true" />
-                      Reset
-                    </button>
+                    />
                   )}
                 </div>
-              </div>
-            );
-          })()}
+              )}
 
-        {analytics.filterOptions && (analytics.filterOptions.excludedCount ?? 0) > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200">
-            <span className="tabular-nums">
-              {analytics.filterOptions.excludedCount} sesi ditandai outlier / dikecualikan dari statistik &amp; laporan.
-            </span>
-            <button
-              type="button"
-              onClick={() => setTab('replay')}
-              className="font-semibold underline hover:opacity-80 cursor-pointer"
-            >
-              Kelola di Sesi &amp; Replay
-            </button>
-          </div>
-        )}
-
-        {tab === 'overview' && (
-          <div
-            id="analytics-panel-overview"
-            role="tabpanel"
-            aria-labelledby="analytics-tab-overview"
-            className="space-y-5"
-          >
-            {analytics.totalSessions === 0 && (
-              <EmptyState
-                icon={Users}
-                message="Belum ada responden yang menyelesaikan studi ini."
-                ctaLabel="Bagikan Studi"
-                onCta={() => setShareOpen(true)}
-              />
-            )}
-
-            {study.targetType === 'web' && <RetestComparison studyId={studyId} />}
-            {analytics.inviteSources?.some(item => item.started > 0) && (
-              <section className="space-y-2 rounded-xl border border-ios-sep bg-ios-surface p-4 text-sm">
-                <h2 className="font-semibold">Sumber undangan</h2>
-                <p className="text-xs text-ios-secondary">Sumber mengikuti tautan yang dipakai peserta.</p>
-                <table className="w-full text-left tabular-nums">
-                  <thead><tr><th>Sumber</th><th>Mulai</th><th>Selesai</th><th>Rasio</th></tr></thead>
-                  <tbody>{analytics.inviteSources.map(item => (
-                    <tr key={item.source} className="border-t border-ios-sep">
-                      <th scope="row" className="py-2 font-normal">{{
-                        direct: 'Tautan langsung', whatsapp: 'WhatsApp', qr: 'QR', unknown: 'Tidak diketahui',
-                      }[item.source]}</th>
-                      <td>{item.started}</td><td>{item.completed}</td>
-                      <td>{item.started ? `${Math.round(100 * item.completed / item.started)}%` : '—'}</td>
-                    </tr>
-                  ))}</tbody>
-                </table>
-              </section>
-            )}
-            {analytics.segmentQuotas && (
-              <section className="space-y-2 rounded-xl border border-ios-sep bg-ios-surface p-4 text-sm">
-                <h2 className="font-semibold">Kuota segmen</h2>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left tabular-nums">
-                    <thead><tr><th>Segmen</th><th>Selesai</th><th>Aktif</th><th>Tersisa</th><th>Batas</th></tr></thead>
-                    <tbody>{analytics.segmentQuotas.map(row => (
-                      <tr key={row.segment} className="border-t border-ios-sep">
-                        <th scope="row" className="py-2 font-normal">{row.segment}</th>
-                        <td>{row.completed}</td><td>{row.active}</td><td>{row.remaining}</td><td>{row.limit}</td>
-                      </tr>
-                    ))}</tbody>
-                  </table>
+              {tab === 'tasks' && (
+                <div id="analytics-panel-tasks" role="tabpanel">
+                  <TaskReportTables
+                    studyId={studyId}
+                    tasks={tables.tasks}
+                    initialTaskIdx={selectedTaskIdx}
+                    targetType={study.targetType ?? 'web'}
+                    hideTaskSelector
+                    onSelectTask={(idx) => setTab('tasks', idx)}
+                    renderCheckpointReport={
+                      study.targetType === 'web'
+                        ? (missionId, index) => (
+                            <CheckpointTable
+                              key={missionId + segSuffix}
+                              studyId={studyId}
+                              missionId={missionId}
+                              filters={segSuffix}
+                              taskIndex={index}
+                            />
+                          )
+                        : undefined
+                    }
+                    onQualitativeUpdated={() => {
+                      queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
+                    }}
+                    onRequestDeleteSession={requestDeleteSingle}
+                  />
                 </div>
-              </section>
-            )}
-            <AnalyticsKpiGrid
-              narrativeSummary={analytics.narrativeSummary}
-              totalSessions={analytics.totalSessions}
-              completedCount={analytics.completedCount}
-              maxRespondents={analytics.maxRespondents}
-              overallCompletionRate={analytics.overallCompletionRate}
-              avgTaskDurationSec={analytics.avgTaskDurationSec}
-              avgSusScore={analytics.avgSusScore}
-              susInterpretation={analytics.susInterpretation}
-              usabilityMetrics={analytics.usabilityMetrics}
-              funnel={analytics.funnel}
-              onOpenSusTab={() => setTab('sus')}
-              onOpenTaskTab={(fIdx) => setTab('tasks', fIdx)}
-            />
+              )}
 
-            {analytics.crossTabs && analytics.crossTabs.length > 0 && (
-              <CrossTabComparisonCard
-                groups={analytics.crossTabs}
-                activeViewport={viewportFilter}
-                activeProfileField={profileFieldFilter}
-                activeProfileValue={profileValueFilter}
-                onSelectSegment={(filter: SegmentCrossTabRow['filterParam']) => {
-                  if (filter.viewport) {
-                    setViewportFilter(filter.viewport);
-                    setProfileFieldFilter('');
-                    setProfileValueFilter('');
-                  } else if (filter.profileFieldId && filter.profileValue) {
-                    setViewportFilter('all');
-                    setProfileFieldFilter(filter.profileFieldId);
-                    setProfileValueFilter(filter.profileValue);
-                  } else {
-                    setViewportFilter('all');
-                    setProfileFieldFilter('');
-                    setProfileValueFilter('');
-                  }
-                }}
-              />
-            )}
-          </div>
-        )}
+              {tab === 'issues' && (
+                <div id="analytics-panel-issues" role="tabpanel">
+                  <IssueSynthesisTab
+                    studyId={studyId}
+                    allowRetest={study.targetType === 'web'}
+                    missions={tables.tasks.map((t) => ({
+                      id: t.missionId,
+                      orderIndex: t.orderIndex,
+                      title: t.title,
+                    }))}
+                  />
+                </div>
+              )}
 
-        {tab === 'tasks' && (
-          <div
-            id="analytics-panel-tasks"
-            role="tabpanel"
-            aria-labelledby="analytics-tab-tasks"
-          >
-            <TaskReportTables
-              studyId={studyId}
-              tasks={tables.tasks}
-              initialTaskIdx={selectedTaskIdx}
-              onSelectTask={idx => setTab('tasks', idx)}
-              renderCheckpointReport={study.targetType === 'web' ? (missionId, index) => (
-                <CheckpointTable key={missionId + segSuffix} studyId={studyId}
-                  missionId={missionId} filters={segSuffix} taskIndex={index} />
-              ) : undefined}
-              onQualitativeUpdated={() => {
-                queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
-              }}
-              onRequestDeleteSession={requestDeleteSingle}
-            />
-          </div>
-        )}
+              {tab === 'sus' && (
+                <div id="analytics-panel-sus" role="tabpanel">
+                  <SusReportTables
+                    studyId={studyId}
+                    profileFields={study.profileFields}
+                    profiles={tables.profiles}
+                    sus={tables.sus}
+                    customSurvey={tables.customSurvey}
+                    onRequestDeleteSession={requestDeleteSingle}
+                  />
+                </div>
+              )}
 
-        {tab === 'issues' && (
-          <div
-            id="analytics-panel-issues"
-            role="tabpanel"
-            aria-labelledby="analytics-tab-issues"
-          >
-            <IssueSynthesisTab
-              studyId={studyId}
-              allowRetest={study.targetType === 'web'}
-              missions={tables.tasks.map((t) => ({
-                id: t.missionId,
-                orderIndex: t.orderIndex,
-                title: t.title,
-              }))}
-            />
-          </div>
-        )}
+              {tab === 'heatmap' && (
+                <div id="analytics-panel-heatmap" role="tabpanel">
+                  <ErrorBoundary
+                    compact
+                    resetKey={studyId}
+                    fallbackTitle="Gagal merender heatmap klik"
+                  >
+                    <HeatmapCanvas
+                      studyId={studyId}
+                      missions={tables.tasks.map((t) => ({
+                        id: t.missionId,
+                        orderIndex: t.orderIndex,
+                        title: t.title,
+                      }))}
+                    />
+                  </ErrorBoundary>
+                </div>
+              )}
 
-        {tab === 'sus' && (
-          <div
-            id="analytics-panel-sus"
-            role="tabpanel"
-            aria-labelledby="analytics-tab-sus"
-          >
-            <SusReportTables
-              studyId={studyId}
-              profileFields={study.profileFields}
-              profiles={tables.profiles}
-              sus={tables.sus}
-              customSurvey={tables.customSurvey}
-              onRequestDeleteSession={requestDeleteSingle}
-            />
-          </div>
-        )}
+              {tab === 'replay' && (
+                <div id="analytics-panel-replay" role="tabpanel">
+                  <SessionsReplayTab
+                    studyId={studyId}
+                    sessions={sessionsQuery.data?.sessions ?? []}
+                    isLoading={sessionsQuery.isLoading}
+                    isError={sessionsQuery.isError}
+                    onRetry={() => void sessionsQuery.refetch()}
+                    selectedSessionIds={selectedSessionIds}
+                    onChangeSelectedSessionIds={setSelectedSessionIds}
+                    onRequestDelete={setDeleteDialog}
+                    onToggleExclude={(sessionId, excluded) =>
+                      excludeSessionMutation.mutate({ sessionId, excluded })
+                    }
+                  />
+                </div>
+              )}
+            </div>
+          </main>
 
-        {tab === 'heatmap' && (
-          <div
-            id="analytics-panel-heatmap"
-            role="tabpanel"
-            aria-labelledby="analytics-tab-heatmap"
-          >
-            <ErrorBoundary
-              compact
-              resetKey={studyId}
-              fallbackTitle="Gagal merender heatmap klik"
-            >
-              <HeatmapCanvas
-                studyId={studyId}
-                missions={tables.tasks.map((t) => ({
-                  id: t.missionId,
-                  orderIndex: t.orderIndex,
-                  title: t.title,
-                }))}
-              />
-            </ErrorBoundary>
-          </div>
-        )}
+          {/* Sticky Bottom Block Pager (Maze Report 17.png & 18.png) */}
+          <footer className="h-14 border-t border-mz-border bg-mz-surface px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
+            <div className="min-w-0">
+              {prevNavItem && (
+                <button
+                  type="button"
+                  onClick={() => setTab(prevNavItem.tab, prevNavItem.taskIdx)}
+                  className="inline-flex items-center gap-2.5 text-left group cursor-pointer max-w-[240px]"
+                >
+                  <ChevronLeft
+                    className="w-4 h-4 text-mz-muted group-hover:text-mz-ink shrink-0"
+                    aria-hidden="true"
+                  />
+                  <MazeBlockIcon kind={prevNavItem.icon} size="sm" />
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-mz-muted leading-none">
+                      Sebelumnya
+                    </div>
+                    <div className="text-xs font-medium text-mz-ink truncate mt-0.5">
+                      {prevNavItem.title}
+                    </div>
+                  </div>
+                </button>
+              )}
+            </div>
 
-        {tab === 'replay' && (
-          <div
-            id="analytics-panel-replay"
-            role="tabpanel"
-            aria-labelledby="analytics-tab-replay"
-          >
-            <SessionsReplayTab
-              studyId={studyId}
-              sessions={sessionsQuery.data?.sessions ?? []}
-              isLoading={sessionsQuery.isLoading}
-              isError={sessionsQuery.isError}
-              onRetry={() => void sessionsQuery.refetch()}
-              selectedSessionIds={selectedSessionIds}
-              onChangeSelectedSessionIds={setSelectedSessionIds}
-              onRequestDelete={setDeleteDialog}
-              onToggleExclude={(sessionId, excluded) =>
-                excludeSessionMutation.mutate({ sessionId, excluded })
-              }
-            />
-          </div>
-        )}
-      </main>
+            <div className="min-w-0">
+              {nextNavItem && (
+                <button
+                  type="button"
+                  onClick={() => setTab(nextNavItem.tab, nextNavItem.taskIdx)}
+                  className="inline-flex items-center gap-2.5 text-left group cursor-pointer max-w-[240px]"
+                >
+                  <MazeBlockIcon kind={nextNavItem.icon} size="sm" />
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-mz-muted leading-none">
+                      Berikutnya
+                    </div>
+                    <div className="text-xs font-medium text-mz-ink truncate mt-0.5">
+                      {nextNavItem.title}
+                    </div>
+                  </div>
+                  <ChevronRight
+                    className="w-4 h-4 text-mz-muted group-hover:text-mz-ink shrink-0"
+                    aria-hidden="true"
+                  />
+                </button>
+              )}
+            </div>
+          </footer>
+        </div>
+      </div>
 
       <ConfirmDialog
         open={Boolean(deleteDialog)}

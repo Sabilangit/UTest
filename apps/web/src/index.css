@@ -23,29 +23,53 @@
   --color-border-strong: var(--ios-sep-strong);
   --color-ink: var(--ios-ink);
   --color-ink-muted: var(--ios-secondary);
-  --radius-control: 0.375rem;
-  --radius-card: 0.5rem;
+  --color-mz-surface: var(--mz-surface);
+  --color-mz-canvas: var(--mz-canvas);
+  --color-mz-tile: var(--mz-tile);
+  --color-mz-border: var(--mz-border);
+  --color-mz-border-strong: var(--mz-border-strong);
+  --color-mz-accent: var(--mz-accent);
+  --color-mz-accent-hover: var(--mz-accent-hover);
+  --color-mz-accent-soft: var(--mz-accent-soft);
+  --color-mz-accent-border: var(--mz-accent-border);
+  --color-mz-ink: var(--mz-ink);
+  --color-mz-muted: var(--mz-muted);
+  --radius-control: 0.5rem;
+  --radius-card: 0.75rem;
   --radius-dialog: 0.75rem;
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1.35;
 }
 
 :root {
-  --ios-bg: #fafafa;
+  --ios-bg: #f7f8fa;
   --ios-surface: #ffffff;
   --ios-elevated: #ffffff;
-  --ios-fill: #f4f4f5;
-  --ios-fill-secondary: #f4f4f5;
-  --ios-chrome: rgba(255, 255, 255, 0.92);
-  --ios-sep: #e4e4e7;
-  --ios-sep-strong: #d4d4d8;
-  --ios-ink: #18181b;
-  --ios-secondary: #52525b;
+  --ios-fill: #f1f4f8;
+  --ios-fill-secondary: #f4f6fa;
+  --ios-chrome: rgba(255, 255, 255, 0.96);
+  --ios-sep: #e6eaf0;
+  --ios-sep-strong: #cfd7e3;
+  --ios-ink: #111827;
+  --ios-secondary: #64748b;
   --ios-primary: #18181b;
   --ios-primary-hover: #27272a;
   --ios-primary-fg: #ffffff;
-  --ios-shadow-card: 0 1px 2px rgba(24, 24, 27, 0.03);
-  --ios-shadow-sheet: 0 16px 40px rgba(24, 24, 27, 0.12), 0 1px 3px rgba(24, 24, 27, 0.06);
+  --ios-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03);
+  --ios-shadow-sheet: 0 16px 40px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
+
+  /* Maze Studio Design Tokens (Light primary) */
+  --mz-surface: #ffffff;
+  --mz-canvas: #f7f8fa;
+  --mz-tile: #f4f6fa;
+  --mz-border: #e6eaf0;
+  --mz-border-strong: #cfd7e3;
+  --mz-accent: #0068ff;
+  --mz-accent-hover: #0055d4;
+  --mz-accent-soft: #ebf3ff;
+  --mz-accent-border: #bfdbfe;
+  --mz-ink: #111827;
+  --mz-muted: #64748b;
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -64,22 +88,61 @@
 }
 
 .dark {
-  --ios-bg: #09090b;
-  --ios-surface: #111113;
-  --ios-elevated: #18181b;
-  --ios-fill: #18181b;
-  --ios-fill-secondary: #18181b;
-  --ios-chrome: rgba(17, 17, 19, 0.9);
-  --ios-sep: #27272a;
-  --ios-sep-strong: #3f3f46;
-  --ios-ink: #fafafa;
-  --ios-secondary: #a1a1aa;
+  --ios-bg: #0b0d12;
+  --ios-surface: #111318;
+  --ios-elevated: #171a21;
+  --ios-fill: #1a1e27;
+  --ios-fill-secondary: #171a21;
+  --ios-chrome: rgba(17, 19, 24, 0.94);
+  --ios-sep: #242934;
+  --ios-sep-strong: #343b4a;
+  --ios-ink: #f8fafc;
+  --ios-secondary: #94a3b8;
   --ios-primary: #fafafa;
   --ios-primary-hover: #e4e4e7;
   --ios-primary-fg: #09090b;
-  --ios-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --ios-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
   --ios-shadow-sheet: 0 20px 48px rgba(0, 0, 0, 0.55);
+
+  /* Maze Studio Design Tokens (Dark fallback) */
+  --mz-surface: #111318;
+  --mz-canvas: #0b0d12;
+  --mz-tile: #171a21;
+  --mz-border: #242934;
+  --mz-border-strong: #343b4a;
+  --mz-accent: #3b82f6;
+  --mz-accent-hover: #2563eb;
+  --mz-accent-soft: rgba(59, 130, 246, 0.16);
+  --mz-accent-border: rgba(59, 130, 246, 0.42);
+  --mz-ink: #f8fafc;
+  --mz-muted: #94a3b8;
   color-scheme: dark;
+}
+
+/* Maze Studio Scoped Workspace (Edit, Results, Report Toolbar) */
+.mz-workspace {
+  --ios-bg: var(--mz-canvas);
+  --ios-surface: var(--mz-surface);
+  --ios-fill: var(--mz-tile);
+  --ios-fill-secondary: var(--mz-tile);
+  --ios-sep: var(--mz-border);
+  --ios-sep-strong: var(--mz-border-strong);
+  --ios-ink: var(--mz-ink);
+  --ios-secondary: var(--mz-muted);
+  --ios-primary: var(--mz-accent);
+  --ios-primary-hover: var(--mz-accent-hover);
+  --ios-primary-fg: #ffffff;
+}
+
+.mz-dot-grid {
+  background-color: var(--mz-canvas);
+  background-image: radial-gradient(rgba(100, 116, 139, 0.24) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.dark .mz-dot-grid {
+  background-color: var(--mz-canvas);
+  background-image: radial-gradient(rgba(148, 163, 184, 0.18) 1px, transparent 1px);
 }
 
 @layer base {
