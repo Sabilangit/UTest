@@ -308,6 +308,7 @@ export const missionStateSchema = z.object({
   sessionToken: z.string().min(1).max(64),
   missionId: z.string().uuid(),
   status: z.enum(['success', 'give_up']),
+  startedAtMs: z.number().int().positive().optional(),
   durationMs: z.number().int().nonnegative(),
   clickCount: z.number().int().nonnegative(),
   wrongClickCount: z.number().int().nonnegative().optional().default(0),

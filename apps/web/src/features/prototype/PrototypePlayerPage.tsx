@@ -264,6 +264,7 @@ export function PrototypePlayerPage() {
 
   // Telemetry refs
   const missionStartMsRef = useRef<number>(Date.now());
+  const missionEndedMsRef = useRef<number | null>(null);
   const reachedCheckpointsRef = useRef<Map<string, number>>(new Map());
   const checkpointRevisionRef = useRef(0);
   const clickCountRef = useRef(0);
@@ -350,6 +351,7 @@ export function PrototypePlayerPage() {
     }
 
     missionStartMsRef.current = Date.now();
+    missionEndedMsRef.current = null;
     reachedCheckpointsRef.current = new Map();
     checkpointRevisionRef.current = 0;
     setReachedCheckpointCount(0);
@@ -366,6 +368,7 @@ export function PrototypePlayerPage() {
 
   const handleStartTask = () => {
     missionStartMsRef.current = Date.now();
+    missionEndedMsRef.current = null;
     setTaskStarted(true);
     setMobileSheetExpanded(false);
   };
@@ -640,6 +643,8 @@ export function PrototypePlayerPage() {
   const triggerTaskFinish = useCallback(
     (status: 'success' | 'give_up') => {
       if (postModal || successBanner || singlePreviewDone || !activeMission) return;
+      // Freeze exact completion timestamp before the 500ms banner & SEQ (1-7) modal
+      missionEndedMsRef.current = Date.now();
       if (status === 'success') {
         setPinOpen(false);
         setSuccessBanner(true);
@@ -674,8 +679,12 @@ export function PrototypePlayerPage() {
     flushClicks();
     replayFlushRef.current?.();
 
-    const endedAtMs = Math.max(missionStartMsRef.current, Date.now());
-    const durationMs = Math.max(0, endedAtMs - missionStartMsRef.current);
+    const endedAtMs = Math.max(
+      missionStartMsRef.current,
+      missionEndedMsRef.current ?? Date.now(),
+    );
+    const durationMs = taskStarted ? Math.max(0, endedAtMs - missionStartMsRef.current) : 0;
+    const startedAtMs = taskStarted ? missionStartMsRef.current : undefined;
     const tracePayload =
       !config.isPreview &&
       activeMission.configVersion &&
@@ -707,6 +716,7 @@ export function PrototypePlayerPage() {
               sessionToken: config.sessionToken,
               missionId: activeMission.id,
               status,
+              startedAtMs,
               durationMs,
               clickCount: clickCountRef.current,
               wrongClickCount: wrongClickCountRef.current,

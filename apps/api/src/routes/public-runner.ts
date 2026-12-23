@@ -633,7 +633,7 @@ publicRunnerRoutes.post('/sessions/mission-state', async (c) => {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Payload mission-state tidak valid.');
   }
 
-  const { sessionToken, missionId, hintUsedAtMs, usedHint, hintSource, trace, ...fields } = parsed.data;
+  const { sessionToken, missionId, startedAtMs, hintUsedAtMs, usedHint, hintSource, trace, ...fields } = parsed.data;
   return db.transaction(async tx => {
     const locked = await lockSession(tx, sessionToken);
     if (!locked) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
@@ -659,12 +659,20 @@ publicRunnerRoutes.post('/sessions/mission-state', async (c) => {
     }
 
     const now = new Date();
+    const validStartedAt =
+      typeof startedAtMs === 'number' &&
+      Number.isFinite(startedAtMs) &&
+      startedAtMs <= now.getTime() + 5_000 &&
+      startedAtMs >= session.startedAt.getTime() - 60_000
+        ? new Date(startedAtMs)
+        : null;
     const incomingHint = usedHint ? new Date(hintUsedAtMs ?? now.getTime()) : null;
     const keepSavedHint = result.usedHint && (
       !incomingHint || (result.hintUsedAt !== null && result.hintUsedAt <= incomingHint)
     );
     await tx.update(missionResults).set({
       ...fields,
+      ...(validStartedAt ? { startedAt: validStartedAt } : {}),
       endedAt: now,
       usedHint: result.usedHint || usedHint,
       hintSource: keepSavedHint ? result.hintSource : usedHint ? hintSource : 'none',

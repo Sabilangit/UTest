@@ -6,6 +6,7 @@ import {
   type MissionCheckpoint,
 } from '@utest/shared';
 import { MissionTraceReporter } from './modules/mission-trace.js';
+import { computeWallClockDurationMs, restoreMissionTimerState } from './modules/mission-timer.js';
 import { clearPendingMissionResult, readPendingMissionResult, storePendingMissionResult } from './modules/pending-mission-result.js';
 import { BeaconQueue } from './modules/beacon-queue.js';
 import { ClickTracker } from './modules/click-tracker.js';
@@ -27,8 +28,6 @@ import { MissionBarUI } from './ui/mission-bar.js';
 
 interface PersistedMissionState {
   startMs: number;
-  accumulatedMs: number;
-  resumedAtMs: number;
   clickCount: number;
   wrongClickCount: number;
   offPathCount: number;
@@ -216,18 +215,9 @@ async function fetchWithRetry(
     if (raw) {
       try {
         const parsed = JSON.parse(raw) as Partial<PersistedMissionState>;
-        const startMs = typeof parsed.startMs === 'number' ? parsed.startMs : Date.now();
-        const briefingStarted = Boolean(parsed.briefingStarted);
+        const timer = restoreMissionTimerState(parsed, Date.now());
         return {
-          startMs,
-          accumulatedMs: briefingStarted && typeof parsed.accumulatedMs === 'number' ? parsed.accumulatedMs : 0,
-          resumedAtMs: !briefingStarted
-            ? 0
-            : typeof parsed.resumedAtMs === 'number'
-              ? parsed.resumedAtMs
-              : document.visibilityState === 'hidden'
-                ? 0
-                : Date.now(),
+          startMs: timer.startMs,
           clickCount: parsed.clickCount ?? 0,
           wrongClickCount: parsed.wrongClickCount ?? 0,
           offPathCount: parsed.offPathCount ?? 0,
@@ -239,7 +229,7 @@ async function fetchWithRetry(
           completedCheckpoints: Array.isArray(parsed.completedCheckpoints)
             ? parsed.completedCheckpoints
             : [],
-          briefingStarted,
+          briefingStarted: timer.briefingStarted,
         };
       } catch {
         // fallback below
@@ -248,8 +238,6 @@ async function fetchWithRetry(
     const now = Date.now();
     return {
       startMs: now,
-      accumulatedMs: 0,
-      resumedAtMs: 0,
       clickCount: 0,
       wrongClickCount: 0,
       offPathCount: 0,
@@ -309,28 +297,8 @@ async function fetchWithRetry(
     }
   };
 
-  const getActiveDurationMs = (): number => {
-    const liveDelta =
-      mState.briefingStarted && mState.resumedAtMs > 0
-        ? Math.max(0, Date.now() - mState.resumedAtMs)
-        : 0;
-    return Math.max(0, mState.accumulatedMs + liveDelta);
-  };
-
-  const onVisibilityChange = () => {
-    if (!mState.briefingStarted || stateLocked) return;
-    if (document.visibilityState === 'hidden') {
-      if (mState.resumedAtMs > 0) {
-        mState.accumulatedMs += Math.max(0, Date.now() - mState.resumedAtMs);
-        mState.resumedAtMs = 0;
-        saveMissionState();
-      }
-    } else if (mState.resumedAtMs === 0) {
-      mState.resumedAtMs = Date.now();
-      saveMissionState();
-    }
-  };
-  nativeAddListener(document, 'visibilitychange', onVisibilityChange);
+  const getActiveDurationMs = (endedAtMs = Date.now()): number =>
+    computeWallClockDurationMs(mState, endedAtMs);
 
   const getCurrentFullUrl = () =>
     window.location.pathname + window.location.search + window.location.hash;
@@ -714,8 +682,9 @@ async function fetchWithRetry(
     if (stateLocked) return;
     stateLocked = true;
     stopWatchers();
-    const durationMs = getActiveDurationMs();
-    mState.resumedAtMs = 0;
+    const completedAtMs = Date.now();
+    const durationMs = getActiveDurationMs(completedAtMs);
+    const startedAtMs = mState.briefingStarted && mState.startMs > 0 ? mState.startMs : undefined;
     const trace = traceReporter?.complete(status);
 
     const hasPostModal =
@@ -733,6 +702,7 @@ async function fetchWithRetry(
           missionId: activeMission.id,
           trace,
           status,
+          startedAtMs,
           durationMs,
           clickCount: mState.clickCount,
           wrongClickCount: mState.wrongClickCount,
@@ -789,7 +759,6 @@ async function fetchWithRetry(
       if (currentIdx >= config.missions.length) {
         clearRunnerConfigCache();
         clearActiveSessionStorage();
-        nativeRemoveListener(document, 'visibilitychange', onVisibilityChange);
         nativeRemoveListener(window, 'input', onInputOrChange, true);
         nativeRemoveListener(window, 'change', onInputOrChange, true);
         routeWatcher.stop();
@@ -957,8 +926,6 @@ async function fetchWithRetry(
       const now = Date.now();
       mState.briefingStarted = true;
       mState.startMs = now;
-      mState.accumulatedMs = 0;
-      mState.resumedAtMs = document.visibilityState === 'hidden' ? 0 : now;
       saveMissionState();
       activateMissionWatchers();
     },
@@ -1022,7 +989,6 @@ async function fetchWithRetry(
       clearRunnerConfigCache();
       clearActiveSessionStorage();
       clearMissionState(activeMission.id);
-      nativeRemoveListener(document, 'visibilitychange', onVisibilityChange);
       nativeRemoveListener(window, 'input', onInputOrChange, true);
       nativeRemoveListener(window, 'change', onInputOrChange, true);
       routeWatcher.stop();
