@@ -284,6 +284,7 @@ export function TaskReportTables({
                     'Waktu (dtk)',
                     'Klik',
                     'Salah Klik',
+                    'Nyasar',
                     'Rage/Dead',
                     'Petunjuk',
                     'Status',
@@ -294,6 +295,7 @@ export function TaskReportTables({
                     q.durationSec,
                     q.clickCount,
                     q.wrongClickCount,
+                    q.offPathCount,
                     `${q.rageClickCount}/${q.deadClickCount}`,
                     HINT_LABEL[q.hintSource] ?? q.hintSource,
                     q.status,
@@ -372,6 +374,7 @@ export function TaskReportTables({
                     {renderSortIcon('wrongClickCount')}
                   </button>
                 </th>
+                <th className="px-3 py-2.5 font-medium text-right">Nyasar</th>
                 <th className="px-3 py-2.5 font-medium text-right">Rage / Dead</th>
                 <th className="px-3 py-2.5 font-medium">Petunjuk</th>
                 <th className="px-3 py-2.5 font-medium">Status</th>
@@ -385,7 +388,7 @@ export function TaskReportTables({
               {sortedQuant.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={onRequestDeleteSession ? 9 : 8}
+                    colSpan={onRequestDeleteSession ? 10 : 9}
                     className="px-4 py-6 text-center text-ios-secondary"
                   >
                     Belum ada data percobaan pada task ini.
@@ -415,6 +418,15 @@ export function TaskReportTables({
                         }`}
                       >
                         {q.wrongClickCount}
+                      </td>
+                      <td
+                        className={`px-3 py-2.5 text-right ${
+                          q.offPathCount > 0
+                            ? 'text-amber-800 dark:text-amber-300 font-semibold'
+                            : 'text-ios-secondary'
+                        }`}
+                      >
+                        {q.offPathCount}
                       </td>
                       <td className="px-3 py-2.5 text-right text-ios-ink">
                         {q.rageClickCount} / {q.deadClickCount}
@@ -466,6 +478,7 @@ export function TaskReportTables({
                   <td className="px-3 py-2.5 text-right">{task.summary.avgDurationSec.toFixed(2)}</td>
                   <td className="px-3 py-2.5 text-right">{task.summary.avgClicks}</td>
                   <td className="px-3 py-2.5 text-right">{task.summary.wrongClickTotal}</td>
+                  <td className="px-3 py-2.5 text-right">{task.summary.offPathTotal}</td>
                   <td className="px-3 py-2.5 text-right">
                     {task.summary.rageClickTotal} / {task.summary.deadClickTotal}
                   </td>

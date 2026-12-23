@@ -3,12 +3,18 @@ import {
   INVITE_SOURCES,
   buildAutoIssueFlags,
   calculateSusBreakdown,
+  computeUsabilityMetrics,
+  formatMissionObjective,
   generateNarrativeSummary,
   getSusInterpretation,
+  hasAttemptError,
+  normalizeGuardrailConfig,
   type HintSource,
   type MissionResultStatus,
   type NarrativeTaskStat,
   type ProfileFieldDef,
+  type TaskScenarioRow,
+  type UsabilityMetricTaskInput,
   type ViewportBucket,
 } from '@utest/shared';
 import { db, ensureResearchUpgradeSchema } from '../db/index.js';
@@ -142,6 +148,29 @@ export async function getStudyAnalyticsAndTables(
   }));
 
   const narrativeTasks: NarrativeTaskStat[] = [];
+  const metricTaskInputs: UsabilityMetricTaskInput[] = [];
+  const taskScenarios: TaskScenarioRow[] = studyMissions.map((mission) => {
+    const guardrail = normalizeGuardrailConfig(mission.guardrailConfig);
+    const checkpointCount = Array.isArray(guardrail.checkpoints) ? guardrail.checkpoints.length : 0;
+    return {
+      missionId: mission.id,
+      orderIndex: mission.orderIndex,
+      title: mission.title,
+      contextText: mission.contextText ?? '',
+      instruction: mission.instruction ?? '',
+      hintText: mission.hintText ?? '',
+      startUrl: mission.startUrl ?? '/',
+      successType: mission.successType,
+      successValue: mission.successValue ?? '',
+      checkpointCount,
+      objectiveText: formatMissionObjective({
+        startUrl: mission.startUrl ?? '/',
+        successType: mission.successType,
+        successValue: mission.successValue ?? '',
+        checkpointCount,
+      }),
+    };
+  });
   const taskTables = studyMissions.map((mission) => {
     const rows = allResults
       .filter((r) => r.missionId === mission.id)
@@ -165,6 +194,7 @@ export async function getStudyAnalyticsAndTables(
     let rageClickTotal = 0;
     let deadClickTotal = 0;
     let hintUsedCount = 0;
+    let errorAttemptCount = 0;
 
     const quantitative = rows.map((r) => {
       const sess = sessionMap.get(r.sessionId);
@@ -190,6 +220,17 @@ export async function getStudyAnalyticsAndTables(
 
       if (r.wrongClickCount > 0 || r.offPathCount > 0) wrongOrOffPathCount += 1;
       if (r.rageClickCount > 0 || r.deadClickCount >= 2) rageOrDeadCount += 1;
+      if (
+        hasAttemptError({
+          status: r.status as MissionResultStatus,
+          wrongClickCount: r.wrongClickCount,
+          offPathCount: r.offPathCount,
+          rageClickCount: r.rageClickCount,
+          deadClickCount: r.deadClickCount,
+        })
+      ) {
+        errorAttemptCount += 1;
+      }
 
       return {
         resultId: r.id,
@@ -287,6 +328,22 @@ export async function getStudyAnalyticsAndTables(
       rageClickTotal,
       deadClickTotal,
       hintUsedCount,
+    });
+
+    metricTaskInputs.push({
+      orderIndex: mission.orderIndex,
+      title: mission.title,
+      totalAttempts: rows.length,
+      unassistedSuccessCount,
+      assistedSuccessCount,
+      giveUpCount,
+      dropOffCount,
+      avgDurationSec,
+      errorAttemptCount,
+      wrongClickTotal,
+      offPathTotal,
+      rageClickTotal,
+      deadClickTotal,
     });
 
     return {
@@ -452,11 +509,14 @@ export async function getStudyAnalyticsAndTables(
     missionResults: isUnfiltered ? allResults : undefined,
   });
 
+  const usabilityMetrics = computeUsabilityMetrics(metricTaskInputs);
+
   return {
     study: {
       id: study.id,
       shortCode: study.shortCode,
       title: study.title,
+      description: study.description ?? '',
       baseUrl: study.baseUrl,
       targetType: study.targetType,
       status: study.status,
@@ -475,6 +535,7 @@ export async function getStudyAnalyticsAndTables(
       avgSusScore,
       susInterpretation,
       narrativeSummary,
+      usabilityMetrics,
       filterOptions,
       funnel: narrativeTasks.map((t) => ({
         orderIndex: t.orderIndex,
@@ -490,6 +551,8 @@ export async function getStudyAnalyticsAndTables(
       narrativeSummary,
       filterOptions,
       profiles,
+      taskScenarios,
+      usabilityMetrics,
       tasks: taskTables,
       sus: {
         rawTable,

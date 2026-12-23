@@ -22,6 +22,8 @@ exportRoutes.get('/:studyId/export.csv', async (c) => {
   const type = (c.req.query('type') || 'all') as
     | 'all'
     | 'profiles'
+    | 'scenarios'
+    | 'metrics'
     | 'quantitative'
     | 'qualitative'
     | 'sus_raw'

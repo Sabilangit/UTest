@@ -40,12 +40,97 @@ export async function buildXlsxExport(data: ReportBundle): Promise<Buffer> {
   summarySheet.addRow(['Selesai Penuh', data.analytics.completedCount]);
   summarySheet.addRow(['Completion Rate (%)', data.analytics.overallCompletionRate]);
   summarySheet.addRow(['Rata-rata SUS', data.analytics.avgSusScore ?? '—']);
+  summarySheet.addRow([
+    'Interpretasi SUS',
+    data.analytics.susInterpretation
+      ? `${data.analytics.susInterpretation.acceptability} (Grade ${data.analytics.susInterpretation.grade} — ${data.analytics.susInterpretation.adjective})`
+      : '—',
+  ]);
+  summarySheet.addRow(['Learnability (%)', data.tables.usabilityMetrics.learnabilityPct]);
+  summarySheet.addRow(['Efficiency (dtk)', data.tables.usabilityMetrics.efficiencyAvgSec]);
+  summarySheet.addRow(['Error Rate (%)', data.tables.usabilityMetrics.errorRatePct]);
   summarySheet.addRow([]);
   summarySheet.addRow(['Ringkasan Narasi Otomatis']);
   const narRow = summarySheet.addRow([data.tables.narrativeSummary]);
   narRow.alignment = { wrapText: true, vertical: 'top' };
   summarySheet.getColumn(1).width = 24;
   summarySheet.getColumn(2).width = 68;
+
+  // 1b. Skenario Task
+  const scenarioSheet = wb.addWorksheet('Skenario Task');
+  const scenarioHeader = scenarioSheet.addRow([
+    'No',
+    'Judul Task',
+    'Konteks Awal',
+    'Instruksi Tugas',
+    'URL Mulai',
+    'Kondisi Sukses',
+    'Tujuan Pengujian',
+  ]);
+  styleHeaderRow(scenarioHeader);
+  for (const sc of data.tables.taskScenarios) {
+    scenarioSheet.addRow([
+      `Task ${sc.orderIndex}`,
+      sc.title,
+      sc.contextText,
+      sc.instruction,
+      sc.startUrl,
+      sc.successValue ? `${sc.successType}: ${sc.successValue}` : sc.successType,
+      sc.objectiveText,
+    ]);
+  }
+  autoFitColumns(scenarioSheet);
+
+  // 1c. Metrik Usability
+  const metricSheet = wb.addWorksheet('Metrik Usability');
+  const metricHeader = metricSheet.addRow(['Metrik Usability', 'Hasil Data', 'Rincian']);
+  styleHeaderRow(metricHeader);
+  const m = data.tables.usabilityMetrics;
+  metricSheet.addRow([
+    'Learnability',
+    `${m.learnabilityPct}%`,
+    `${m.totalSuccesses} / ${m.totalOpportunities} percobaan berhasil`,
+  ]);
+  metricSheet.addRow([
+    'Efficiency',
+    `${m.efficiencyAvgSec} detik`,
+    `Rata-rata waktu dari ${m.attemptedTaskCount} task`,
+  ]);
+  metricSheet.addRow([
+    'Error Rate',
+    `${m.errorRatePct}%`,
+    `${m.totalErrorAttempts} / ${m.totalOpportunities} percobaan gagal atau error interaksi`,
+  ]);
+  metricSheet.addRow([
+    'Satisfaction (SUS)',
+    data.analytics.avgSusScore ?? '—',
+    data.analytics.susInterpretation
+      ? `${data.analytics.susInterpretation.acceptability} (Grade ${data.analytics.susInterpretation.grade} — ${data.analytics.susInterpretation.adjective})`
+      : 'Belum tersedia',
+  ]);
+  metricSheet.addRow([]);
+  const taskMetricHeader = metricSheet.addRow([
+    'Task',
+    'Percobaan',
+    'Berhasil',
+    'Success Rate (%)',
+    'Rata-rata Waktu (dtk)',
+    'Percobaan Error',
+    'Error Rate (%)',
+  ]);
+  styleHeaderRow(taskMetricHeader);
+  for (const tm of m.perTask) {
+    metricSheet.addRow([
+      `Task ${tm.orderIndex} — ${tm.title}`,
+      tm.totalAttempts,
+      tm.successCount,
+      tm.successRatePct,
+      tm.avgDurationSec,
+      tm.errorAttemptCount,
+      tm.errorRatePct,
+    ]);
+  }
+  autoFitColumns(metricSheet);
 
   // 2. Profil Responden
   const profSheet = wb.addWorksheet('Profil Responden');

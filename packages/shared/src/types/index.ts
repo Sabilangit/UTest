@@ -375,3 +375,72 @@ export interface SegmentQuota {
   fieldId: string;
   limits: Record<string, number>;
 }
+
+export interface TaskScenarioRow {
+  missionId: string;
+  orderIndex: number;
+  title: string;
+  contextText: string;
+  instruction: string;
+  hintText: string;
+  startUrl: string;
+  successType: MissionSuccessType;
+  successValue: string;
+  checkpointCount: number;
+  objectiveText: string;
+}
+
+export interface UsabilityMetricTaskInput {
+  orderIndex: number;
+  title: string;
+  totalAttempts: number;
+  unassistedSuccessCount: number;
+  assistedSuccessCount: number;
+  giveUpCount: number;
+  dropOffCount: number;
+  avgDurationSec: number;
+  errorAttemptCount: number;
+  wrongClickTotal: number;
+  offPathTotal: number;
+  rageClickTotal: number;
+  deadClickTotal: number;
+}
+
+export interface UsabilityMetricTaskRow {
+  orderIndex: number;
+  title: string;
+  totalAttempts: number;
+  successCount: number;
+  unassistedSuccessCount: number;
+  assistedSuccessCount: number;
+  successRatePct: number;
+  avgDurationSec: number;
+  errorAttemptCount: number;
+  errorRatePct: number;
+  failureCount: number;
+  wrongClickTotal: number;
+  offPathTotal: number;
+  rageClickTotal: number;
+  deadClickTotal: number;
+}
+
+export interface UsabilityMetricsSummary {
+  taskCount: number;
+  totalOpportunities: number;
+  totalSuccesses: number;
+  totalUnassistedSuccesses: number;
+  totalAssistedSuccesses: number;
+  learnabilityPct: number;
+  unassistedLearnabilityPct: number;
+  efficiencyAvgSec: number;
+  efficiencySumOfTaskAvgsSec: number;
+  attemptedTaskCount: number;
+  totalErrorAttempts: number;
+  errorRatePct: number;
+  totalFailures: number;
+  totalWrongClicks: number;
+  totalOffPath: number;
+  totalRageClicks: number;
+  totalDeadClicks: number;
+  perTask: UsabilityMetricTaskRow[];
+}

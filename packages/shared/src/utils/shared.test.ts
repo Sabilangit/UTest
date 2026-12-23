@@ -4,6 +4,13 @@ import {
   calculateSusBreakdown,
   computeSusItemDiagnostics,
   getSusInterpretation,
+  computeUsabilityMetrics,
+  formatMissionObjective,
+  hasAttemptError,
+  buildAcademicDefaultSections,
+  SUS_ACCEPTABILITY_RANGES,
+  SUS_GRADE_RANGES,
+  SUS_LIKERT_SCALE,
   buildAutoIssueFlags,
   generateNarrativeSummary,
   normalizeUrl,
@@ -402,5 +409,110 @@ describe('Research & UX Upgrade Schemas & Severity Helpers', () => {
       newIssueSeverity: 3,
     });
     assert.equal(note.success, true);
+  });
+});
+
+describe('Academic Usability Metrics & SUS Reference Ranges', () => {
+  it('computes learnability, efficiency, and error rate deterministically', () => {
+    const metrics = computeUsabilityMetrics([
+      {
+        orderIndex: 1,
+        title: 'Onboarding',
+        totalAttempts: 10,
+        unassistedSuccessCount: 9,
+        assistedSuccessCount: 1,
+        giveUpCount: 0,
+        dropOffCount: 0,
+        avgDurationSec: 20,
+        errorAttemptCount: 1,
+        wrongClickTotal: 1,
+        offPathTotal: 0,
+        rageClickTotal: 0,
+        deadClickTotal: 0,
+      },
+      {
+        orderIndex: 2,
+        title: 'Checkout',
+        totalAttempts: 10,
+        unassistedSuccessCount: 6,
+        assistedSuccessCount: 2,
+        giveUpCount: 1,
+        dropOffCount: 1,
+        avgDurationSec: 40,
+        errorAttemptCount: 3,
+        wrongClickTotal: 2,
+        offPathTotal: 1,
+        rageClickTotal: 1,
+        deadClickTotal: 2,
+      },
+    ]);
+
+    assert.equal(metrics.totalOpportunities, 20);
+    assert.equal(metrics.totalSuccesses, 18);
+    assert.equal(metrics.learnabilityPct, 90);
+    assert.equal(metrics.unassistedLearnabilityPct, 75);
+    assert.equal(metrics.efficiencyAvgSec, 30);
+    assert.equal(metrics.totalErrorAttempts, 4);
+    assert.equal(metrics.errorRatePct, 20);
+  });
+
+  it('flags attempt errors consistently and generates task objective & academic sections', () => {
+    assert.equal(
+      hasAttemptError({
+        status: 'success',
+        wrongClickCount: 0,
+        offPathCount: 0,
+        rageClickCount: 0,
+        deadClickCount: 1,
+      }),
+      false,
+    );
+    assert.equal(
+      hasAttemptError({
+        status: 'success',
+        wrongClickCount: 1,
+        offPathCount: 0,
+        rageClickCount: 0,
+        deadClickCount: 0,
+      }),
+      true,
+    );
+    assert.equal(
+      hasAttemptError({
+        status: 'give_up',
+        wrongClickCount: 0,
+        offPathCount: 0,
+        rageClickCount: 0,
+        deadClickCount: 0,
+      }),
+      true,
+    );
+
+    const objective = formatMissionObjective({
+      startUrl: '/login',
+      successType: 'url_contains',
+      successValue: '/dashboard',
+      checkpointCount: 2,
+    });
+    assert.match(objective, /\/login/);
+    assert.match(objective, /\/dashboard/);
+    assert.match(objective, /2 checkpoint wajib/);
+
+    assert.equal(SUS_LIKERT_SCALE.length, 5);
+    assert.equal(SUS_ACCEPTABILITY_RANGES[1].max, 70);
+    assert.equal(SUS_GRADE_RANGES[0].grade, 'A');
+
+    const sections = buildAcademicDefaultSections({
+      studyTitle: 'Demo App',
+      taskCount: 2,
+      participantCount: 10,
+      avgSusScore: 71.8,
+      issueCount: 1,
+      topIssueTitle: 'Tombol tersembunyi',
+    });
+    assert.match(sections.background, /Demo App/);
+    assert.match(sections.conclusion, /71,8/);
+    assert.match(sections.conclusion, /Acceptable/);
+    assert.match(sections.conclusion, /Tombol tersembunyi/);
   });
 });

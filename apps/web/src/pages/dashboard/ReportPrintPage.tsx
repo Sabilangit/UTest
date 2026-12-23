@@ -1,68 +1,93 @@
-import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useEffect, useState, type ChangeEvent } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Printer } from 'lucide-react';
 import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FileText,
+  Loader2,
+  Printer,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
+import {
+  SUS_GRADE_RANGES,
+  SUS_LIKERT_SCALE,
+  SUS_QUESTIONS_ID,
   computeSusItemDiagnostics,
+  computeUsabilityMetrics,
+  formatMissionObjective,
   getNielsenSeverityMeta,
-  type ProfileFieldDef,
-  type StudyIssueDto,
+  type TaskScenarioRow,
+  type UsabilityMetricsSummary,
 } from '@utest/shared';
 import { apiFetch, type AuthUser } from '../../api/client.js';
+import { AcademicReportPreview } from '../../components/AcademicReportPreview.js';
 import { formatOffset } from '../../components/ReplayViewer.js';
 import { formatMissionStatusText } from '../../components/StatusBadge.js';
-import type { CustomSurveySummary, SusAndProfileProps } from '../../components/SusReportTables.js';
-import type { TaskTableData } from '../../components/TaskReportTables.js';
-import { ErrorState, buttonClasses } from '../../components/ui/index.js';
+import { SusRatingRuler } from '../../components/SusRatingRuler.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
+import { useToast } from '../../components/ToastProvider.js';
+import { Button, ErrorState, Input, Textarea, buttonClasses } from '../../components/ui/index.js';
+import {
+  generateAcademicReportPdf,
+  triggerPdfDownload,
+  type AcademicPdfSections,
+} from '../../utils/academicPdf.js';
+import {
+  HINT_LABEL,
+  createDefaultAcademicMeta,
+  fmtDec,
+  loadAcademicMeta,
+  saveAcademicMeta,
+  type AcademicReportMeta,
+  type PrintAnalyticsData,
+  type PrintReportData,
+} from '../../utils/academicReportMeta.js';
 
-interface PrintReportData {
-  study: {
-    id: string;
-    title: string;
-    baseUrl: string;
-    targetType?: 'web' | 'prototype';
-    profileFields: ProfileFieldDef[];
-  };
-  narrativeSummary: string;
-  profiles: SusAndProfileProps['profiles'];
-  tasks: TaskTableData[];
-  sus: SusAndProfileProps['sus'];
-  customSurvey?: CustomSurveySummary[];
-  issues?: StudyIssueDto[];
-}
-
-interface PrintAnalyticsData {
-  analytics: {
-    totalSessions: number;
-    completedCount: number;
-    overallCompletionRate: number;
-    avgTaskDurationSec: number;
-    funnel: {
-      orderIndex: number;
-      title: string;
-      totalAttempts: number;
-      unassistedSuccess: number;
-      assistedSuccess: number;
-      giveUp: number;
-      dropOff: number;
-    }[];
-  };
+function susTintSummary(score: number): string {
+  if (score > 70) return 'bg-emerald-50 text-emerald-800';
+  if (score >= 50) return 'bg-amber-50 text-amber-800';
+  return 'bg-rose-50 text-rose-800';
 }
 
 export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
   const { id: studyId = '' } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { toast } = useToast();
 
-  const [sections, setSections] = useState({
+  const format: 'academic' | 'summary' =
+    searchParams.get('format') === 'summary' ? 'summary' : 'academic';
+
+  const setFormat = (next: 'academic' | 'summary') => {
+    setSearchParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        p.set('format', next);
+        return p;
+      },
+      { replace: true },
+    );
+  };
+
+  const [sections, setSections] = useState<AcademicPdfSections & { funnel: boolean }>({
     narrative: true,
+    scenarios: true,
     funnel: true,
     quantitative: true,
     qualitative: true,
     issues: true,
     sus: true,
+    susDiagnostics: true,
     customSurvey: true,
     profiles: true,
   });
+  const [metaOpen, setMetaOpen] = useState(false);
+  const [meta, setMeta] = useState<AcademicReportMeta>(() => createDefaultAcademicMeta(''));
+  const [metaInitializedFor, setMetaInitializedFor] = useState('');
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['report-tables', studyId],
@@ -75,6 +100,19 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     queryFn: () => apiFetch<PrintAnalyticsData>(`/api/studies/${studyId}/analytics`),
     enabled: Boolean(studyId),
   });
+
+  useEffect(() => {
+    if (data?.study.id && metaInitializedFor !== data.study.id) {
+      setMeta(loadAcademicMeta(data.study.id, data.study.title));
+      setMetaInitializedFor(data.study.id);
+    }
+  }, [data?.study.id, data?.study.title, metaInitializedFor]);
+
+  useEffect(() => {
+    if (metaInitializedFor && metaInitializedFor === studyId) {
+      saveAcademicMeta(studyId, meta);
+    }
+  }, [meta, metaInitializedFor, studyId]);
 
   if (isError) {
     return (
@@ -98,11 +136,70 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
   }
 
   const analytics = analyticsQuery.data?.analytics;
+
+  const usabilityMetrics: UsabilityMetricsSummary =
+    data.usabilityMetrics ??
+    analytics?.usabilityMetrics ??
+    computeUsabilityMetrics(
+      data.tasks.map((t) => ({
+        orderIndex: t.orderIndex,
+        title: t.title,
+        totalAttempts: t.quantitative.length,
+        unassistedSuccessCount: t.issueSummary.unassistedSuccessCount,
+        assistedSuccessCount: t.quantitative.filter((q) => q.status === 'success' && q.usedHint)
+          .length,
+        giveUpCount: t.quantitative.filter((q) => q.status === 'give_up').length,
+        dropOffCount: t.quantitative.filter((q) => q.status === 'drop_off').length,
+        avgDurationSec: t.summary.avgDurationSec,
+        errorAttemptCount: t.quantitative.filter(
+          (q) =>
+            q.status === 'give_up' ||
+            q.status === 'drop_off' ||
+            q.wrongClickCount > 0 ||
+            q.offPathCount > 0 ||
+            q.rageClickCount > 0 ||
+            q.deadClickCount >= 2,
+        ).length,
+        wrongClickTotal: t.summary.wrongClickTotal,
+        offPathTotal: t.summary.offPathTotal,
+        rageClickTotal: t.summary.rageClickTotal,
+        deadClickTotal: t.summary.deadClickTotal,
+      })),
+    );
+
+  const scenarios: TaskScenarioRow[] = (
+    data.taskScenarios && data.taskScenarios.length > 0
+      ? data.taskScenarios
+      : data.tasks.map((t) => ({
+          missionId: t.missionId,
+          orderIndex: t.orderIndex,
+          title: t.title,
+          contextText: '',
+          instruction: '-',
+          hintText: '',
+          startUrl: '/',
+          successType: 'manual' as const,
+          successValue: '',
+          checkpointCount: 0,
+          objectiveText: formatMissionObjective({
+            startUrl: '/',
+            successType: 'manual',
+            successValue: '',
+          }),
+        }))
+  ).map((sc) => ({
+    ...sc,
+    objectiveText: meta.taskObjectives[sc.missionId]?.trim() || sc.objectiveText,
+  }));
+
   const susDiagnostics = computeSusItemDiagnostics(
     data.sus.calculationTable.map((c) => c.convertedScores),
   );
-  const clampedSus =
-    data.sus.avgSusScore !== null ? Math.max(0, Math.min(100, data.sus.avgSusScore)) : null;
+  const avgRawPerQ = Array.from({ length: 10 }, (_, idx) => {
+    if (data.sus.rawTable.length === 0) return '0,0';
+    const sum = data.sus.rawTable.reduce((acc, r) => acc + (r.answers[idx] ?? 0), 0);
+    return fmtDec(sum / data.sus.rawTable.length, 1);
+  });
   const customSurvey = data.customSurvey ?? [];
   const printDate = new Date().toLocaleDateString('id-ID', {
     day: 'numeric',
@@ -114,512 +211,1092 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     setSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const handleLogoUpload = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toast('Pilih file gambar PNG atau JPG', 'error');
+      return;
+    }
+    if (file.size > 1_000_000) {
+      toast('Ukuran logo maksimal 1 MB', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setMeta((prev) => ({ ...prev, logoDataUrl: reader.result as string }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleDownloadPdf = async () => {
+    setDownloadingPdf(true);
+    try {
+      const blob = await generateAcademicReportPdf({
+        data,
+        analytics,
+        meta,
+        sections,
+      });
+      const slug = data.study.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 48);
+      triggerPdfDownload(blob, `laporan-evaluasi-${slug || 'utest'}.pdf`);
+      toast('File PDF akademik berhasil diunduh');
+    } catch {
+      toast('Gagal membuat file PDF', 'error');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const actionButtons = (
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        onClick={() => window.print()}
+        className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+      >
+        <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+        Cetak / Simpan PDF
+      </button>
+      <Button
+        variant="primary"
+        size="sm"
+        loading={downloadingPdf}
+        disabled={downloadingPdf}
+        onClick={() => void handleDownloadPdf()}
+      >
+        {!downloadingPdf && <Download className="w-3.5 h-3.5" aria-hidden="true" />}
+        {downloadingPdf ? 'Menyiapkan PDF...' : 'Unduh PDF (.pdf)'}
+      </Button>
+    </div>
+  );
+
   return (
-    <div className="min-h-dvh bg-ios-bg print:bg-white">
-      {/* Non-print Toolbar */}
+    <div className="min-h-dvh bg-ios-bg print:bg-white pb-12 print:pb-0">
+      {/* Non-print Sticky Toolbar */}
       <div className="print:hidden ios-chrome-bar px-4 py-3 sticky top-0 z-20">
-        <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              to={`/studies/${studyId}/analytics`}
-              className={buttonClasses({ variant: 'secondary', size: 'sm' })}
-            >
-              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-              Kembali
-            </Link>
-            <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-ios-secondary">
-              {(
-                [
-                  { key: 'narrative', label: 'Narasi' },
-                  { key: 'funnel', label: 'Funnel' },
-                  { key: 'quantitative', label: 'Kuantitatif' },
-                  { key: 'qualitative', label: 'Kualitatif' },
-                  { key: 'issues', label: 'Sintesis Isu' },
-                  { key: 'sus', label: 'SUS' },
-                  { key: 'customSurvey', label: 'Survei' },
-                  { key: 'profiles', label: 'Profil' },
-                ] as const
-              ).map((item) => (
-                <label key={item.key} className="inline-flex items-center gap-1 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={sections[item.key]}
-                    onChange={() => toggleSection(item.key)}
-                  />
-                  {item.label}
-                </label>
-              ))}
+        <div className="max-w-5xl mx-auto space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to={`/studies/${studyId}/analytics`}
+                className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+              >
+                <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                Kembali
+              </Link>
+
+              <div
+                role="group"
+                aria-label="Format laporan"
+                className="inline-flex rounded-lg border border-ios-sep bg-ios-fill-secondary p-0.5 text-xs"
+              >
+                <button
+                  type="button"
+                  aria-pressed={format === 'academic'}
+                  onClick={() => setFormat('academic')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium cursor-pointer ${
+                    format === 'academic'
+                      ? 'bg-ios-primary text-ios-primary-fg'
+                      : 'text-ios-secondary hover:text-ios-ink'
+                  }`}
+                >
+                  <FileText className="w-3 h-3" aria-hidden="true" />
+                  Akademik
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={format === 'summary'}
+                  onClick={() => setFormat('summary')}
+                  className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
+                    format === 'summary'
+                      ? 'bg-ios-primary text-ios-primary-fg'
+                      : 'text-ios-secondary hover:text-ios-ink'
+                  }`}
+                >
+                  Ringkas
+                </button>
+              </div>
+
+              {format === 'academic' && (
+                <button
+                  type="button"
+                  aria-expanded={metaOpen}
+                  onClick={() => setMetaOpen((v) => !v)}
+                  className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+                >
+                  Sampul & Bab
+                  {metaOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <ThemeToggleButton />
+              {actionButtons}
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <ThemeToggleButton />
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className={buttonClasses({ variant: 'primary', size: 'sm' })}
-            >
-              <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-              Cetak / Simpan PDF
-            </button>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-ios-secondary">
+            {(
+              [
+                { key: 'narrative', label: 'Narasi' },
+                { key: 'scenarios', label: 'Skenario' },
+                ...(format === 'summary' ? [{ key: 'funnel' as const, label: 'Funnel' }] : []),
+                { key: 'quantitative', label: 'Kuantitatif' },
+                { key: 'qualitative', label: 'Kualitatif' },
+                { key: 'issues', label: 'Temuan Isu' },
+                { key: 'sus', label: 'SUS Lengkap' },
+                { key: 'susDiagnostics', label: 'Diagnostik Q1–Q10' },
+                { key: 'customSurvey', label: 'Survei' },
+                { key: 'profiles', label: 'Profil' },
+              ] as const
+            ).map((item) => (
+              <label key={item.key} className="inline-flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sections[item.key]}
+                  onChange={() => toggleSection(item.key)}
+                />
+                {item.label}
+              </label>
+            ))}
           </div>
+
+          {format === 'academic' && metaOpen && (
+            <div className="bg-ios-surface border border-ios-sep rounded-xl p-4 space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-ios-ink">Pengaturan Sampul & Bab Akademik</span>
+                <button
+                  type="button"
+                  onClick={() => setMeta(createDefaultAcademicMeta(data.study.title))}
+                  className="inline-flex items-center gap-1 text-[11px] text-ios-secondary hover:text-ios-ink cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                  Reset Default
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="font-medium text-ios-ink block">Judul Sampul</label>
+                  <Textarea
+                    rows={2}
+                    value={meta.reportTitle}
+                    onChange={(e) => setMeta({ ...meta, reportTitle: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-medium text-ios-ink block">
+                    Instansi (1 baris per tingkat)
+                  </label>
+                  <Textarea
+                    rows={2}
+                    value={meta.institutionLines}
+                    placeholder={'PROGRAM STUDI ...\nFAKULTAS ...\nUNIVERSITAS ...'}
+                    onChange={(e) => setMeta({ ...meta, institutionLines: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-medium text-ios-ink block">Nama Kelompok / Tim</label>
+                  <Input
+                    value={meta.groupName}
+                    placeholder="Contoh: Kelompok 4"
+                    onChange={(e) => setMeta({ ...meta, groupName: e.target.value })}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <label className="font-medium text-ios-ink block">Label Pembimbing</label>
+                    <Input
+                      value={meta.supervisorLabel}
+                      onChange={(e) => setMeta({ ...meta, supervisorLabel: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="font-medium text-ios-ink block">Nama Pembimbing</label>
+                    <Input
+                      value={meta.supervisorName}
+                      placeholder="Opsional"
+                      onChange={(e) => setMeta({ ...meta, supervisorName: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <label className="font-medium text-ios-ink block">
+                    Daftar Penyusun (Nama | NIM)
+                  </label>
+                  <Textarea
+                    rows={3}
+                    value={meta.authorsText}
+                    placeholder={'Aditya Febrian | 240104040129\nSalsabila Azkia | 240104040133'}
+                    onChange={(e) => setMeta({ ...meta, authorsText: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="font-medium text-ios-ink block">Logo Sampul (Opsional)</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={handleLogoUpload}
+                      className="text-[11px] file:mr-2 file:py-1 file:px-2.5 file:rounded-md file:border file:border-ios-sep file:bg-ios-fill-secondary file:text-ios-ink cursor-pointer"
+                    />
+                    {meta.logoDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setMeta({ ...meta, logoDataUrl: '' })}
+                        className="inline-flex items-center gap-1 text-rose-700 hover:underline cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" aria-hidden="true" />
+                        Hapus
+                      </button>
+                    )}
+                  </div>
+                  <div className="space-y-1">
+                    <label className="font-medium text-ios-ink block">Tanggal Laporan</label>
+                    <Input
+                      value={meta.reportDate}
+                      onChange={(e) => setMeta({ ...meta, reportDate: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                <div className="space-y-1">
+                  <label className="font-medium text-ios-ink block">
+                    Latar Belakang (kosong = otomatis)
+                  </label>
+                  <Textarea
+                    rows={2}
+                    value={meta.backgroundText}
+                    placeholder="Otomatis dari data studi..."
+                    onChange={(e) => setMeta({ ...meta, backgroundText: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-medium text-ios-ink block">
+                    Pendahuluan (kosong = otomatis)
+                  </label>
+                  <Textarea
+                    rows={2}
+                    value={meta.introductionText}
+                    placeholder="Otomatis dari data studi..."
+                    onChange={(e) => setMeta({ ...meta, introductionText: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-medium text-ios-ink block">
+                    Penutup (kosong = otomatis)
+                  </label>
+                  <Textarea
+                    rows={2}
+                    value={meta.conclusionText}
+                    placeholder="Otomatis dari metrik aktual..."
+                    onChange={(e) => setMeta({ ...meta, conclusionText: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              {scenarios.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="font-medium text-ios-ink">
+                    Tujuan Pengujian Utama per Task (kosong = otomatis)
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {scenarios.map((sc) => (
+                      <div key={sc.missionId} className="space-y-0.5">
+                        <label className="text-[11px] text-ios-secondary">
+                          Task {sc.orderIndex}: {sc.title}
+                        </label>
+                        <Input
+                          controlSize="sm"
+                          value={meta.taskObjectives[sc.missionId] ?? ''}
+                          placeholder={sc.objectiveText}
+                          onChange={(e) =>
+                            setMeta({
+                              ...meta,
+                              taskObjectives: {
+                                ...meta.taskObjectives,
+                                [sc.missionId]: e.target.value,
+                              },
+                            })
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Printable Report Document (locked to crisp white paper + dark ink) */}
-      <article
-        id="main-content"
-        className="utest-print-paper max-w-4xl mx-auto bg-white text-zinc-900 my-6 print:my-0 p-8 print:p-0 space-y-8 border border-zinc-200 rounded-2xl print:rounded-none print:border-none shadow-sm print:shadow-none"
-        style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
-      >
-        <header className="border-b border-zinc-200 pb-4 space-y-3">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <div className="text-xs text-zinc-500 uppercase tracking-wider">
-                Laporan Evaluasi Usability: UTest ({data.study.targetType === 'prototype' ? 'Prototype Figma' : 'Website Live'})
-              </div>
-              <h1 className="text-2xl font-semibold text-zinc-900 mt-1">{data.study.title}</h1>
-              {data.study.targetType !== 'prototype' && (
-                <div className="text-xs font-mono text-zinc-500 mt-1">{data.study.baseUrl}</div>
-              )}
-            </div>
-            <div className="text-xs text-zinc-500 tabular-nums">Dicetak: {printDate}</div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-            <div className="border border-zinc-200 rounded-md px-3 py-2">
-              <div className="text-[11px] text-zinc-500">Responden</div>
-              <div className="text-base font-semibold text-zinc-900 tabular-nums">
-                {analytics ? `${analytics.completedCount}/${analytics.totalSessions}` : data.profiles.length}
-              </div>
-            </div>
-            <div className="border border-zinc-200 rounded-md px-3 py-2">
-              <div className="text-[11px] text-zinc-500">Completion Rate</div>
-              <div className="text-base font-semibold text-zinc-900 tabular-nums">
-                {analytics ? `${analytics.overallCompletionRate}%` : '-'}
-              </div>
-            </div>
-            <div className="border border-zinc-200 rounded-md px-3 py-2">
-              <div className="text-[11px] text-zinc-500">Rata-rata Durasi</div>
-              <div className="text-base font-semibold text-zinc-900 tabular-nums">
-                {analytics ? `${analytics.avgTaskDurationSec} dtk` : '-'}
-              </div>
-            </div>
-            <div className="border border-zinc-200 rounded-md px-3 py-2">
-              <div className="text-[11px] text-zinc-500">Rata-rata SUS</div>
-              <div className="text-base font-semibold text-zinc-900 tabular-nums">
-                {data.sus.avgSusScore !== null ? data.sus.avgSusScore.toFixed(1) : '-'}
-              </div>
-            </div>
-          </div>
-        </header>
-
-        {sections.narrative && (
-          <section className="space-y-2 break-inside-avoid">
-            <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
-              Ringkasan Narasi
-            </h2>
-            <p className="text-sm text-zinc-700 leading-relaxed whitespace-pre-line">
-              {data.narrativeSummary}
-            </p>
-          </section>
-        )}
-
-        {sections.funnel && analytics && analytics.funnel.length > 0 && (
-          <section className="space-y-3 break-inside-avoid">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
-                Funnel Keberhasilan per Task
-              </h2>
-              <div className="flex items-center gap-3 text-[11px] text-zinc-600">
-                <span className="inline-flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-emerald-600" /> Sukses Murni
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-amber-400" /> Sukses + Petunjuk
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" /> Gagal / Drop-off
-                </span>
-              </div>
-            </div>
-            <div className="space-y-2.5">
-              {analytics.funnel.map((f) => {
-                const tot = Math.max(1, f.totalAttempts);
-                const uPct = f.totalAttempts > 0 ? Math.round((f.unassistedSuccess / tot) * 100) : 0;
-                const aPct = f.totalAttempts > 0 ? Math.round((f.assistedSuccess / tot) * 100) : 0;
-                const failCount = f.giveUp + f.dropOff;
-                const failPct = f.totalAttempts > 0 ? Math.max(0, 100 - uPct - aPct) : 0;
-                return (
-                  <div key={f.orderIndex} className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-zinc-800">
-                        Task {f.orderIndex}: {f.title}
-                      </span>
-                      <span className="text-[11px] text-zinc-600 tabular-nums">
-                        Murni {uPct}% · Petunjuk {aPct}% · Gagal {failPct}% (
-                        {f.unassistedSuccess + f.assistedSuccess}/{f.totalAttempts})
-                      </span>
-                    </div>
-                    <div className="h-2.5 w-full bg-zinc-100 rounded-full overflow-hidden flex">
-                      <div
-                        className="bg-emerald-600"
-                        style={{ width: `${(f.unassistedSuccess / tot) * 100}%` }}
-                      />
-                      <div
-                        className="bg-amber-400"
-                        style={{ width: `${(f.assistedSuccess / tot) * 100}%` }}
-                      />
-                      <div
-                        className="bg-rose-500"
-                        style={{ width: `${(failCount / tot) * 100}%` }}
-                      />
-                    </div>
+      {/* Main Document Content */}
+      <main id="main-content" className="max-w-4xl mx-auto px-4 print:px-0 my-6 print:my-0">
+        {format === 'academic' ? (
+          <AcademicReportPreview
+            data={data}
+            meta={meta}
+            metrics={usabilityMetrics}
+            scenarios={scenarios}
+            sections={sections}
+          />
+        ) : (
+          <article
+            className="utest-print-paper bg-white text-zinc-900 p-8 print:p-0 space-y-8 border border-zinc-200 rounded-2xl print:rounded-none print:border-none shadow-sm print:shadow-none"
+            style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+          >
+            <header className="border-b border-zinc-200 pb-4 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="text-xs text-zinc-500 uppercase tracking-wider">
+                    Laporan Evaluasi Usability: UTest (
+                    {data.study.targetType === 'prototype' ? 'Prototype Figma' : 'Website Live'})
                   </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {sections.quantitative && (
-          <section className="space-y-4">
-            <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
-              Hasil Kuantitatif per Task
-            </h2>
-            {data.tasks.map((t) => (
-              <div key={t.missionId} className="space-y-2 break-inside-avoid">
-                <h3 className="text-sm font-semibold text-zinc-800">
-                  Task {t.orderIndex}: {t.title}
-                </h3>
-                <table className="w-full text-xs border border-zinc-200 border-collapse tabular-nums">
-                  <thead className="bg-zinc-50">
-                    <tr>
-                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Responden</th>
-                      <th className="border border-zinc-200 px-2.5 py-1.5 text-right">Waktu (dtk)</th>
-                      <th className="border border-zinc-200 px-2.5 py-1.5 text-right">Klik</th>
-                      <th className="border border-zinc-200 px-2.5 py-1.5 text-right">Salah Klik</th>
-                      <th className="border border-zinc-200 px-2.5 py-1.5 text-right">Rage/Dead</th>
-                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {t.quantitative.map((q) => (
-                      <tr key={q.resultId}>
-                        <td className="border border-zinc-200 px-2.5 py-1.5 font-medium">
-                          {q.participantCode}
-                        </td>
-                        <td className="border border-zinc-200 px-2.5 py-1.5 text-right">
-                          {q.durationSec.toFixed(2)}
-                        </td>
-                        <td className="border border-zinc-200 px-2.5 py-1.5 text-right">
-                          {q.clickCount}
-                        </td>
-                        <td className="border border-zinc-200 px-2.5 py-1.5 text-right">
-                          {q.wrongClickCount}
-                        </td>
-                        <td className="border border-zinc-200 px-2.5 py-1.5 text-right">
-                          {q.rageClickCount} / {q.deadClickCount}
-                        </td>
-                        <td className="border border-zinc-200 px-2.5 py-1.5">
-                          {formatMissionStatusText(q.status)}
-                        </td>
-                      </tr>
-                    ))}
-                    {t.quantitative.length > 0 && (
-                      <tr className="bg-zinc-50 font-semibold">
-                        <td className="border border-zinc-200 px-2.5 py-1.5">Rata-rata / Total</td>
-                        <td className="border border-zinc-200 px-2.5 py-1.5 text-right">
-                          {t.summary.avgDurationSec.toFixed(2)}
-                        </td>
-                        <td className="border border-zinc-200 px-2.5 py-1.5 text-right">
-                          {t.summary.avgClicks}
-                        </td>
-                        <td className="border border-zinc-200 px-2.5 py-1.5 text-right">
-                          {t.summary.wrongClickTotal}
-                        </td>
-                        <td className="border border-zinc-200 px-2.5 py-1.5 text-right">
-                          {t.summary.rageClickTotal} / {t.summary.deadClickTotal}
-                        </td>
-                        <td className="border border-zinc-200 px-2.5 py-1.5">
-                          {t.summary.successRatePct}% sukses
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
+                  <h1 className="text-2xl font-semibold text-zinc-900 mt-1">{data.study.title}</h1>
+                  {data.study.targetType !== 'prototype' && (
+                    <div className="text-xs font-mono text-zinc-500 mt-1">{data.study.baseUrl}</div>
+                  )}
+                </div>
+                <div className="text-xs text-zinc-500 tabular-nums">Dicetak: {printDate}</div>
               </div>
-            ))}
-          </section>
-        )}
 
-        {sections.qualitative && (
-          <section className="space-y-4">
-            <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
-              Temuan Kualitatif, Task Issue & Catatan Peneliti
-            </h2>
-            {data.tasks.map((t) => (
-              <div key={`qual-${t.missionId}`} className="space-y-2 break-inside-avoid">
-                <h3 className="text-sm font-semibold text-zinc-800">
-                  Task {t.orderIndex}: {t.title}
-                </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                <div className="border border-zinc-200 rounded-md px-3 py-2">
+                  <div className="text-[11px] text-zinc-500">Learnability</div>
+                  <div className="text-base font-semibold text-zinc-900 tabular-nums">
+                    {usabilityMetrics.learnabilityPct.toFixed(1)}%
+                  </div>
+                </div>
+                <div className="border border-zinc-200 rounded-md px-3 py-2">
+                  <div className="text-[11px] text-zinc-500">Efficiency</div>
+                  <div className="text-base font-semibold text-zinc-900 tabular-nums">
+                    {usabilityMetrics.efficiencyAvgSec.toFixed(2)} dtk
+                  </div>
+                </div>
+                <div className="border border-zinc-200 rounded-md px-3 py-2">
+                  <div className="text-[11px] text-zinc-500">Error Rate</div>
+                  <div className="text-base font-semibold text-zinc-900 tabular-nums">
+                    {usabilityMetrics.errorRatePct.toFixed(1)}%
+                  </div>
+                </div>
+                <div className="border border-zinc-200 rounded-md px-3 py-2">
+                  <div className="text-[11px] text-zinc-500">Satisfaction (SUS)</div>
+                  <div className="text-base font-semibold text-zinc-900 tabular-nums">
+                    {data.sus.avgSusScore !== null ? data.sus.avgSusScore.toFixed(1) : '-'}
+                  </div>
+                </div>
+              </div>
+            </header>
+
+            {sections.narrative && (
+              <section className="space-y-2 break-inside-avoid">
+                <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
+                  Ringkasan Narasi
+                </h2>
+                <p className="text-sm text-zinc-700 leading-relaxed whitespace-pre-line">
+                  {data.narrativeSummary}
+                </p>
+              </section>
+            )}
+
+            {sections.scenarios && scenarios.length > 0 && (
+              <section className="space-y-2 break-inside-avoid">
+                <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
+                  Skenario Task
+                </h2>
                 <table className="w-full text-xs border border-zinc-200 border-collapse">
                   <thead className="bg-zinc-50">
                     <tr>
-                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Resp</th>
-                      <th className="border border-zinc-200 px-2.5 py-1.5 text-center">SEQ</th>
-                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Feedback Responden</th>
-                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Task Issue</th>
-                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Catatan Peneliti</th>
+                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Task</th>
+                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">
+                        Konteks & Instruksi
+                      </th>
+                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">
+                        Tujuan Pengujian
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {t.qualitative.map((q) => (
-                      <tr key={q.resultId} className="align-top">
-                        <td className="border border-zinc-200 px-2.5 py-1.5 font-medium tabular-nums">
-                          {q.participantCode}
-                        </td>
-                        <td className="border border-zinc-200 px-2.5 py-1.5 text-center tabular-nums">
-                          {q.seqScore ?? '-'}
+                    {scenarios.map((sc) => (
+                      <tr key={sc.missionId} className="align-top">
+                        <td className="border border-zinc-200 px-2.5 py-1.5 font-medium whitespace-nowrap">
+                          Task {sc.orderIndex}: {sc.title}
                         </td>
                         <td className="border border-zinc-200 px-2.5 py-1.5 text-zinc-700">
-                          <div className="space-y-1">
-                            {q.feedbackTags && q.feedbackTags.length > 0 && (
-                              <div className="flex flex-wrap gap-1">
-                                {q.feedbackTags.map((tag) => (
-                                  <span
-                                    key={tag}
-                                    className="px-1.5 py-0.5 text-[10px] rounded border border-zinc-300 bg-zinc-50 text-zinc-800"
-                                  >
-                                    {tag}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                            <div>{q.feedbackText || (q.feedbackTags?.length ? '' : '-')}</div>
-                          </div>
-                        </td>
-                        <td className="border border-zinc-200 px-2.5 py-1.5">
-                          <div className="space-y-0.5">
-                            {q.autoFlags.length > 0 && (
-                              <div className="text-[11px] text-amber-800">
-                                {q.autoFlags.join(', ')}
-                              </div>
-                            )}
-                            {q.usabilityIssue && (
-                              <div className="font-medium text-zinc-900">{q.usabilityIssue}</div>
-                            )}
-                            {q.autoFlags.length === 0 && !q.usabilityIssue && '-'}
-                          </div>
+                          {sc.contextText?.trim() && (
+                            <div className="mb-0.5">
+                              <strong>Konteks:</strong> {sc.contextText.trim()}
+                            </div>
+                          )}
+                          <div>{sc.instruction || '-'}</div>
                         </td>
                         <td className="border border-zinc-200 px-2.5 py-1.5 text-zinc-700">
-                          {q.researcherNote || '-'}
+                          {sc.objectiveText}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              </div>
-            ))}
-          </section>
-        )}
-
-        {sections.issues && (data.issues?.length ?? 0) > 0 && (
-          <section className="space-y-3">
-            <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
-              Sintesis Isu UX (Skala Severity Nielsen 0–4)
-            </h2>
-            <table className="w-full text-xs border border-zinc-200 border-collapse">
-              <thead className="bg-zinc-50">
-                <tr>
-                  <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Severity</th>
-                  <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Judul Isu & Deskripsi</th>
-                  <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Task / Tag</th>
-                  <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Bukti Timestamp Replay</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.issues!.map((iss) => {
-                  const meta = getNielsenSeverityMeta(iss.severity);
-                  return (
-                    <tr key={iss.id} className="align-top">
-                      <td className="border border-zinc-200 px-2.5 py-1.5 font-semibold tabular-nums whitespace-nowrap">
-                        {meta.code} · {meta.shortLabel}
-                      </td>
-                      <td className="border border-zinc-200 px-2.5 py-1.5">
-                        <div className="font-semibold text-zinc-900">{iss.title}</div>
-                        {iss.description && (
-                          <div className="text-[11px] text-zinc-600 mt-0.5">{iss.description}</div>
-                        )}
-                      </td>
-                      <td className="border border-zinc-200 px-2.5 py-1.5 text-zinc-700">
-                        <div>
-                          {iss.missionOrderIndex ? `Task ${iss.missionOrderIndex}` : 'Umum'}
-                        </div>
-                        {iss.tag && <div className="text-[11px] text-zinc-500">{iss.tag}</div>}
-                      </td>
-                      <td className="border border-zinc-200 px-2.5 py-1.5 text-zinc-700">
-                        {iss.evidence.length === 0 ? (
-                          '-'
-                        ) : (
-                          <ul className="space-y-0.5">
-                            {iss.evidence.map((ev) => (
-                              <li key={ev.noteId} className="tabular-nums">
-                                <strong>{ev.participantCode}</strong> ({formatOffset(ev.offsetMs)}):{' '}
-                                {ev.note}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </section>
-        )}
-
-        {sections.sus && (
-          <section className="space-y-4 break-inside-avoid">
-            <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
-              Skor System Usability Scale (SUS)
-            </h2>
-            <p className="text-sm text-zinc-800 tabular-nums">
-              Rata-rata Skor SUS:{' '}
-              <strong>{data.sus.avgSusScore !== null ? data.sus.avgSusScore.toFixed(1) : '-'}</strong>
-              {data.sus.interpretation &&
-                ` (${data.sus.interpretation.acceptability}, Grade ${data.sus.interpretation.grade}: ${data.sus.interpretation.adjective})`}
-            </p>
-
-            <div className="space-y-1">
-              <div className="relative h-2.5 w-full rounded-full overflow-hidden flex border border-zinc-200">
-                <div className="bg-rose-100" style={{ width: '50%' }} />
-                <div className="bg-amber-100" style={{ width: '18%' }} />
-                <div className="bg-emerald-100" style={{ width: '32%' }} />
-                <div className="absolute top-0 bottom-0 w-px bg-zinc-400" style={{ left: '68%' }} />
-                {clampedSus !== null && (
-                  <div
-                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-zinc-900 border-2 border-white"
-                    style={{ left: `${clampedSus}%` }}
-                  />
-                )}
-              </div>
-              <div className="flex justify-between text-[11px] text-zinc-500 tabular-nums">
-                <span>0 · Not Acceptable</span>
-                <span>50 · Marginal</span>
-                <span>68 · Acceptable</span>
-                <span>100</span>
-              </div>
-            </div>
-
-            {data.sus.calculationTable.length > 0 && (
-              <div className="space-y-1.5">
-                <h3 className="text-xs font-semibold text-zinc-800">
-                  Diagnostik per Butir (Q1–Q10)
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  {susDiagnostics.map((d) => (
-                    <div
-                      key={d.code}
-                      className="flex items-center justify-between gap-2 border border-zinc-200 rounded px-2.5 py-1.5"
-                    >
-                      <span className="truncate">
-                        <strong className="font-mono">{d.code}</strong> {d.text}
-                      </span>
-                      <span
-                        className={`font-semibold tabular-nums shrink-0 ${
-                          d.isWeakest ? 'text-rose-700' : 'text-zinc-900'
-                        }`}
-                      >
-                        {d.avgConverted.toFixed(1)}/4
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              </section>
             )}
-          </section>
-        )}
 
-        {sections.customSurvey && customSurvey.length > 0 && (
-          <section className="space-y-3 break-inside-avoid">
-            <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
-              Ringkasan Pertanyaan Tambahan
-            </h2>
-            <div className="space-y-3">
-              {customSurvey.map((q, idx) => (
-                <div key={q.questionId} className="border border-zinc-200 rounded-md p-3 space-y-1.5 text-xs">
-                  <div className="font-semibold text-zinc-900">
-                    {idx + 1}. {q.prompt}
-                    {q.questionType === 'scale_5' && q.avgScale !== null && (
-                      <span className="ml-2 text-zinc-600 tabular-nums">
-                        (Rata-rata {q.avgScale.toFixed(1)}/5)
-                      </span>
-                    )}
+            {sections.funnel && analytics && analytics.funnel.length > 0 && (
+              <section className="space-y-3 break-inside-avoid">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
+                    Funnel Keberhasilan per Task
+                  </h2>
+                  <div className="flex items-center gap-3 text-[11px] text-zinc-600">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-emerald-600" /> Sukses Murni
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-amber-400" /> Sukses + Petunjuk
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" /> Gagal / Drop-off
+                    </span>
                   </div>
-                  {q.questionType === 'open_text' ? (
-                    <ul className="space-y-1 text-zinc-700">
-                      {q.responses.map((r) => (
-                        <li key={r.sessionId}>
-                          <strong className="tabular-nums">{r.participantCode}:</strong>{' '}
-                          {r.answerValue}
-                        </li>
+                </div>
+                <div className="space-y-2.5">
+                  {analytics.funnel.map((f) => {
+                    const tot = Math.max(1, f.totalAttempts);
+                    const uPct =
+                      f.totalAttempts > 0 ? Math.round((f.unassistedSuccess / tot) * 100) : 0;
+                    const aPct =
+                      f.totalAttempts > 0 ? Math.round((f.assistedSuccess / tot) * 100) : 0;
+                    const failCount = f.giveUp + f.dropOff;
+                    const failPct = f.totalAttempts > 0 ? Math.max(0, 100 - uPct - aPct) : 0;
+                    return (
+                      <div key={f.orderIndex} className="space-y-1 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-zinc-800">
+                            Task {f.orderIndex}: {f.title}
+                          </span>
+                          <span className="text-[11px] text-zinc-600 tabular-nums">
+                            Murni {uPct}% · Petunjuk {aPct}% · Gagal {failPct}% (
+                            {f.unassistedSuccess + f.assistedSuccess}/{f.totalAttempts})
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full bg-zinc-100 rounded-full overflow-hidden flex">
+                          <div
+                            className="bg-emerald-600"
+                            style={{ width: `${(f.unassistedSuccess / tot) * 100}%` }}
+                          />
+                          <div
+                            className="bg-amber-400"
+                            style={{ width: `${(f.assistedSuccess / tot) * 100}%` }}
+                          />
+                          <div
+                            className="bg-rose-500"
+                            style={{ width: `${(failCount / tot) * 100}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {sections.quantitative && (
+              <section className="space-y-4">
+                <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
+                  Hasil Kuantitatif per Task
+                </h2>
+                {data.tasks.map((t) => (
+                  <div key={t.missionId} className="space-y-2 break-inside-avoid overflow-x-auto">
+                    <h3 className="text-sm font-semibold text-zinc-800">
+                      Task {t.orderIndex}: {t.title}
+                    </h3>
+                    <table className="w-full text-[11px] border border-zinc-200 border-collapse tabular-nums">
+                      <thead className="bg-zinc-50">
+                        <tr>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-left">Responden</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-right">
+                            Waktu (dtk)
+                          </th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-right">Klik</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-right">
+                            Salah Klik
+                          </th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-right">Nyasar</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-right">
+                            Rage/Dead
+                          </th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-left">Petunjuk</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-left">Status</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-right">
+                            Success Rate
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {t.quantitative.map((q) => (
+                          <tr key={q.resultId}>
+                            <td className="border border-zinc-200 px-2 py-1.5 font-medium">
+                              {q.participantCode}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-right">
+                              {q.durationSec.toFixed(2)}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-right">
+                              {q.clickCount}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-right">
+                              {q.wrongClickCount}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-right">
+                              {q.offPathCount}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-right">
+                              {q.rageClickCount} / {q.deadClickCount}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5">
+                              {HINT_LABEL[q.hintSource] ?? q.hintSource}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5">
+                              {formatMissionStatusText(q.status)}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-right font-medium">
+                              {q.successRatePct}%
+                            </td>
+                          </tr>
+                        ))}
+                        {t.quantitative.length > 0 && (
+                          <tr className="bg-zinc-50 font-semibold">
+                            <td className="border border-zinc-200 px-2 py-1.5">
+                              Rata-rata / Total
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-right">
+                              {t.summary.avgDurationSec.toFixed(2)}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-right">
+                              {t.summary.avgClicks}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-right">
+                              {t.summary.wrongClickTotal}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-right">
+                              {t.summary.offPathTotal}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-right">
+                              {t.summary.rageClickTotal} / {t.summary.deadClickTotal}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5">-</td>
+                            <td className="border border-zinc-200 px-2 py-1.5">-</td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-right">
+                              {t.summary.successRatePct}%
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {sections.qualitative && (
+              <section className="space-y-4">
+                <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
+                  Temuan Kualitatif, Task Issue & Catatan Peneliti
+                </h2>
+                {data.tasks.map((t) => (
+                  <div key={`qual-${t.missionId}`} className="space-y-2 break-inside-avoid">
+                    <h3 className="text-sm font-semibold text-zinc-800">
+                      Task {t.orderIndex}: {t.title}
+                    </h3>
+                    <table className="w-full text-[11px] border border-zinc-200 border-collapse">
+                      <thead className="bg-zinc-50">
+                        <tr>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-left">Resp</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-left">Status</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-left">Petunjuk</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-center">SEQ</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-left">
+                            Feedback Responden
+                          </th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-left">
+                            Task Issue
+                          </th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-left">
+                            Catatan Peneliti
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {t.qualitative.map((q) => (
+                          <tr key={q.resultId} className="align-top">
+                            <td className="border border-zinc-200 px-2 py-1.5 font-medium tabular-nums">
+                              {q.participantCode}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5">
+                              {formatMissionStatusText(q.status)}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5">
+                              {HINT_LABEL[q.hintSource] ?? q.hintSource}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-center tabular-nums">
+                              {q.seqScore ?? '-'}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-zinc-700">
+                              <div className="space-y-1">
+                                {q.feedbackTags && q.feedbackTags.length > 0 && (
+                                  <div className="flex flex-wrap gap-1">
+                                    {q.feedbackTags.map((tag) => (
+                                      <span
+                                        key={tag}
+                                        className="px-1.5 py-0.5 text-[10px] rounded border border-zinc-300 bg-zinc-50 text-zinc-800"
+                                      >
+                                        {tag}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                <div>{q.feedbackText || (q.feedbackTags?.length ? '' : '-')}</div>
+                              </div>
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5">
+                              <div className="space-y-0.5">
+                                {q.autoFlags.length > 0 && (
+                                  <div className="text-[10px] text-amber-800">
+                                    {q.autoFlags.join(', ')}
+                                  </div>
+                                )}
+                                {q.usabilityIssue && (
+                                  <div className="font-medium text-zinc-900">
+                                    {q.usabilityIssue}
+                                  </div>
+                                )}
+                                {q.autoFlags.length === 0 && !q.usabilityIssue && '-'}
+                              </div>
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-zinc-700">
+                              {q.researcherNote || '-'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {sections.issues && (data.issues?.length ?? 0) > 0 && (
+              <section className="space-y-3">
+                <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
+                  Sintesis Isu UX (Skala Severity Nielsen 0–4)
+                </h2>
+                <table className="w-full text-xs border border-zinc-200 border-collapse">
+                  <thead className="bg-zinc-50">
+                    <tr>
+                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Severity</th>
+                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">
+                        Judul Isu & Deskripsi
+                      </th>
+                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Task / Tag</th>
+                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">
+                        Bukti Timestamp Replay
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.issues!.map((iss) => {
+                      const metaSev = getNielsenSeverityMeta(iss.severity);
+                      return (
+                        <tr key={iss.id} className="align-top">
+                          <td className="border border-zinc-200 px-2.5 py-1.5 font-semibold tabular-nums whitespace-nowrap">
+                            {metaSev.code} · {metaSev.shortLabel}
+                          </td>
+                          <td className="border border-zinc-200 px-2.5 py-1.5">
+                            <div className="font-semibold text-zinc-900">{iss.title}</div>
+                            {iss.description && (
+                              <div className="text-[11px] text-zinc-600 mt-0.5">
+                                {iss.description}
+                              </div>
+                            )}
+                          </td>
+                          <td className="border border-zinc-200 px-2.5 py-1.5 text-zinc-700">
+                            <div>
+                              {iss.missionOrderIndex ? `Task ${iss.missionOrderIndex}` : 'Umum'}
+                            </div>
+                            {iss.tag && <div className="text-[11px] text-zinc-500">{iss.tag}</div>}
+                          </td>
+                          <td className="border border-zinc-200 px-2.5 py-1.5 text-zinc-700">
+                            {iss.evidence.length === 0 ? (
+                              '-'
+                            ) : (
+                              <ul className="space-y-0.5">
+                                {iss.evidence.map((ev) => (
+                                  <li key={ev.noteId} className="tabular-nums">
+                                    <strong>{ev.participantCode}</strong> (
+                                    {formatOffset(ev.offsetMs)}): {ev.note}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </section>
+            )}
+
+            {sections.sus && (
+              <section className="space-y-5">
+                <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
+                  System Usability Scale (SUS)
+                </h2>
+                <p className="text-sm text-zinc-800 tabular-nums">
+                  Rata-rata Skor SUS:{' '}
+                  <strong>
+                    {data.sus.avgSusScore !== null ? data.sus.avgSusScore.toFixed(1) : '-'}
+                  </strong>
+                  {data.sus.interpretation &&
+                    ` (${data.sus.interpretation.acceptability}, Grade ${data.sus.interpretation.grade}: ${data.sus.interpretation.adjective})`}
+                </p>
+
+                <div className="break-inside-avoid">
+                  <SusRatingRuler score={data.sus.avgSusScore} variant="semantic" />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs break-inside-avoid">
+                  <div>
+                    <h3 className="font-semibold text-zinc-800 mb-1.5">Skala Likert</h3>
+                    <table className="w-full border border-zinc-200 border-collapse tabular-nums">
+                      <thead className="bg-zinc-50">
+                        <tr>
+                          <th className="border border-zinc-200 px-2 py-1 text-center w-12">Skor</th>
+                          <th className="border border-zinc-200 px-2 py-1 text-left">Keterangan</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {SUS_LIKERT_SCALE.map((l) => (
+                          <tr key={l.score}>
+                            <td className="border border-zinc-200 px-2 py-1 text-center font-medium">
+                              {l.score}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1">{l.label}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-zinc-800 mb-1.5">
+                      Rentang Grade SUS (Bangor et al.)
+                    </h3>
+                    <table className="w-full border border-zinc-200 border-collapse tabular-nums">
+                      <thead className="bg-zinc-50">
+                        <tr>
+                          <th className="border border-zinc-200 px-2 py-1 text-center w-16">Grade</th>
+                          <th className="border border-zinc-200 px-2 py-1 text-left">Keterangan</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {SUS_GRADE_RANGES.map((g) => (
+                          <tr key={g.grade}>
+                            <td className="border border-zinc-200 px-2 py-1 text-center font-semibold">
+                              {g.grade}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1">{g.rangeLabel}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 break-inside-avoid">
+                  <h3 className="text-xs font-semibold text-zinc-800">
+                    Daftar 10 Pernyataan SUS (Ganjil: x - 1, Genap: 5 - x, Total × 2,5)
+                  </h3>
+                  <table className="w-full text-xs border border-zinc-200 border-collapse">
+                    <thead className="bg-zinc-50">
+                      <tr>
+                        <th className="border border-zinc-200 px-2 py-1 text-center w-12">Kode</th>
+                        <th className="border border-zinc-200 px-2 py-1 text-left">Pernyataan</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {SUS_QUESTIONS_ID.map((q) => (
+                        <tr key={q.code}>
+                          <td className="border border-zinc-200 px-2 py-1 text-center font-mono">
+                            {q.code}
+                          </td>
+                          <td className="border border-zinc-200 px-2 py-1">
+                            {q.text}
+                            {q.polarity === 'negative' ? ' (R)' : ''}
+                          </td>
+                        </tr>
                       ))}
-                    </ul>
-                  ) : (
-                    <div className="flex flex-wrap gap-3 text-zinc-700 tabular-nums">
-                      {q.distribution.map((d) => (
-                        <span key={d.label}>
-                          {d.label}: <strong>{d.count}</strong> ({d.pct}%)
-                        </span>
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Skor Mentah SUS */}
+                <div className="space-y-1.5 break-inside-avoid overflow-x-auto">
+                  <h3 className="text-xs font-semibold text-zinc-800">
+                    Tabel Skor Mentah SUS (Q1–Q10)
+                  </h3>
+                  <table className="w-full text-xs border border-zinc-200 border-collapse tabular-nums">
+                    <thead className="bg-zinc-50">
+                      <tr>
+                        <th className="border border-zinc-200 px-2 py-1 text-left">Responden</th>
+                        {Array.from({ length: 10 }, (_, i) => (
+                          <th key={i} className="border border-zinc-200 px-2 py-1 text-center">
+                            Q{i + 1}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.sus.rawTable.map((r) => (
+                        <tr key={r.sessionId}>
+                          <td className="border border-zinc-200 px-2 py-1 font-medium">
+                            {r.participantCode}
+                          </td>
+                          {r.answers.map((ans, idx) => (
+                            <td key={idx} className="border border-zinc-200 px-2 py-1 text-center">
+                              {ans}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                      {data.sus.rawTable.length > 0 && (
+                        <tr className="bg-zinc-50 font-semibold">
+                          <td className="border border-zinc-200 px-2 py-1">Rata-rata</td>
+                          {avgRawPerQ.map((v, idx) => (
+                            <td key={idx} className="border border-zinc-200 px-2 py-1 text-center">
+                              {v}
+                            </td>
+                          ))}
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Perhitungan SUS */}
+                <div className="space-y-1.5 break-inside-avoid overflow-x-auto">
+                  <h3 className="text-xs font-semibold text-zinc-800">Tabel Perhitungan SUS</h3>
+                  <table className="w-full text-[11px] border border-zinc-200 border-collapse tabular-nums">
+                    <thead className="bg-zinc-50">
+                      <tr>
+                        <th className="border border-zinc-200 px-2 py-1 text-left">Responden</th>
+                        {Array.from({ length: 10 }, (_, i) => (
+                          <th key={i} className="border border-zinc-200 px-1.5 py-1 text-center">
+                            C{i + 1}
+                          </th>
+                        ))}
+                        <th className="border border-zinc-200 px-2 py-1 text-center">Jumlah</th>
+                        <th className="border border-zinc-200 px-2 py-1 text-center">Skor ×2,5</th>
+                        <th className="border border-zinc-200 px-2 py-1 text-center">Grade</th>
+                        <th className="border border-zinc-200 px-2 py-1 text-left">Kategori</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.sus.calculationTable.map((c) => (
+                        <tr key={c.sessionId}>
+                          <td className="border border-zinc-200 px-2 py-1 font-medium">
+                            {c.participantCode}
+                          </td>
+                          {c.convertedScores.map((val, idx) => (
+                            <td key={idx} className="border border-zinc-200 px-1.5 py-1 text-center">
+                              {val}
+                            </td>
+                          ))}
+                          <td className="border border-zinc-200 px-2 py-1 text-center">
+                            {c.rawSum}
+                          </td>
+                          <td
+                            className={`border border-zinc-200 px-2 py-1 text-center font-semibold ${susTintSummary(c.totalScore)}`}
+                          >
+                            {c.totalScore.toFixed(1)}
+                          </td>
+                          <td className="border border-zinc-200 px-2 py-1 text-center font-medium">
+                            {c.grade}
+                          </td>
+                          <td className="border border-zinc-200 px-2 py-1">{c.acceptability}</td>
+                        </tr>
+                      ))}
+                      {data.sus.calculationTable.length > 0 && data.sus.avgSusScore !== null && (
+                        <tr className="bg-zinc-50 font-semibold">
+                          <td className="border border-zinc-200 px-2 py-1">Rata-rata</td>
+                          <td colSpan={10} className="border border-zinc-200 px-2 py-1 text-center">
+                            -
+                          </td>
+                          <td className="border border-zinc-200 px-2 py-1 text-center">
+                            {(data.sus.avgSusScore / 2.5).toFixed(1)}
+                          </td>
+                          <td
+                            className={`border border-zinc-200 px-2 py-1 text-center ${susTintSummary(data.sus.avgSusScore)}`}
+                          >
+                            {data.sus.avgSusScore.toFixed(1)}
+                          </td>
+                          <td className="border border-zinc-200 px-2 py-1 text-center">
+                            {data.sus.interpretation?.grade ?? '-'}
+                          </td>
+                          <td className="border border-zinc-200 px-2 py-1">
+                            {data.sus.interpretation?.acceptability ?? '-'}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {sections.susDiagnostics && data.sus.calculationTable.length > 0 && (
+                  <div className="space-y-1.5 break-inside-avoid">
+                    <h3 className="text-xs font-semibold text-zinc-800">
+                      Diagnostik per Butir (Q1–Q10)
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                      {susDiagnostics.map((d) => (
+                        <div
+                          key={d.code}
+                          className="flex items-center justify-between gap-2 border border-zinc-200 rounded px-2.5 py-1.5"
+                        >
+                          <span className="truncate">
+                            <strong className="font-mono">{d.code}</strong> {d.text}
+                          </span>
+                          <span
+                            className={`font-semibold tabular-nums shrink-0 ${
+                              d.isWeakest ? 'text-rose-700' : 'text-zinc-900'
+                            }`}
+                          >
+                            {d.avgConverted.toFixed(1)}/4
+                          </span>
+                        </div>
                       ))}
                     </div>
-                  )}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {sections.customSurvey && customSurvey.length > 0 && (
+              <section className="space-y-3 break-inside-avoid">
+                <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
+                  Ringkasan Pertanyaan Tambahan
+                </h2>
+                <div className="space-y-3">
+                  {customSurvey.map((q, idx) => (
+                    <div
+                      key={q.questionId}
+                      className="border border-zinc-200 rounded-md p-3 space-y-1.5 text-xs"
+                    >
+                      <div className="font-semibold text-zinc-900">
+                        {idx + 1}. {q.prompt}
+                        {q.questionType === 'scale_5' && q.avgScale !== null && (
+                          <span className="ml-2 text-zinc-600 tabular-nums">
+                            (Rata-rata {q.avgScale.toFixed(1)}/5)
+                          </span>
+                        )}
+                      </div>
+                      {q.questionType === 'open_text' ? (
+                        <ul className="space-y-1 text-zinc-700">
+                          {q.responses.map((r) => (
+                            <li key={r.sessionId}>
+                              <strong className="tabular-nums">{r.participantCode}:</strong>{' '}
+                              {r.answerValue}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <div className="flex flex-wrap gap-3 text-zinc-700 tabular-nums">
+                          {q.distribution.map((d) => (
+                            <span key={d.label}>
+                              {d.label}: <strong>{d.count}</strong> ({d.pct}%)
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </section>
+              </section>
+            )}
+
+            {sections.profiles && data.profiles.length > 0 && (
+              <section className="space-y-2 break-inside-avoid">
+                <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
+                  Profil Responden
+                </h2>
+                <table className="w-full text-xs border border-zinc-200 border-collapse">
+                  <thead className="bg-zinc-50">
+                    <tr>
+                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Responden</th>
+                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Nama</th>
+                      <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Perangkat</th>
+                      {data.study.profileFields.map((f) => (
+                        <th key={f.id} className="border border-zinc-200 px-2.5 py-1.5 text-left">
+                          {f.label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.profiles.map((p) => (
+                      <tr key={p.sessionId}>
+                        <td className="border border-zinc-200 px-2.5 py-1.5 font-medium tabular-nums">
+                          {p.participantCode}
+                        </td>
+                        <td className="border border-zinc-200 px-2.5 py-1.5">
+                          {p.participantName}
+                        </td>
+                        <td className="border border-zinc-200 px-2.5 py-1.5">
+                          {p.viewportBucket}
+                        </td>
+                        {data.study.profileFields.map((f) => (
+                          <td key={f.id} className="border border-zinc-200 px-2.5 py-1.5">
+                            {p.profile[f.id] ?? '-'}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            )}
+          </article>
         )}
 
-        {sections.profiles && data.profiles.length > 0 && (
-          <section className="space-y-2 break-inside-avoid">
-            <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
-              Profil Responden
-            </h2>
-            <table className="w-full text-xs border border-zinc-200 border-collapse">
-              <thead className="bg-zinc-50">
-                <tr>
-                  <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Responden</th>
-                  <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Nama</th>
-                  <th className="border border-zinc-200 px-2.5 py-1.5 text-left">Perangkat</th>
-                  {data.study.profileFields.map((f) => (
-                    <th key={f.id} className="border border-zinc-200 px-2.5 py-1.5 text-left">
-                      {f.label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {data.profiles.map((p) => (
-                  <tr key={p.sessionId}>
-                    <td className="border border-zinc-200 px-2.5 py-1.5 font-medium tabular-nums">
-                      {p.participantCode}
-                    </td>
-                    <td className="border border-zinc-200 px-2.5 py-1.5">{p.participantName}</td>
-                    <td className="border border-zinc-200 px-2.5 py-1.5">{p.viewportBucket}</td>
-                    {data.study.profileFields.map((f) => (
-                      <td key={f.id} className="border border-zinc-200 px-2.5 py-1.5">
-                        {p.profile[f.id] ?? '-'}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-        )}
-      </article>
+        {/* Dedicated Bottom Action Bar (Tombol Akhir Cetak / Unduh PDF) */}
+        <div className="print:hidden mt-6 bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-sm font-semibold text-ios-ink">Laporan Siap Dicetak & Diunduh</div>
+            <div className="text-xs text-ios-secondary">
+              {downloadingPdf ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                  Menyusun file PDF A4 dengan nomor halaman otomatis...
+                </span>
+              ) : (
+                'Pilih Cetak untuk pratinjau browser atau Unduh PDF untuk file A4 siap kumpul.'
+              )}
+            </div>
+          </div>
+          {actionButtons}
+        </div>
+      </main>
     </div>
   );
 }

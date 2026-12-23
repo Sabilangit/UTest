@@ -1,13 +1,18 @@
 import { useState } from 'react';
 import { Copy, Download, Trash2 } from 'lucide-react';
 import {
+  SUS_GRADE_RANGES,
+  SUS_LIKERT_SCALE,
+  SUS_QUESTIONS_ID,
   computeSusItemDiagnostics,
   type ProfileFieldDef,
   type SurveyQuestionType,
   type SusInterpretation,
 } from '@utest/shared';
 import { copyTableToClipboard } from '../utils/copyTable.js';
+import { CollapsibleSection } from './CollapsibleSection.js';
 import { SessionStatusBadge, ViewportBadge } from './StatusBadge.js';
+import { SusRatingRuler } from './SusRatingRuler.js';
 import type { DeleteSessionRequest } from './TaskReportTables.js';
 import { useToast } from './ToastProvider.js';
 import { Button, buttonClasses } from './ui/index.js';
@@ -59,7 +64,7 @@ export interface SusAndProfileProps {
 }
 
 function susScoreTint(score: number): string {
-  if (score >= 68) {
+  if (score > 70) {
     return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300';
   }
   if (score >= 50) {
@@ -88,9 +93,6 @@ export function SusReportTables({
     const sum = sus.rawTable.reduce((acc, r) => acc + (r.answers[idx] ?? 0), 0);
     return Math.round((sum / sus.rawTable.length) * 10) / 10;
   });
-
-  const clampedSus =
-    sus.avgSusScore !== null ? Math.max(0, Math.min(100, sus.avgSusScore)) : null;
 
   return (
     <div className="space-y-4">
@@ -126,64 +128,67 @@ export function SusReportTables({
           )}
         </div>
 
-        {/* Benchmark Scale 0-100 with Floating Score Pin */}
-        <div className="space-y-2 pt-4">
-          <div className="relative">
-            {clampedSus !== null && (
-              <div
-                className="absolute -top-6 -translate-x-1/2 px-1.5 py-0.5 rounded-md bg-ios-primary text-ios-primary-fg text-[11px] font-semibold tabular-nums whitespace-nowrap shadow-xs"
-                style={{ left: `${Math.max(4, Math.min(96, clampedSus))}%` }}
-                aria-hidden="true"
-              >
-                {sus.avgSusScore!.toFixed(1)}
-              </div>
-            )}
-            <div
-              className="relative h-3 w-full rounded-full overflow-hidden flex border border-ios-sep"
-              aria-label={
-                clampedSus !== null
-                  ? `Posisi skor SUS ${clampedSus.toFixed(1)} dari skala 0 hingga 100`
-                  : 'Skala benchmark SUS 0 hingga 100'
-              }
-            >
-              <div
-                className="bg-rose-100 dark:bg-rose-500/25"
-                style={{ width: '50%' }}
-                title="Not Acceptable (0-49)"
-              />
-              <div
-                className="bg-amber-100 dark:bg-amber-500/25"
-                style={{ width: '18%' }}
-                title="Marginal (50-67)"
-              />
-              <div
-                className="bg-emerald-100 dark:bg-emerald-500/25"
-                style={{ width: '32%' }}
-                title="Acceptable (68-100)"
-              />
+        {/* Benchmark Scale 0-100 (3-tier Bangor ruler aligned to sus.ts) */}
+        <div className="pt-2">
+          <SusRatingRuler score={sus.avgSusScore} variant="semantic" />
+        </div>
 
-              <div
-                className="absolute top-0 bottom-0 w-0.5 bg-ios-ink/40"
-                style={{ left: '68%' }}
-                aria-hidden="true"
-              />
-
-              {clampedSus !== null && (
-                <div
-                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-ios-primary border-2 border-ios-surface shadow-sm"
-                  style={{ left: `${clampedSus}%` }}
-                  aria-hidden="true"
-                />
-              )}
+        <CollapsibleSection title="Referensi Skala Likert, Butir SUS & Grade" badge="Acuan">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="space-y-2">
+              <div className="font-semibold text-ios-ink">Skala Likert</div>
+              <table className="w-full border border-ios-sep border-collapse tabular-nums">
+                <thead className="bg-ios-fill-secondary">
+                  <tr>
+                    <th className="border border-ios-sep px-2.5 py-1 text-left">Skor</th>
+                    <th className="border border-ios-sep px-2.5 py-1 text-left">Keterangan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {SUS_LIKERT_SCALE.map((item) => (
+                    <tr key={item.score}>
+                      <td className="border border-ios-sep px-2.5 py-1 font-medium">{item.score}</td>
+                      <td className="border border-ios-sep px-2.5 py-1">{item.label}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="space-y-2">
+              <div className="font-semibold text-ios-ink">Rentang Grade SUS (Bangor et al.)</div>
+              <table className="w-full border border-ios-sep border-collapse tabular-nums">
+                <thead className="bg-ios-fill-secondary">
+                  <tr>
+                    <th className="border border-ios-sep px-2.5 py-1 text-left">Grade</th>
+                    <th className="border border-ios-sep px-2.5 py-1 text-left">Rentang Skor</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {SUS_GRADE_RANGES.map((g) => (
+                    <tr key={g.grade}>
+                      <td className="border border-ios-sep px-2.5 py-1 font-semibold">{g.grade}</td>
+                      <td className="border border-ios-sep px-2.5 py-1">{g.rangeLabel}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
-          <div className="relative flex justify-between text-[11px] text-ios-secondary tabular-nums">
-            <span>0 · Not Acceptable</span>
-            <span className="hidden sm:inline">50 · Marginal</span>
-            <span>68 · Acceptable</span>
-            <span>100</span>
+          <div className="mt-4 space-y-1.5 text-xs">
+            <div className="font-semibold text-ios-ink">
+              Daftar 10 Pernyataan SUS (Ganjil: x - 1, Genap: 5 - x, Total × 2,5)
+            </div>
+            <ul className="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-ios-secondary">
+              {SUS_QUESTIONS_ID.map((q) => (
+                <li key={q.code}>
+                  <strong className="font-mono text-ios-ink">{q.code}</strong>{' '}
+                  {q.polarity === 'negative' ? '(R) ' : ''}
+                  {q.text}
+                </li>
+              ))}
+            </ul>
           </div>
-        </div>
+        </CollapsibleSection>
       </div>
 
       {/* Per-Item SUS Diagnostics (Q1-Q10) */}

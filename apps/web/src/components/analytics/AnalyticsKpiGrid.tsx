@@ -1,5 +1,5 @@
 import { AlertTriangle, Award, ChevronRight } from 'lucide-react';
-import type { SusInterpretation } from '@utest/shared';
+import type { SusInterpretation, UsabilityMetricsSummary } from '@utest/shared';
 import { NarrativeCard } from '../NarrativeCard.js';
 import { Card } from '../ui/index.js';
 
@@ -22,6 +22,7 @@ interface AnalyticsKpiGridProps {
   avgTaskDurationSec: number;
   avgSusScore: number | null;
   susInterpretation: SusInterpretation | null;
+  usabilityMetrics?: UsabilityMetricsSummary;
   funnel: FunnelItem[];
   onOpenSusTab: () => void;
   onOpenTaskTab: (taskIdx: number) => void;
@@ -36,6 +37,7 @@ export function AnalyticsKpiGrid({
   avgTaskDurationSec,
   avgSusScore,
   susInterpretation,
+  usabilityMetrics,
   funnel,
   onOpenSusTab,
   onOpenTaskTab,
@@ -67,7 +69,7 @@ export function AnalyticsKpiGrid({
   const susBarCls =
     avgSusScore === null
       ? 'bg-ios-fill'
-      : avgSusScore >= 68
+      : avgSusScore > 70
         ? 'bg-emerald-600 dark:bg-emerald-400'
         : avgSusScore >= 50
           ? 'bg-amber-500 dark:bg-amber-400'
@@ -76,7 +78,7 @@ export function AnalyticsKpiGrid({
   const susPillCls =
     avgSusScore === null
       ? 'bg-ios-fill-secondary text-ios-secondary border-ios-sep'
-      : avgSusScore >= 68
+      : avgSusScore > 70
         ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
         : avgSusScore >= 50
           ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
@@ -188,7 +190,7 @@ export function AnalyticsKpiGrid({
               <div className="mt-3 space-y-1">
                 <div
                   className="relative h-2 w-full bg-ios-fill rounded-full overflow-hidden"
-                  title="Skor 0 sampai 100 (ambang layak 68)"
+                  title="Skor 0 sampai 100 (Acceptable > 70, Grade B >= 68)"
                 >
                   <div
                     className={`h-full transition-[width] duration-200 ease-[var(--ease-out)] ${susBarCls}`}
@@ -196,12 +198,16 @@ export function AnalyticsKpiGrid({
                   />
                   <span
                     aria-hidden="true"
-                    className="absolute top-0 bottom-0 left-[68%] w-0.5 bg-ios-ink/45"
+                    className="absolute top-0 bottom-0 left-[50%] w-px bg-ios-ink/30"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 bottom-0 left-[70%] w-0.5 bg-ios-ink/45"
                   />
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-ios-secondary tabular-nums">
                   <span>{susInterpretation ? susInterpretation.acceptability : 'Skala 0-100'}</span>
-                  <span>Target &ge; 68</span>
+                  <span>Acceptable &gt; 70</span>
                 </div>
               </div>
             ) : (
@@ -268,6 +274,69 @@ export function AnalyticsKpiGrid({
           </div>
         </Card>
       </div>
+
+      {/* Ringkasan 4 Metrik Usability */}
+      {usabilityMetrics && usabilityMetrics.totalOpportunities > 0 && (
+        <Card className="overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-ios-sep flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-ios-ink">
+              Ringkasan 4 Metrik Usability
+            </h2>
+            <span className="text-[11px] text-ios-secondary tabular-nums">
+              {usabilityMetrics.totalOpportunities} percobaan task
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-ios-sep">
+            <div className="px-4 py-3">
+              <div className="text-[11px] text-ios-secondary">Learnability</div>
+              <div className="text-lg font-semibold text-ios-ink tabular-nums mt-0.5">
+                {usabilityMetrics.learnabilityPct.toFixed(1)}%
+              </div>
+              <div className="text-[11px] text-ios-secondary tabular-nums">
+                {usabilityMetrics.totalSuccesses}/{usabilityMetrics.totalOpportunities} berhasil
+              </div>
+            </div>
+            <div className="px-4 py-3">
+              <div className="text-[11px] text-ios-secondary">Efficiency</div>
+              <div className="text-lg font-semibold text-ios-ink tabular-nums mt-0.5">
+                {usabilityMetrics.efficiencyAvgSec.toFixed(2)}{' '}
+                <span className="text-xs font-normal text-ios-secondary">dtk</span>
+              </div>
+              <div className="text-[11px] text-ios-secondary tabular-nums">
+                Rata-rata {usabilityMetrics.attemptedTaskCount} task
+              </div>
+            </div>
+            <div className="px-4 py-3">
+              <div className="text-[11px] text-ios-secondary">Error Rate</div>
+              <div
+                className={`text-lg font-semibold tabular-nums mt-0.5 ${
+                  usabilityMetrics.errorRatePct > 25
+                    ? 'text-rose-700 dark:text-rose-300'
+                    : usabilityMetrics.errorRatePct > 0
+                      ? 'text-amber-800 dark:text-amber-300'
+                      : 'text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                {usabilityMetrics.errorRatePct.toFixed(1)}%
+              </div>
+              <div className="text-[11px] text-ios-secondary tabular-nums">
+                {usabilityMetrics.totalErrorAttempts}/{usabilityMetrics.totalOpportunities} ada error
+              </div>
+            </div>
+            <div className="px-4 py-3">
+              <div className="text-[11px] text-ios-secondary">Satisfaction (SUS)</div>
+              <div className="text-lg font-semibold text-ios-ink tabular-nums mt-0.5">
+                {avgSusScore !== null ? avgSusScore.toFixed(1) : '-'}
+              </div>
+              <div className="text-[11px] text-ios-secondary">
+                {susInterpretation
+                  ? `${susInterpretation.acceptability} · Grade ${susInterpretation.grade}`
+                  : 'Belum tersedia'}
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* Funnel per Task */}
       <Card className="p-5 space-y-4">

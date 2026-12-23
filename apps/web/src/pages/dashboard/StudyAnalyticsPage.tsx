@@ -6,13 +6,19 @@ import {
   ChevronDown,
   Download,
   FileSpreadsheet,
+  FileText,
   Pencil,
   Printer,
   Share2,
   Users,
   X,
 } from 'lucide-react';
-import type { StudyIssueDto, SusInterpretation, ViewportBucket } from '@utest/shared';
+import type {
+  StudyIssueDto,
+  SusInterpretation,
+  UsabilityMetricsSummary,
+  ViewportBucket,
+} from '@utest/shared';
 import { apiFetch, type AuthUser } from '../../api/client.js';
 import { AppHeader } from '../../components/AppHeader.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
@@ -76,6 +82,7 @@ interface AnalyticsOverviewResponse {
     avgSusScore: number | null;
     susInterpretation: SusInterpretation | null;
     narrativeSummary: string;
+    usabilityMetrics?: UsabilityMetricsSummary;
     filterOptions?: FilterOptionsDto;
     funnel: FunnelItem[];
     segmentQuotas?: { segment: string; limit: number; completed: number; active: number; remaining: number }[] | null;
@@ -339,10 +346,16 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               }
               items={[
                 {
+                  id: 'print-academic',
+                  label: 'PDF Akademik',
+                  icon: FileText,
+                  to: `/studies/${studyId}/report-print?format=academic`,
+                },
+                {
                   id: 'print',
-                  label: 'Cetak PDF',
+                  label: 'Cetak Ringkas',
                   icon: Printer,
-                  to: `/studies/${studyId}/report-print`,
+                  to: `/studies/${studyId}/report-print?format=summary`,
                 },
                 {
                   id: 'xlsx',
@@ -578,6 +591,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               avgTaskDurationSec={analytics.avgTaskDurationSec}
               avgSusScore={analytics.avgSusScore}
               susInterpretation={analytics.susInterpretation}
+              usabilityMetrics={analytics.usabilityMetrics}
               funnel={analytics.funnel}
               onOpenSusTab={() => setTab('sus')}
               onOpenTaskTab={(fIdx) => setTab('tasks', fIdx)}

@@ -18,11 +18,84 @@ function toCsvRow(cols: unknown[]): string {
 
 export function buildCsvExport(
   data: ReportBundle,
-  type: 'all' | 'profiles' | 'quantitative' | 'qualitative' | 'sus_raw' | 'sus_calc' | 'issues',
+  type:
+    | 'all'
+    | 'profiles'
+    | 'scenarios'
+    | 'metrics'
+    | 'quantitative'
+    | 'qualitative'
+    | 'sus_raw'
+    | 'sus_calc'
+    | 'issues',
   missionId?: string,
 ): string {
   const lines: string[] = [];
   const profileFields = data.study.profileFields;
+
+  const addScenarios = () => {
+    lines.push(
+      toCsvRow([
+        'No',
+        'Task',
+        'Konteks Awal',
+        'Instruksi',
+        'URL Mulai',
+        'Tipe Sukses',
+        'Target Sukses',
+        'Tujuan Pengujian',
+      ]),
+    );
+    for (const sc of data.tables.taskScenarios) {
+      lines.push(
+        toCsvRow([
+          `Task ${sc.orderIndex}`,
+          sc.title,
+          sc.contextText,
+          sc.instruction,
+          sc.startUrl,
+          sc.successType,
+          sc.successValue,
+          sc.objectiveText,
+        ]),
+      );
+    }
+  };
+
+  const addMetrics = () => {
+    const m = data.tables.usabilityMetrics;
+    lines.push(toCsvRow(['Metrik Usability', 'Nilai', 'Keterangan']));
+    lines.push(
+      toCsvRow([
+        'Learnability (%)',
+        m.learnabilityPct,
+        `${m.totalSuccesses} / ${m.totalOpportunities} percobaan berhasil`,
+      ]),
+    );
+    lines.push(
+      toCsvRow([
+        'Efficiency (dtk)',
+        m.efficiencyAvgSec,
+        `Rata-rata durasi lintas ${m.attemptedTaskCount} task`,
+      ]),
+    );
+    lines.push(
+      toCsvRow([
+        'Error Rate (%)',
+        m.errorRatePct,
+        `${m.totalErrorAttempts} / ${m.totalOpportunities} percobaan mengalami gagal atau error interaksi`,
+      ]),
+    );
+    lines.push(
+      toCsvRow([
+        'Satisfaction (SUS)',
+        data.analytics.avgSusScore ?? '',
+        data.analytics.susInterpretation
+          ? `${data.analytics.susInterpretation.acceptability} (Grade ${data.analytics.susInterpretation.grade} - ${data.analytics.susInterpretation.adjective})`
+          : 'Belum tersedia',
+      ]),
+    );
+  };
 
   const addProfiles = () => {
     lines.push(
@@ -202,12 +275,20 @@ export function buildCsvExport(
   };
 
   if (type === 'profiles') addProfiles();
+  else if (type === 'scenarios') addScenarios();
+  else if (type === 'metrics') addMetrics();
   else if (type === 'quantitative') addQuantitative();
   else if (type === 'qualitative') addQualitative();
   else if (type === 'sus_raw') addSusRaw();
   else if (type === 'sus_calc') addSusCalc();
   else if (type === 'issues') addIssues();
   else {
+    lines.push('=== SKENARIO TASK ===');
+    addScenarios();
+    lines.push('');
+    lines.push('=== RINGKASAN METRIK USABILITY ===');
+    addMetrics();
+    lines.push('');
     lines.push('=== PROFIL RESPONDEN ===');
     addProfiles();
     lines.push('');

@@ -1,0 +1,163 @@
+import type {
+  ProfileFieldDef,
+  StudyIssueDto,
+  TaskScenarioRow,
+  UsabilityMetricsSummary,
+} from '@utest/shared';
+import type { CustomSurveySummary, SusAndProfileProps } from '../components/SusReportTables.js';
+import type { TaskTableData } from '../components/TaskReportTables.js';
+
+export interface PrintReportData {
+  study: {
+    id: string;
+    title: string;
+    description?: string;
+    baseUrl: string;
+    targetType?: 'web' | 'prototype';
+    profileFields: ProfileFieldDef[];
+  };
+  narrativeSummary: string;
+  profiles: SusAndProfileProps['profiles'];
+  taskScenarios?: TaskScenarioRow[];
+  usabilityMetrics?: UsabilityMetricsSummary;
+  tasks: TaskTableData[];
+  sus: SusAndProfileProps['sus'];
+  customSurvey?: CustomSurveySummary[];
+  issues?: StudyIssueDto[];
+}
+
+export interface PrintAnalyticsData {
+  analytics: {
+    totalSessions: number;
+    completedCount: number;
+    overallCompletionRate: number;
+    avgTaskDurationSec: number;
+    usabilityMetrics?: UsabilityMetricsSummary;
+    funnel: {
+      orderIndex: number;
+      title: string;
+      totalAttempts: number;
+      unassistedSuccess: number;
+      assistedSuccess: number;
+      giveUp: number;
+      dropOff: number;
+    }[];
+  };
+}
+
+export interface AcademicAuthor {
+  name: string;
+  id: string;
+}
+
+export interface AcademicReportMeta {
+  reportTitle: string;
+  groupName: string;
+  authorsText: string;
+  supervisorLabel: string;
+  supervisorName: string;
+  institutionLines: string;
+  reportDate: string;
+  logoDataUrl: string;
+  backgroundText: string;
+  introductionText: string;
+  conclusionText: string;
+  taskObjectives: Record<string, string>;
+}
+
+export const HINT_LABEL: Record<string, string> = {
+  none: 'Tidak',
+  manual: 'Hint Manual',
+  auto_strict_guard: 'Auto: Salah Klik',
+  auto_friction: 'Auto: Friksi',
+  auto_off_path: 'Auto: Nyasar',
+};
+
+export function createDefaultAcademicMeta(studyTitle: string): AcademicReportMeta {
+  const today = new Date().toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+  return {
+    reportTitle: `Evaluasi UI/UX ${studyTitle}\ndengan Usability Testing dan System Usability Scale (SUS)`,
+    groupName: '',
+    authorsText: '',
+    supervisorLabel: 'Dosen Pengampu:',
+    supervisorName: '',
+    institutionLines: '',
+    reportDate: today,
+    logoDataUrl: '',
+    backgroundText: '',
+    introductionText: '',
+    conclusionText: '',
+    taskObjectives: {},
+  };
+}
+
+function getStorageKey(studyId: string): string {
+  return `utest_academic_report_meta:${studyId}`;
+}
+
+export function loadAcademicMeta(studyId: string, studyTitle: string): AcademicReportMeta {
+  const fallback = createDefaultAcademicMeta(studyTitle);
+  if (!studyId || typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(getStorageKey(studyId));
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<AcademicReportMeta>;
+    return {
+      ...fallback,
+      ...parsed,
+      taskObjectives:
+        parsed.taskObjectives && typeof parsed.taskObjectives === 'object'
+          ? parsed.taskObjectives
+          : {},
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveAcademicMeta(studyId: string, meta: AcademicReportMeta): void {
+  if (!studyId || typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(getStorageKey(studyId), JSON.stringify(meta));
+  } catch {
+    // Ignore storage quota errors (e.g. large logo)
+  }
+}
+
+export function parseAcademicAuthors(authorsText: string): AcademicAuthor[] {
+  return authorsText
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [namePart, ...rest] = line.split('|');
+      return {
+        name: (namePart ?? '').trim(),
+        id: rest.join('|').trim(),
+      };
+    })
+    .filter((a) => a.name.length > 0);
+}
+
+export function fmtDec(val: number, digits = 2, comma = true): string {
+  const fixed = val.toFixed(digits);
+  return comma ? fixed.replace('.', ',') : fixed;
+}
+
+export function formatOffsetMs(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export function formatMissionStatusLabel(status: string): string {
+  if (status === 'success') return 'Sukses';
+  if (status === 'give_up') return 'Menyerah';
+  if (status === 'drop_off') return 'Drop-off';
+  return 'Berjalan';
+}

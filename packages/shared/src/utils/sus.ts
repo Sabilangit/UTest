@@ -1,6 +1,37 @@
 import { SUS_QUESTIONS_ID } from '../constants/index.js';
 import type { SusBreakdown, SusInterpretation } from '../types/index.js';
 
+export const SUS_LIKERT_SCALE = [
+  { score: 1, label: 'Sangat tidak setuju' },
+  { score: 2, label: 'Tidak setuju' },
+  { score: 3, label: 'Netral' },
+  { score: 4, label: 'Setuju' },
+  { score: 5, label: 'Sangat setuju' },
+] as const;
+
+export const SUS_ACCEPTABILITY_RANGES = [
+  { label: 'Not Acceptable', min: 0, max: 50, rangeLabel: 'Skor < 50' },
+  { label: 'Marginal', min: 50, max: 70, rangeLabel: 'Skor 50 – 70' },
+  { label: 'Acceptable', min: 70, max: 100, rangeLabel: 'Skor > 70' },
+] as const;
+
+export const SUS_GRADE_RANGES = [
+  { grade: 'A' as const, min: 80.3, max: 100, rangeLabel: 'Skor >= 80,3' },
+  { grade: 'B' as const, min: 68, max: 80.3, rangeLabel: 'Skor 68 – < 80,3' },
+  { grade: 'C' as const, min: 51, max: 68, rangeLabel: 'Skor 51 – < 68' },
+  { grade: 'D' as const, min: 25, max: 51, rangeLabel: 'Skor 25 – < 51' },
+  { grade: 'F' as const, min: 0, max: 25, rangeLabel: 'Skor < 25' },
+] as const;
+
+export const SUS_ADJECTIVE_RANGES = [
+  { label: 'Worst Imaginable', lines: ['WORST', 'IMAGINABLE'], min: 0, max: 25 },
+  { label: 'Poor', lines: ['POOR'], min: 25, max: 39 },
+  { label: 'OK', lines: ['OK'], min: 39, max: 52 },
+  { label: 'Good', lines: ['GOOD'], min: 52, max: 73 },
+  { label: 'Excellent', lines: ['EXCELLENT'], min: 73, max: 85 },
+  { label: 'Best Imaginable', lines: ['BEST', 'IMAGINABLE'], min: 85, max: 100 },
+] as const;
+
 export interface SusItemDiagnostic {
   index: number;
   code: string;
