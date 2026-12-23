@@ -127,6 +127,7 @@ export interface StudyDetail {
   enableClickTracking: boolean;
   enableSessionReplay: boolean;
   enableSus: boolean;
+  enableWarmup?: boolean;
   consentEnabled?: boolean;
   consentText?: string;
   devicePolicy?: StudyDevicePolicy;

@@ -167,6 +167,7 @@ export const studies = pgTable(
     enableClickTracking: boolean('enable_click_tracking').default(true).notNull(),
     enableSessionReplay: boolean('enable_session_replay').default(true).notNull(),
     enableSus: boolean('enable_sus').default(true).notNull(),
+    enableWarmup: boolean('enable_warmup').default(false).notNull(),
     consentEnabled: boolean('consent_enabled').default(false).notNull(),
     consentText: text('consent_text').default(DEFAULT_CONSENT_TEXT).notNull(),
     devicePolicy: varchar('device_policy', { length: 24 }).default('any').notNull(),

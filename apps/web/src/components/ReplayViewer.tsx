@@ -1,17 +1,26 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import rrwebPlayer from 'rrweb-player';
 import 'rrweb-player/dist/style.css';
 import {
   Bookmark,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   CornerUpLeft,
   FastForward,
   Film,
   Lightbulb,
   Play,
   ShieldAlert,
+  SkipForward,
+  Sparkles,
+  X,
   Zap,
 } from 'lucide-react';
+import {
+  buildFrictionHighlightWindows,
+  type FrictionHighlightSegment,
+} from '@utest/shared';
 import { EmptyState } from './EmptyState.js';
 
 export interface TimelineMarker {
@@ -26,7 +35,7 @@ const MARKER_STYLE: Record<
 > = {
   task_start: {
     icon: Play,
-    cls: 'bg-ios-fill-secondary text-ios-ink border-ios-sep hover:bg-ios-fill',
+    cls: 'bg-mz-tile text-mz-ink border-mz-border hover:bg-mz-tile/80',
     pinCls: 'bg-zinc-700 dark:bg-zinc-300',
   },
   hint_opened: {
@@ -74,12 +83,18 @@ export function ReplayViewer({
   seekRequest,
   initialSeekTimestampMs,
   onCaptureMoment,
+  autoStartHighlights = false,
+  nextIssueSession = null,
+  onAutoNextIssueSession,
 }: {
   events: unknown[];
   markers: TimelineMarker[];
   seekRequest?: { timestampMs: number; nonce: number } | null;
   initialSeekTimestampMs?: number | null;
   onCaptureMoment?: (timestampMs: number, offsetMs: number) => void;
+  autoStartHighlights?: boolean;
+  nextIssueSession?: { id: string; participantCode: string } | null;
+  onAutoNextIssueSession?: (nextSessionId: string) => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<rrwebPlayer | null>(null);
@@ -90,6 +105,10 @@ export function ReplayViewer({
 
   const [speed, setSpeed] = useState<1 | 2 | 4>(1);
   const [skipInactive, setSkipInactive] = useState(true);
+  const [highlightsMode, setHighlightsMode] = useState(false);
+  const [activeHighlightIdx, setActiveHighlightIdx] = useState(0);
+  const [autoNextEnabled, setAutoNextEnabled] = useState(true);
+  const [autoNextCountdown, setAutoNextCountdown] = useState<number | null>(null);
 
   const firstTs = (events[0] as { timestamp?: number } | undefined)?.timestamp ?? 0;
   const lastTs =
@@ -98,6 +117,25 @@ export function ReplayViewer({
 
   const firstTsRef = useRef(firstTs);
   firstTsRef.current = firstTs;
+
+  const frictionWindows: FrictionHighlightSegment[] = useMemo(
+    () => buildFrictionHighlightWindows(markers, firstTs, computedDurationMs),
+    [markers, firstTs, computedDurationMs],
+  );
+  const frictionWindowsRef = useRef(frictionWindows);
+  frictionWindowsRef.current = frictionWindows;
+
+  const jumpToHighlight = useCallback((idx: number, autoPlay = true) => {
+    const wins = frictionWindowsRef.current;
+    if (wins.length === 0) return;
+    const safeIdx = Math.max(0, Math.min(wins.length - 1, idx));
+    setActiveHighlightIdx(safeIdx);
+    setAutoNextCountdown(null);
+    const seg = wins[safeIdx];
+    if (playerRef.current && typeof playerRef.current.goto === 'function') {
+      playerRef.current.goto(seg.startOffsetMs, autoPlay);
+    }
+  }, []);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -124,12 +162,24 @@ export function ReplayViewer({
     playerRef.current = player;
     setSpeed(1);
     setSkipInactive(true);
+    setAutoNextCountdown(null);
 
-    if (typeof initialSeekTimestampMs === 'number' && initialSeekTimestampMs > firstTs) {
-      const offset = Math.max(0, initialSeekTimestampMs - firstTs);
+    if (autoStartHighlights && frictionWindowsRef.current.length > 0) {
+      setHighlightsMode(true);
+      setActiveHighlightIdx(0);
+      const firstSeg = frictionWindowsRef.current[0];
       window.setTimeout(() => {
-        player.goto(offset, false);
-      }, 60);
+        player.goto(firstSeg.startOffsetMs, true);
+      }, 80);
+    } else {
+      setHighlightsMode(false);
+      setActiveHighlightIdx(0);
+      if (typeof initialSeekTimestampMs === 'number' && initialSeekTimestampMs > firstTs) {
+        const offset = Math.max(0, initialSeekTimestampMs - firstTs);
+        window.setTimeout(() => {
+          player.goto(offset, false);
+        }, 60);
+      }
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -184,20 +234,91 @@ export function ReplayViewer({
       playerRef.current = null;
       el.innerHTML = '';
     };
-  }, [events, firstTs, computedDurationMs, initialSeekTimestampMs]);
+  }, [events, firstTs, computedDurationMs, initialSeekTimestampMs, autoStartHighlights]);
+
+  // Friction Highlights playback loop: skips idle/normal parts and plays only [-3s..+4s] friction segments
+  useEffect(() => {
+    if (!highlightsMode || frictionWindows.length === 0) return;
+    const timer = window.setInterval(() => {
+      const player = playerRef.current;
+      if (!player) return;
+      const replayer = player.getReplayer();
+      if (!replayer) return;
+      const currentMs = replayer.getCurrentTime();
+      const seg = frictionWindows[activeHighlightIdx];
+      if (!seg) return;
+
+      if (currentMs >= seg.endOffsetMs - 80) {
+        if (activeHighlightIdx + 1 < frictionWindows.length) {
+          const nextIdx = activeHighlightIdx + 1;
+          setActiveHighlightIdx(nextIdx);
+          player.goto(frictionWindows[nextIdx].startOffsetMs, true);
+        } else {
+          player.pause();
+          if (autoNextEnabled && nextIssueSession && onAutoNextIssueSession) {
+            setAutoNextCountdown((prev) => (prev === null ? 3 : prev));
+          } else {
+            setHighlightsMode(false);
+          }
+        }
+      }
+    }, 180);
+    return () => window.clearInterval(timer);
+  }, [
+    highlightsMode,
+    frictionWindows,
+    activeHighlightIdx,
+    autoNextEnabled,
+    nextIssueSession,
+    onAutoNextIssueSession,
+  ]);
+
+  // Countdown before auto-advancing to the next problematic session
+  useEffect(() => {
+    if (autoNextCountdown === null) return;
+    if (autoNextCountdown <= 0) {
+      setAutoNextCountdown(null);
+      if (nextIssueSession && onAutoNextIssueSession) {
+        onAutoNextIssueSession(nextIssueSession.id);
+      }
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setAutoNextCountdown((c) => (c !== null ? c - 1 : null));
+    }, 1000);
+    return () => window.clearTimeout(id);
+  }, [autoNextCountdown, nextIssueSession, onAutoNextIssueSession]);
 
   useEffect(() => {
     if (!seekRequest || !playerRef.current) return;
+    setHighlightsMode(false);
+    setAutoNextCountdown(null);
     const offset = Math.max(0, seekRequest.timestampMs - firstTsRef.current);
     playerRef.current.goto(offset, true);
   }, [seekRequest]);
 
   const seekToMarker = (timestampMs: number) => {
+    setHighlightsMode(false);
+    setAutoNextCountdown(null);
     const offset = Math.max(0, timestampMs - firstTs);
     if (playerRef.current && typeof playerRef.current.goto === 'function') {
       playerRef.current.goto(offset, true);
     }
   };
+
+  const toggleHighlightsMode = () => {
+    if (frictionWindows.length === 0) return;
+    if (highlightsMode) {
+      setHighlightsMode(false);
+      setAutoNextCountdown(null);
+      playerRef.current?.pause();
+      return;
+    }
+    setHighlightsMode(true);
+    jumpToHighlight(0, true);
+  };
+
+  const activeSegment = frictionWindows[activeHighlightIdx] ?? null;
 
   return (
     <div className="space-y-4">
@@ -207,16 +328,38 @@ export function ReplayViewer({
           message="Rekaman DOM tidak tersedia untuk sesi ini."
         />
       ) : (
-        <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ios-secondary">
+        <div className="bg-mz-surface border border-mz-border rounded-xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-mz-muted">
             <div className="flex items-center gap-2">
-              <span className="font-semibold text-ios-ink">Pemutar Session Replay</span>
-              <span className="font-mono text-[11px] text-ios-secondary tabular-nums">
+              <span className="font-semibold text-mz-ink">Pemutar Session Replay</span>
+              <span className="font-mono text-[11px] text-mz-muted tabular-nums">
                 {formatOffset(computedDurationMs)}
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={frictionWindows.length === 0}
+                aria-pressed={highlightsMode}
+                onClick={toggleHighlightsMode}
+                title={
+                  frictionWindows.length > 0
+                    ? `Putar hanya ${frictionWindows.length} segmen friksi (−3 dtk .. +4 dtk)`
+                    : 'Tidak ada momen friksi di sesi ini'
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors tabular-nums ${
+                  frictionWindows.length === 0
+                    ? 'bg-mz-tile text-mz-muted border-mz-border opacity-60 cursor-not-allowed'
+                    : highlightsMode
+                      ? 'bg-rose-600 text-white border-rose-600 shadow-xs cursor-pointer'
+                      : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100/80 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30 cursor-pointer'
+                }`}
+              >
+                <Zap className="w-3 h-3" aria-hidden="true" />
+                {highlightsMode ? 'Stop Momen Friksi' : `Putar Momen Friksi (${frictionWindows.length})`}
+              </button>
+
               {onCaptureMoment && (
                 <button
                   type="button"
@@ -227,13 +370,14 @@ export function ReplayViewer({
                     onCaptureMoment(firstTs + offsetMs, offsetMs);
                   }}
                   title="Tandai momen saat ini (Shortcut: N)"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-ios-sep bg-ios-surface text-[11px] font-medium text-ios-ink hover:bg-ios-fill-secondary cursor-pointer utest-pressable"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-mz-border bg-mz-surface text-[11px] font-medium text-mz-ink hover:bg-mz-tile cursor-pointer utest-pressable"
                 >
-                  <Bookmark className="w-3 h-3 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                  <Bookmark className="w-3 h-3 text-mz-accent" aria-hidden="true" />
                   Tandai Momen
                 </button>
               )}
-              <div className="inline-flex rounded-xl bg-ios-fill p-0.5">
+
+              <div className="inline-flex rounded-lg bg-mz-tile border border-mz-border p-0.5">
                 {([1, 2, 4] as const).map((s) => (
                   <button
                     key={s}
@@ -243,10 +387,10 @@ export function ReplayViewer({
                       playerRef.current?.setSpeed(s);
                       setSpeed(s);
                     }}
-                    className={`px-2 py-0.5 text-[11px] font-medium rounded-lg tabular-nums cursor-pointer ${
+                    className={`px-2 py-0.5 text-[11px] font-medium rounded-md tabular-nums cursor-pointer ${
                       speed === s
-                        ? 'bg-ios-surface dark:bg-ios-elevated text-ios-ink shadow-xs'
-                        : 'text-ios-secondary hover:text-ios-ink'
+                        ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
+                        : 'text-mz-muted hover:text-mz-ink'
                     }`}
                   >
                     {s}x
@@ -261,44 +405,165 @@ export function ReplayViewer({
                   playerRef.current?.toggleSkipInactive();
                   setSkipInactive((v) => !v);
                 }}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[11px] font-medium cursor-pointer ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer ${
                   skipInactive
-                    ? 'bg-ios-primary text-ios-primary-fg border-transparent'
-                    : 'bg-ios-surface text-ios-ink border-ios-sep hover:bg-ios-fill-secondary'
+                    ? 'bg-mz-accent text-white border-mz-accent'
+                    : 'bg-mz-surface text-mz-ink border-mz-border hover:bg-mz-tile'
                 }`}
               >
                 <FastForward className="w-3 h-3" aria-hidden="true" />
                 Skip Idle
               </button>
 
-              <span className="hidden xl:inline-flex items-center gap-1 text-[11px] text-ios-secondary">
-                <kbd className="px-1.5 py-0.5 rounded bg-ios-fill-secondary border border-ios-sep text-ios-secondary font-mono">
+              <span className="hidden xl:inline-flex items-center gap-1 text-[11px] text-mz-muted">
+                <kbd className="px-1.5 py-0.5 rounded bg-mz-tile border border-mz-border text-mz-muted font-mono">
                   Space
                 </kbd>
-                <kbd className="px-1.5 py-0.5 rounded bg-ios-fill-secondary border border-ios-sep text-ios-secondary font-mono">
+                <kbd className="px-1.5 py-0.5 rounded bg-mz-tile border border-mz-border text-mz-muted font-mono">
                   ←/→
                 </kbd>
-                <kbd className="px-1.5 py-0.5 rounded bg-ios-fill-secondary border border-ios-sep text-ios-secondary font-mono">
+                <kbd className="px-1.5 py-0.5 rounded bg-mz-tile border border-mz-border text-mz-muted font-mono">
                   [/]
-                </kbd>
-                <kbd className="px-1.5 py-0.5 rounded bg-ios-fill-secondary border border-ios-sep text-ios-secondary font-mono">
-                  1/2/4
                 </kbd>
               </span>
             </div>
           </div>
 
+          {/* Friction Highlights HUD Strip */}
+          {highlightsMode && activeSegment && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50/75 dark:bg-rose-500/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+            >
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10.5px] font-semibold tabular-nums">
+                  <Sparkles className="w-3 h-3" aria-hidden="true" />
+                  Highlight {activeHighlightIdx + 1}/{frictionWindows.length}
+                </span>
+                <span className="font-semibold text-mz-ink truncate">
+                  {activeSegment.primaryLabel}
+                </span>
+                <span className="font-mono text-[11px] text-mz-muted tabular-nums">
+                  {formatOffset(activeSegment.startOffsetMs)} – {formatOffset(activeSegment.endOffsetMs)}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-mz-border bg-mz-surface overflow-hidden">
+                  <button
+                    type="button"
+                    aria-label="Highlight sebelumnya"
+                    disabled={activeHighlightIdx <= 0}
+                    onClick={() => jumpToHighlight(activeHighlightIdx - 1, true)}
+                    className="p-1 text-mz-ink hover:bg-mz-tile disabled:opacity-40 cursor-pointer border-r border-mz-border"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Highlight berikutnya"
+                    disabled={activeHighlightIdx >= frictionWindows.length - 1}
+                    onClick={() => jumpToHighlight(activeHighlightIdx + 1, true)}
+                    className="p-1 text-mz-ink hover:bg-mz-tile disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                {nextIssueSession && onAutoNextIssueSession && (
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-mz-ink cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoNextEnabled}
+                      onChange={(e) => {
+                        setAutoNextEnabled(e.target.checked);
+                        if (!e.target.checked) setAutoNextCountdown(null);
+                      }}
+                    />
+                    Auto-Next ke {nextIssueSession.participantCode}
+                  </label>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Auto-Next Countdown Banner */}
+          {autoNextCountdown !== null && nextIssueSession && onAutoNextIssueSession && (
+            <div className="rounded-xl border border-mz-accent-border bg-mz-accent-soft px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-mz-ink tabular-nums">
+                Momen friksi selesai. Lanjut ke sesi bermasalah berikutnya (
+                <strong>{nextIssueSession.participantCode}</strong>) dalam{' '}
+                <strong>{autoNextCountdown} dtk</strong>...
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAutoNextCountdown(null);
+                    onAutoNextIssueSession(nextIssueSession.id);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-mz-accent text-white text-[11px] font-semibold hover:bg-mz-accent-hover cursor-pointer"
+                >
+                  <SkipForward className="w-3 h-3" aria-hidden="true" />
+                  Lanjut Sekarang
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAutoNextCountdown(null);
+                    setHighlightsMode(false);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-mz-border bg-mz-surface text-[11px] text-mz-muted hover:text-mz-ink cursor-pointer"
+                >
+                  <X className="w-3 h-3" aria-hidden="true" />
+                  Batal
+                </button>
+              </div>
+            </div>
+          )}
+
           <div ref={containerRef} className="overflow-x-auto flex justify-center" />
 
-          {/* Visual Marker Scrubber Strip */}
+          {/* Visual Marker Scrubber Strip + Friction Window Bands */}
           {markers.length > 0 && (
             <div className="pt-1 space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-ios-secondary font-mono tabular-nums">
+              <div className="flex items-center justify-between text-[11px] text-mz-muted font-mono tabular-nums">
                 <span>00:00</span>
-                <span>Peta Kejadian</span>
+                <span>
+                  Peta Kejadian
+                  {frictionWindows.length > 0 ? ` · ${frictionWindows.length} zona friksi` : ''}
+                </span>
                 <span>{formatOffset(computedDurationMs)}</span>
               </div>
-              <div className="relative h-4 bg-ios-fill-secondary border border-ios-sep rounded-full overflow-hidden">
+              <div className="relative h-4 bg-mz-tile border border-mz-border rounded-full overflow-hidden">
+                {/* Friction highlight window shading */}
+                {frictionWindows.map((win) => {
+                  const leftPct = (win.startOffsetMs / computedDurationMs) * 100;
+                  const widthPct = Math.max(
+                    1.5,
+                    ((win.endOffsetMs - win.startOffsetMs) / computedDurationMs) * 100,
+                  );
+                  const isCurrent = highlightsMode && activeHighlightIdx === win.index;
+                  return (
+                    <button
+                      key={`win-${win.index}`}
+                      type="button"
+                      title={`Zona Friksi ${win.index + 1}: ${win.primaryLabel} (${formatOffset(win.startOffsetMs)}–${formatOffset(win.endOffsetMs)})`}
+                      onClick={() => {
+                        setHighlightsMode(true);
+                        jumpToHighlight(win.index, true);
+                      }}
+                      style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                      className={`absolute inset-y-0 transition-colors cursor-pointer ${
+                        isCurrent
+                          ? 'bg-rose-500/45 dark:bg-rose-400/50'
+                          : 'bg-rose-400/25 dark:bg-rose-500/25 hover:bg-rose-400/40'
+                      }`}
+                    />
+                  );
+                })}
+
                 {markers.map((m, i) => {
                   const offset = Math.max(0, m.timestampMs - firstTs);
                   const pct = Math.max(
@@ -325,8 +590,8 @@ export function ReplayViewer({
       )}
 
       {markers.length > 0 && (
-        <div className="bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-4 space-y-2.5">
-          <h3 className="text-xs font-semibold text-ios-ink">Timeline Markers</h3>
+        <div className="bg-mz-surface border border-mz-border rounded-xl p-4 space-y-2.5">
+          <h3 className="text-xs font-semibold text-mz-ink">Timeline Markers</h3>
           <div className="flex flex-wrap gap-2">
             {markers.map((m, i) => {
               const style = MARKER_STYLE[m.type];
@@ -337,7 +602,7 @@ export function ReplayViewer({
                   key={i}
                   type="button"
                   onClick={() => seekToMarker(m.timestampMs)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs transition-colors cursor-pointer ${style.cls}`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition-colors cursor-pointer ${style.cls}`}
                 >
                   <Icon className="w-3 h-3 shrink-0" aria-hidden="true" />
                   <span>{m.label}</span>

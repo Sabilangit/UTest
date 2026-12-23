@@ -2,6 +2,8 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import {
   INVITE_SOURCES,
   buildAutoIssueFlags,
+  buildOpenTextInsights,
+  buildStudyDropoffFunnel,
   calculateSusBreakdown,
   computeSegmentCrossTabs,
   computeUsabilityMetrics,
@@ -13,6 +15,7 @@ import {
   type HintSource,
   type MissionResultStatus,
   type NarrativeTaskStat,
+  type OpenTextQuoteInput,
   type ProfileFieldDef,
   type TaskScenarioRow,
   type UsabilityMetricTaskInput,
@@ -24,6 +27,7 @@ import {
   missions,
   sessions,
   studies,
+  studyRetests,
   surveyAnswers,
   surveyQuestions,
 } from '../db/schema.js';
@@ -70,7 +74,7 @@ async function computeStudyAnalyticsAndTables(
   await ensureResearchUpgradeSchema();
   await resolveExpiredDropOffs(studyId);
 
-  const [studyRow, studyMissions, allStudySessionsRaw, studyQuestions] = await Promise.all([
+  const [studyRow, studyMissions, allStudySessionsRaw, studyQuestions, retestRows] = await Promise.all([
     preloadedStudy
       ? Promise.resolve(preloadedStudy)
       : db.select().from(studies).where(eq(studies.id, studyId)).then((rows) => rows[0]),
@@ -81,6 +85,15 @@ async function computeStudyAnalyticsAndTables(
       .where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, false)))
       .orderBy(asc(sessions.participantSeq)),
     getCachedSurveyQuestions(studyId),
+    db
+      .select({
+        sourceStudyId: studyRetests.sourceStudyId,
+        sourceMissionId: studyRetests.sourceMissionId,
+        targetMissionId: studyRetests.targetMissionId,
+      })
+      .from(studyRetests)
+      .where(eq(studyRetests.targetStudyId, studyId))
+      .limit(1),
   ]);
   const study = studyRow;
   if (!study) return null;
@@ -556,6 +569,96 @@ async function computeStudyAnalyticsAndTables(
 
   const usabilityMetrics = computeUsabilityMetrics(metricTaskInputs);
 
+  const surveyAnsweredSessions = new Set<string>();
+  for (const s of studySessions) {
+    if (s.susScore !== null) surveyAnsweredSessions.add(s.id);
+  }
+  for (const a of allSurveyAnswers) {
+    if (a.answerValue.trim() !== '') surveyAnsweredSessions.add(a.sessionId);
+  }
+
+  const studyFunnel = buildStudyDropoffFunnel({
+    totalSessions,
+    completedSessions: completedCount,
+    screeningEnabled: (study.screeningRules?.length ?? 0) > 0,
+    enableSus: study.enableSus,
+    hasCustomSurvey: studyQuestions.length > 0,
+    missions: studyMissions.map((m) => ({
+      missionId: m.id,
+      orderIndex: m.orderIndex,
+      title: m.title,
+    })),
+    attempts: allResults.map((r) => ({
+      sessionId: r.sessionId,
+      missionId: r.missionId,
+      status: r.status as MissionResultStatus,
+    })),
+    surveyRespondedSessionCount: surveyAnsweredSessions.size,
+  });
+
+  const openTextInputs: OpenTextQuoteInput[] = [];
+  for (const t of taskTables) {
+    for (const q of t.qualitative) {
+      if (q.feedbackText.trim()) {
+        openTextInputs.push({
+          id: `tf_${q.resultId}`,
+          source: 'task_feedback',
+          sourceLabel: `Task ${t.orderIndex}: ${t.title}`,
+          sessionId: q.sessionId,
+          participantCode: q.participantCode,
+          missionId: t.missionId,
+          taskOrderIndex: t.orderIndex,
+          status: q.status,
+          seqScore: q.seqScore,
+          text: q.feedbackText,
+        });
+      }
+      const noteCombined = [q.usabilityIssue.trim(), q.researcherNote.trim()]
+        .filter(Boolean)
+        .join(' — ');
+      if (noteCombined) {
+        openTextInputs.push({
+          id: `rn_${q.resultId}`,
+          source: 'researcher_note',
+          sourceLabel: `Catatan Peneliti · Task ${t.orderIndex}`,
+          sessionId: q.sessionId,
+          participantCode: q.participantCode,
+          missionId: t.missionId,
+          taskOrderIndex: t.orderIndex,
+          status: q.status,
+          seqScore: q.seqScore,
+          text: noteCombined,
+        });
+      }
+    }
+  }
+  for (const sq of customSurvey) {
+    if (sq.questionType !== 'open_text') continue;
+    for (const resp of sq.responses) {
+      if (resp.answerValue.trim()) {
+        openTextInputs.push({
+          id: `so_${sq.questionId}_${resp.sessionId}`,
+          source: 'survey_open',
+          sourceLabel: `Survei: ${sq.prompt}`,
+          sessionId: resp.sessionId,
+          participantCode: resp.participantCode,
+          text: resp.answerValue,
+        });
+      }
+    }
+  }
+  const textInsights = buildOpenTextInsights(openTextInputs);
+
+  const retestRow = retestRows[0];
+  const retestLink =
+    retestRow?.sourceStudyId && retestRow?.sourceMissionId && retestRow?.targetMissionId
+      ? {
+          sourceStudyId: retestRow.sourceStudyId,
+          sourceMissionId: retestRow.sourceMissionId,
+          targetMissionId: retestRow.targetMissionId,
+        }
+      : null;
+
   return {
     study: {
       id: study.id,
@@ -583,6 +686,9 @@ async function computeStudyAnalyticsAndTables(
       usabilityMetrics,
       filterOptions,
       crossTabs,
+      studyFunnel,
+      textInsights,
+      retestLink,
       funnel: narrativeTasks.map((t) => ({
         orderIndex: t.orderIndex,
         title: t.title,

@@ -43,6 +43,7 @@ export async function duplicateStudy(
       enableClickTracking: study.enableClickTracking,
       enableSessionReplay: study.enableSessionReplay,
       enableSus: study.enableSus,
+      enableWarmup: study.enableWarmup,
       consentEnabled: study.consentEnabled,
       consentText: study.consentText,
       devicePolicy: study.devicePolicy,

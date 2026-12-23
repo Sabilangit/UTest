@@ -297,6 +297,10 @@ export function ensureReportUpgradeSchema(): Promise<void> {
               SELECT 1 FROM information_schema.columns
               WHERE table_schema = 'public' AND table_name = 'studies' AND column_name = 'report_share_config'
             )
+            AND EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'studies' AND column_name = 'enable_warmup'
+            )
           ) AS ready
         `);
         if (Boolean(rows[0]?.ready)) return;
@@ -312,6 +316,7 @@ export function ensureReportUpgradeSchema(): Promise<void> {
           ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "report_share_enabled" boolean DEFAULT false NOT NULL;
           ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "report_share_pin_hash" text;
           ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "report_share_config" jsonb DEFAULT NULL;
+          ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "enable_warmup" boolean DEFAULT false NOT NULL;
           CREATE UNIQUE INDEX IF NOT EXISTS "studies_report_share_token_uidx"
             ON "studies" ("report_share_token")
             WHERE "report_share_token" IS NOT NULL;

@@ -26,6 +26,7 @@ import type {
 import { apiFetch, ApiError } from '../../api/client.js';
 import { MazeBlockIcon } from '../../components/maze/index.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
+import { WarmupSandboxCard } from '../../components/participant/WarmupSandboxCard.js';
 import { Button, Input, Select } from '../../components/ui/index.js';
 import { UTestLogo } from '../../components/UTestLogo.js';
 import {
@@ -50,6 +51,7 @@ interface PublicStudyInfo {
   isPreview: boolean;
   missionCount: number;
   enableSus: boolean;
+  enableWarmup?: boolean;
   enableClickTracking?: boolean;
   enableSessionReplay?: boolean;
   consentEnabled?: boolean;
@@ -88,6 +90,7 @@ export function WelcomePage() {
   const [qrUrl, setQrUrl] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
   const [resumeDismissed, setResumeDismissed] = useState(false);
+  const [warmupRedirectUrl, setWarmupRedirectUrl] = useState<string | null>(null);
   const [storedResume] = useState(() =>
     previewToken ? null : readParticipantResumeSession(shortCode),
   );
@@ -257,12 +260,28 @@ export function WelcomePage() {
           staleTime: 5 * 60_000,
         });
       }
+      if (study.enableWarmup) {
+        setSubmitting(false);
+        setWarmupRedirectUrl(res.redirectUrl);
+        return;
+      }
       navigateToTargetUrl(res.redirectUrl);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Gagal memulai sesi.');
       setSubmitting(false);
     }
   };
+
+  if (warmupRedirectUrl) {
+    return (
+      <WarmupSandboxCard
+        studyTitle={study.title}
+        targetType={study.targetType ?? 'web'}
+        missionCount={study.missionCount}
+        onContinue={() => navigateToTargetUrl(warmupRedirectUrl)}
+      />
+    );
+  }
 
   return (
     <div className="min-h-dvh mz-workspace bg-mz-canvas grid grid-cols-1 md:grid-cols-2 relative">

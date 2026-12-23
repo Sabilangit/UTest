@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Bookmark, ChevronLeft, ChevronRight, Clock, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bookmark, ChevronLeft, ChevronRight, Clock, Trash2, Zap } from 'lucide-react';
 import {
   DEFAULT_ISSUE_TAGS,
   NIELSEN_SEVERITY_LEVELS,
@@ -35,6 +35,7 @@ interface ReplayResponse {
   adjacentSessions?: {
     prev: { id: string; participantCode: string } | null;
     next: { id: string; participantCode: string } | null;
+    nextIssue?: { id: string; participantCode: string } | null;
   };
   session: {
     id: string;
@@ -321,6 +322,8 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
   const initialSeekTimestampMs = missingMoment ? null : requestedTimestampMs ?? targetMission?.startedAtMs ?? null;
   const prevSess = data.adjacentSessions?.prev ?? null;
   const nextSess = data.adjacentSessions?.next ?? null;
+  const nextIssueSess = data.adjacentSessions?.nextIssue ?? null;
+  const autoStartHighlights = searchParams.get('highlights') === '1';
   const replayNotes = data.replayNotes ?? [];
   const studyIssues = data.studyIssues ?? [];
 
@@ -395,6 +398,17 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {nextIssueSess && (
+              <Link
+                to={`/studies/${studyId}/sessions/${nextIssueSess.id}?highlights=1`}
+                title={`Lompat langsung ke sesi bermasalah berikutnya (${nextIssueSess.participantCode})`}
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 hover:bg-rose-100/80 transition-colors tabular-nums"
+              >
+                <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+                Friksi Berikutnya ({nextIssueSess.participantCode})
+              </Link>
+            )}
+
             {(prevSess || nextSess) && (
               <div className="inline-flex items-center rounded-lg border border-mz-border bg-mz-surface overflow-hidden text-xs tabular-nums">
                 {prevSess ? (
@@ -460,6 +474,11 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
                 seekRequest={seekRequest}
                 initialSeekTimestampMs={initialSeekTimestampMs}
                 onCaptureMoment={handleCaptureMoment}
+                autoStartHighlights={autoStartHighlights}
+                nextIssueSession={nextIssueSess}
+                onAutoNextIssueSession={(nextId) =>
+                  navigate(`/studies/${studyId}/sessions/${nextId}?highlights=1`)
+                }
               />
             </ErrorBoundary>
           </div>

@@ -195,6 +195,9 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
   const pageUrlQuery = c.req.query('pageUrl');
   const viewportBucket = (c.req.query('viewportBucket') || 'desktop') as ViewportBucket;
   const missionId = c.req.query('missionId');
+  const rawOutcome = c.req.query('outcome');
+  const outcome: 'success' | 'failed' | undefined =
+    rawOutcome === 'success' || rawOutcome === 'failed' ? rawOutcome : undefined;
 
   const [distinctUrlRows, screens] = await Promise.all([
     db
@@ -267,9 +270,46 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
     clickFilters.push(eq(clickEvents.missionId, missionId));
   }
 
+  let outcomeEmpty = false;
+  if (outcome) {
+    if (missionId) {
+      const outcomeSessions = await db
+        .selectDistinct({ sessionId: missionResults.sessionId })
+        .from(missionResults)
+        .innerJoin(sessions, eq(sessions.id, missionResults.sessionId))
+        .where(
+          and(
+            eq(missionResults.missionId, missionId),
+            eq(sessions.studyId, studyId),
+            eq(sessions.isPreview, false),
+            eq(sessions.excludedFromStats, false),
+            outcome === 'success'
+              ? eq(missionResults.status, 'success')
+              : inArray(missionResults.status, ['give_up', 'drop_off']),
+          ),
+        );
+      if (outcomeSessions.length === 0) {
+        outcomeEmpty = true;
+      } else {
+        clickFilters.push(
+          inArray(
+            clickEvents.sessionId,
+            outcomeSessions.map((r) => r.sessionId),
+          ),
+        );
+      }
+    } else {
+      clickFilters.push(
+        eq(sessions.status, outcome === 'success' ? 'completed' : 'abandoned'),
+      );
+    }
+  }
+
   const [filtered, snapshotRows, screenHotspots] = await Promise.all([
-    db
-      .select({
+    outcomeEmpty
+      ? Promise.resolve([])
+      : db
+          .select({
         id: clickEvents.id,
         studyId: clickEvents.studyId,
         sessionId: clickEvents.sessionId,
@@ -628,7 +668,7 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
       ? getCachedReplayEvents(sessionId, sess.replayBytesTotal)
       : undefined;
 
-  const [prevRows, nextRows, chunks, results, studyMissions, clicks, issueList] = await Promise.all([
+  const [prevRows, nextRows, nextIssueRows, chunks, results, studyMissions, clicks, issueList] = await Promise.all([
     sess.participantSeq !== null
       ? db
           .select({ id: sessions.id, participantSeq: sessions.participantSeq })
@@ -652,6 +692,31 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
               eq(sessions.studyId, studyId),
               eq(sessions.isPreview, false),
               gt(sessions.participantSeq, sess.participantSeq),
+            ),
+          )
+          .orderBy(asc(sessions.participantSeq))
+          .limit(1)
+      : Promise.resolve([]),
+    sess.participantSeq !== null
+      ? db
+          .selectDistinct({
+            id: sessions.id,
+            participantSeq: sessions.participantSeq,
+          })
+          .from(sessions)
+          .innerJoin(missionResults, eq(missionResults.sessionId, sessions.id))
+          .where(
+            and(
+              eq(sessions.studyId, studyId),
+              eq(sessions.isPreview, false),
+              gt(sessions.participantSeq, sess.participantSeq),
+              or(
+                gt(missionResults.wrongClickCount, 0),
+                gt(missionResults.rageClickCount, 0),
+                gt(missionResults.offPathCount, 0),
+                eq(missionResults.usedHint, true),
+                inArray(missionResults.status, ['give_up', 'drop_off']),
+              ),
             ),
           )
           .orderBy(asc(sessions.participantSeq))
@@ -710,12 +775,16 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
 
   const prevRow = prevRows[0] ?? null;
   const nextRow = nextRows[0] ?? null;
+  const nextIssueRow = nextIssueRows[0] ?? null;
   const adjacentSessions = {
     prev: prevRow
       ? { id: prevRow.id, participantCode: `R${prevRow.participantSeq ?? '?'}` }
       : null,
     next: nextRow
       ? { id: nextRow.id, participantCode: `R${nextRow.participantSeq ?? '?'}` }
+      : null,
+    nextIssue: nextIssueRow
+      ? { id: nextIssueRow.id, participantCode: `R${nextIssueRow.participantSeq ?? '?'}` }
       : null,
   };
 
@@ -782,6 +851,16 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
         type: 'hint_opened',
         label: `Petunjuk ${prefix}`,
         timestampMs: r.hintUsedAt.getTime(),
+      });
+    }
+    if (r.offPathCount > 0) {
+      const approxTs = r.endedAt
+        ? Math.round((r.startedAt.getTime() + r.endedAt.getTime()) / 2)
+        : r.startedAt.getTime() + 2000;
+      markers.push({
+        type: 'off_path',
+        label: `Keluar Jalur ${prefix} (${r.offPathCount}x)`,
+        timestampMs: approxTs,
       });
     }
     if (r.endedAt) {

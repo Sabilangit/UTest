@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Columns2,
   Download,
   Monitor,
   MousePointerClick,
@@ -12,6 +13,10 @@ import type { ViewportBucket } from '@utest/shared';
 import { apiFetch } from '../api/client.js';
 import { MazeBlockIcon, MazeStatTile } from './maze/index.js';
 import { useToast } from './ToastProvider.js';
+import {
+  HeatmapCompareGrid,
+  type HeatmapComparePreset,
+} from './analytics/HeatmapCompareGrid.js';
 
 interface HeatmapClick {
   id: number;
@@ -58,9 +63,15 @@ type VisualMode = 'all' | 'first' | 'density';
 export function HeatmapCanvas({
   studyId,
   missions,
+  retestLink,
 }: {
   studyId: string;
   missions: { id: string; orderIndex: number; title: string }[];
+  retestLink?: {
+    sourceStudyId: string;
+    sourceMissionId: string;
+    targetMissionId: string;
+  } | null;
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -72,6 +83,7 @@ export function HeatmapCanvas({
   const [missionId, setMissionId] = useState('');
   const [onlyProblemClicks, setOnlyProblemClicks] = useState(false);
   const [visualMode, setVisualMode] = useState<VisualMode>('all');
+  const [compareMode, setCompareMode] = useState<'off' | HeatmapComparePreset>('off');
   const [radius, setRadius] = useState(26);
   const [opacityPct, setOpacityPct] = useState(80);
   const [showHotspots, setShowHotspots] = useState(true);
@@ -555,22 +567,70 @@ export function HeatmapCanvas({
           </label>
         </div>
 
-        {/* Thermal Density Spectrum Legend */}
-        <div className="flex items-center gap-2 text-[11px] text-mz-muted shrink-0">
-          <span>Dingin</span>
-          <span
-            aria-label="Spektrum kepadatan klik dari rendah (biru) hingga tinggi (merah)"
-            className="w-24 h-2.5 rounded-full border border-black/10"
-            style={{
-              background:
-                'linear-gradient(90deg, rgba(59,130,246,0.75) 0%, rgba(16,185,129,0.85) 35%, rgba(250,204,21,0.92) 70%, rgba(239,68,68,0.95) 100%)',
-            }}
-          />
-          <span>Panas</span>
+        {/* Thermal Density Spectrum Legend + Side-by-Side Comparison Switch */}
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div
+            role="group"
+            aria-label="Mode perbandingan heatmap"
+            className="inline-flex items-center rounded-lg bg-mz-tile border border-mz-border/70 p-0.5 text-[11px]"
+          >
+            <span className="inline-flex items-center gap-1 px-2 text-mz-muted">
+              <Columns2 className="w-3 h-3" aria-hidden="true" />
+            </span>
+            {(
+              [
+                { id: 'off', label: 'Tunggal' },
+                { id: 'device', label: 'Desktop vs Mobile' },
+                { id: 'outcome', label: 'Sukses vs Gagal' },
+                ...(retestLink ? [{ id: 'retest' as const, label: 'Before vs After' }] : []),
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={compareMode === opt.id}
+                onClick={() => setCompareMode(opt.id)}
+                className={`px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer ${
+                  compareMode === opt.id
+                    ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
+                    : 'text-mz-muted hover:text-mz-ink'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 text-[11px] text-mz-muted">
+            <span>Dingin</span>
+            <span
+              aria-label="Spektrum kepadatan klik dari rendah (biru) hingga tinggi (merah)"
+              className="w-20 h-2.5 rounded-full border border-black/10"
+              style={{
+                background:
+                  'linear-gradient(90deg, rgba(59,130,246,0.75) 0%, rgba(16,185,129,0.85) 35%, rgba(250,204,21,0.92) 70%, rgba(239,68,68,0.95) 100%)',
+              }}
+            />
+            <span>Panas</span>
+          </div>
         </div>
       </div>
 
-      {isLoading ? (
+      {compareMode !== 'off' ? (
+        <HeatmapCompareGrid
+          preset={compareMode}
+          studyId={studyId}
+          pageUrl={data?.activeUrl || pageUrl}
+          viewport={viewport}
+          missionId={missionId}
+          visualMode={visualMode}
+          onlyProblemClicks={onlyProblemClicks}
+          radius={radius}
+          opacityPct={opacityPct}
+          showHotspots={showHotspots}
+          retestLink={retestLink}
+        />
+      ) : isLoading ? (
         <div
           className="aspect-video w-full animate-pulse bg-ios-fill rounded-2xl"
           aria-hidden="true"

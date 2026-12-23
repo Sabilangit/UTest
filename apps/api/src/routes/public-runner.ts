@@ -152,6 +152,7 @@ publicRunnerRoutes.get('/studies/:shortCode', async (c) => {
       isPreview,
       missionCount: studyMissions.length,
       enableSus: study.enableSus,
+      enableWarmup: study.enableWarmup,
       enableClickTracking: study.enableClickTracking,
       enableSessionReplay: study.enableSessionReplay,
       consentEnabled: study.consentEnabled,

@@ -182,6 +182,7 @@ export const updateStudySchema = z.object({
   enableClickTracking: z.boolean().optional(),
   enableSessionReplay: z.boolean().optional(),
   enableSus: z.boolean().optional(),
+  enableWarmup: z.boolean().optional(),
   consentEnabled: z.boolean().optional(),
   consentText: z.string().max(1000).optional(),
   devicePolicy: studyDevicePolicySchema.optional(),

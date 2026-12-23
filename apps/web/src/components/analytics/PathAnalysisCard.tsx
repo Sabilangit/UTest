@@ -1,16 +1,20 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  Columns2,
   GitBranch,
   Play,
   Repeat2,
   XCircle,
 } from 'lucide-react';
 import type { MissionPathAnalysis, PathOutcome } from '@utest/shared';
+
+type PathGroup = MissionPathAnalysis['paths'][number];
+import { apiFetch } from '../../api/client.js';
 import { prefetchSessionReplay } from '../../utils/routePreload.js';
 
 interface PathAnalysisCardProps {
@@ -18,7 +22,14 @@ interface PathAnalysisCardProps {
   targetType: 'web' | 'prototype';
   analysis?: MissionPathAnalysis | null;
   isLoading?: boolean;
+  retestLink?: {
+    sourceStudyId: string;
+    sourceMissionId: string;
+    targetMissionId: string;
+  } | null;
 }
+
+type PathCompareMode = 'off' | 'device' | 'outcome' | 'retest';
 
 const OUTCOME_META: Record<
   PathOutcome,
@@ -52,15 +63,176 @@ const OUTCOME_META: Record<
   },
 };
 
+function CompactPathColumn({
+  title,
+  badgeTone,
+  totalSessions,
+  directPct,
+  indirectPct,
+  failedPct,
+  paths,
+  loading,
+  emptyLabel,
+}: {
+  title: string;
+  badgeTone: 'accent' | 'emerald' | 'rose' | 'neutral';
+  totalSessions: number;
+  directPct?: number;
+  indirectPct?: number;
+  failedPct?: number;
+  paths: PathGroup[];
+  loading?: boolean;
+  emptyLabel: string;
+}) {
+  const pillCls =
+    badgeTone === 'emerald'
+      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+      : badgeTone === 'rose'
+        ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+        : badgeTone === 'accent'
+          ? 'bg-mz-accent-soft text-mz-accent border-mz-accent-border'
+          : 'bg-mz-tile text-mz-ink border-mz-border';
+
+  return (
+    <div className="rounded-xl border border-mz-border bg-mz-canvas/50 p-3.5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full border font-semibold ${pillCls}`}>
+          {title}
+        </span>
+        <span className="text-[11px] text-mz-muted tabular-nums">
+          <strong className="text-mz-ink">{totalSessions}</strong> sesi
+        </span>
+      </div>
+
+      {loading ? (
+        <div className="space-y-2">
+          <div className="h-2.5 w-full bg-mz-tile animate-pulse rounded-full" />
+          <div className="h-16 w-full bg-mz-tile animate-pulse rounded-lg" />
+        </div>
+      ) : (
+        <>
+          {typeof directPct === 'number' &&
+            typeof indirectPct === 'number' &&
+            typeof failedPct === 'number' && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] tabular-nums">
+                  <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                    Langsung {directPct}%
+                  </span>
+                  <span className="text-amber-700 dark:text-amber-400">
+                    Muter {indirectPct}%
+                  </span>
+                  <span className="text-rose-700 dark:text-rose-400">
+                    Gagal {failedPct}%
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-mz-tile overflow-hidden flex">
+                  {directPct > 0 && (
+                    <div className="bg-emerald-600 dark:bg-emerald-400" style={{ width: `${directPct}%` }} />
+                  )}
+                  {indirectPct > 0 && (
+                    <div className="bg-amber-400" style={{ width: `${indirectPct}%` }} />
+                  )}
+                  {failedPct > 0 && (
+                    <div className="bg-rose-500" style={{ width: `${failedPct}%` }} />
+                  )}
+                </div>
+              </div>
+            )}
+
+          {paths.length === 0 ? (
+            <div className="text-xs text-mz-muted text-center py-5 border border-dashed border-mz-border rounded-lg">
+              {emptyLabel}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {paths.slice(0, 4).map((path, i) => (
+                <div
+                  key={path.signature}
+                  className="rounded-lg border border-mz-border bg-mz-surface p-2.5 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                    <span className="font-semibold text-mz-ink">
+                      #{i + 1} · {path.pct}% ({path.respondentCount} resp.)
+                    </span>
+                    <span className="text-mz-muted">
+                      {path.steps.length} langkah · {path.avgDurationSec} dtk
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 overflow-x-auto pb-0.5 text-[10.5px]">
+                    {path.steps.map((st, sIdx) => (
+                      <div key={`${st.key}-${sIdx}`} className="flex items-center gap-1 shrink-0">
+                        <span
+                          title={st.label}
+                          className={`px-2 py-0.5 rounded border max-w-[130px] truncate ${
+                            st.issueClicks > 0
+                              ? 'border-rose-300 bg-rose-50/70 text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200'
+                              : 'border-mz-border bg-mz-tile/70 text-mz-ink'
+                          }`}
+                        >
+                          {st.label}
+                        </span>
+                        {sIdx < path.steps.length - 1 && (
+                          <ArrowRight className="w-3 h-3 text-mz-muted shrink-0" aria-hidden="true" />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 export function PathAnalysisCard({
   studyId,
   targetType,
   analysis,
   isLoading = false,
+  retestLink = null,
 }: PathAnalysisCardProps) {
   const queryClient = useQueryClient();
   const [outcomeFilter, setOutcomeFilter] = useState<'all' | PathOutcome>('all');
+  const [compareMode, setCompareMode] = useState<PathCompareMode>('off');
   const [expandedSig, setExpandedSig] = useState<string | null>(null);
+
+  const canCompareRetest = Boolean(
+    retestLink && analysis && retestLink.targetMissionId === analysis.missionId,
+  );
+
+  const desktopQuery = useQuery({
+    queryKey: ['paths-compare', studyId, analysis?.missionId, 'desktop'],
+    queryFn: () =>
+      apiFetch<{ tasks: MissionPathAnalysis[] }>(
+        `/api/studies/${studyId}/paths?missionId=${encodeURIComponent(analysis!.missionId)}&viewport=desktop`,
+      ),
+    enabled: compareMode === 'device' && Boolean(analysis?.missionId),
+    staleTime: 30_000,
+  });
+
+  const mobileQuery = useQuery({
+    queryKey: ['paths-compare', studyId, analysis?.missionId, 'mobile'],
+    queryFn: () =>
+      apiFetch<{ tasks: MissionPathAnalysis[] }>(
+        `/api/studies/${studyId}/paths?missionId=${encodeURIComponent(analysis!.missionId)}&viewport=mobile`,
+      ),
+    enabled: compareMode === 'device' && Boolean(analysis?.missionId),
+    staleTime: 30_000,
+  });
+
+  const retestBeforeQuery = useQuery({
+    queryKey: ['paths-compare-retest', retestLink?.sourceStudyId, retestLink?.sourceMissionId],
+    queryFn: () =>
+      apiFetch<{ tasks: MissionPathAnalysis[] }>(
+        `/api/studies/${retestLink!.sourceStudyId}/paths?missionId=${encodeURIComponent(retestLink!.sourceMissionId)}`,
+      ),
+    enabled: compareMode === 'retest' && canCompareRetest,
+    staleTime: 30_000,
+  });
 
   if (isLoading) {
     return (
@@ -102,36 +274,180 @@ export function PathAnalysisCard({
           </p>
         </div>
 
-        {/* Filter Pills */}
-        <div
-          role="group"
-          aria-label="Filter tipe jalur"
-          className="inline-flex flex-wrap rounded-lg border border-mz-border bg-mz-tile p-0.5 text-[11px]"
-        >
-          {(
-            [
-              { id: 'all', label: `Semua (${analysis.paths.length})` },
-              { id: 'direct_success', label: `Langsung (${analysis.directSuccessCount})` },
-              { id: 'indirect_success', label: `Muter / Hint (${analysis.indirectSuccessCount})` },
-              { id: 'failed', label: `Gagal (${analysis.failedCount})` },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={outcomeFilter === item.id}
-              onClick={() => setOutcomeFilter(item.id)}
-              className={`px-2.5 py-1 rounded-md font-medium tabular-nums cursor-pointer transition-colors ${
-                outcomeFilter === item.id
-                  ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
-                  : 'text-mz-muted hover:text-mz-ink'
-              }`}
+        {/* Compare Mode + Filter Pills */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Mode perbandingan jalur"
+            className="inline-flex flex-wrap items-center rounded-lg border border-mz-border bg-mz-tile p-0.5 text-[11px]"
+          >
+            <span className="inline-flex items-center px-1.5 text-mz-muted">
+              <Columns2 className="w-3 h-3" aria-hidden="true" />
+            </span>
+            {(
+              [
+                { id: 'off', label: 'Tunggal' },
+                { id: 'device', label: 'Desktop vs Mobile' },
+                { id: 'outcome', label: 'Sukses vs Gagal' },
+                ...(canCompareRetest ? [{ id: 'retest' as const, label: 'Before vs After' }] : []),
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={compareMode === opt.id}
+                onClick={() => setCompareMode(opt.id)}
+                className={`px-2 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                  compareMode === opt.id
+                    ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
+                    : 'text-mz-muted hover:text-mz-ink'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {compareMode === 'off' && (
+            <div
+              role="group"
+              aria-label="Filter tipe jalur"
+              className="inline-flex flex-wrap rounded-lg border border-mz-border bg-mz-tile p-0.5 text-[11px]"
             >
-              {item.label}
-            </button>
-          ))}
+              {(
+                [
+                  { id: 'all', label: `Semua (${analysis.paths.length})` },
+                  { id: 'direct_success', label: `Langsung (${analysis.directSuccessCount})` },
+                  { id: 'indirect_success', label: `Muter / Hint (${analysis.indirectSuccessCount})` },
+                  { id: 'failed', label: `Gagal (${analysis.failedCount})` },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={outcomeFilter === item.id}
+                  onClick={() => setOutcomeFilter(item.id)}
+                  className={`px-2.5 py-1 rounded-md font-medium tabular-nums cursor-pointer transition-colors ${
+                    outcomeFilter === item.id
+                      ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
+                      : 'text-mz-muted hover:text-mz-ink'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Side-by-Side Comparison View */}
+      {compareMode === 'device' && (() => {
+        const dPath = desktopQuery.data?.tasks[0] ?? null;
+        const mPath = mobileQuery.data?.tasks[0] ?? null;
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+            <CompactPathColumn
+              title="Desktop"
+              badgeTone="accent"
+              totalSessions={dPath?.totalSessions ?? 0}
+              directPct={dPath?.directSuccessPct ?? 0}
+              indirectPct={dPath?.indirectSuccessPct ?? 0}
+              failedPct={dPath?.failedPct ?? 0}
+              paths={dPath?.paths ?? []}
+              loading={desktopQuery.isLoading}
+              emptyLabel="Belum ada sesi Desktop pada task ini."
+            />
+            <CompactPathColumn
+              title="Mobile"
+              badgeTone="neutral"
+              totalSessions={mPath?.totalSessions ?? 0}
+              directPct={mPath?.directSuccessPct ?? 0}
+              indirectPct={mPath?.indirectSuccessPct ?? 0}
+              failedPct={mPath?.failedPct ?? 0}
+              paths={mPath?.paths ?? []}
+              loading={mobileQuery.isLoading}
+              emptyLabel="Belum ada sesi Mobile pada task ini."
+            />
+          </div>
+        );
+      })()}
+
+      {compareMode === 'outcome' && (() => {
+        const successPaths = analysis.paths.filter((p) => p.outcome !== 'failed');
+        const failedPaths = analysis.paths.filter((p) => p.outcome === 'failed');
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+            <CompactPathColumn
+              title="Jalur Sukses (Langsung + Dibantu)"
+              badgeTone="emerald"
+              totalSessions={analysis.directSuccessCount + analysis.indirectSuccessCount}
+              paths={successPaths}
+              emptyLabel="Belum ada jalur sukses pada task ini."
+            />
+            <CompactPathColumn
+              title="Jalur Gagal / Drop-off"
+              badgeTone="rose"
+              totalSessions={analysis.failedCount}
+              paths={failedPaths}
+              emptyLabel="Tidak ada responden yang gagal pada task ini."
+            />
+          </div>
+        );
+      })()}
+
+      {compareMode === 'retest' && canCompareRetest && (() => {
+        const beforePath = retestBeforeQuery.data?.tasks[0] ?? null;
+        const deltaDirect =
+          beforePath && beforePath.totalSessions > 0 && analysis.totalSessions > 0
+            ? Math.round((analysis.directSuccessPct - beforePath.directSuccessPct) * 10) / 10
+            : null;
+        return (
+          <div className="space-y-2.5">
+            {deltaDirect !== null && (
+              <div className="text-xs text-mz-muted tabular-nums flex items-center gap-2">
+                <span>Perubahan Direct Success:</span>
+                <span
+                  className={`px-2 py-0.5 rounded-full font-semibold ${
+                    deltaDirect >= 0
+                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                      : 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                  }`}
+                >
+                  {deltaDirect >= 0 ? `+${deltaDirect}%` : `${deltaDirect}%`}
+                </span>
+              </div>
+            )}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+              <CompactPathColumn
+                title="Before (Studi Awal)"
+                badgeTone="neutral"
+                totalSessions={beforePath?.totalSessions ?? 0}
+                directPct={beforePath?.directSuccessPct ?? 0}
+                indirectPct={beforePath?.indirectSuccessPct ?? 0}
+                failedPct={beforePath?.failedPct ?? 0}
+                paths={beforePath?.paths ?? []}
+                loading={retestBeforeQuery.isLoading}
+                emptyLabel="Belum ada data jalur pada studi awal."
+              />
+              <CompactPathColumn
+                title="After (Retest Saat Ini)"
+                badgeTone="emerald"
+                totalSessions={analysis.totalSessions}
+                directPct={analysis.directSuccessPct}
+                indirectPct={analysis.indirectSuccessPct}
+                failedPct={analysis.failedPct}
+                paths={analysis.paths}
+                emptyLabel="Belum ada data jalur pada studi retest."
+              />
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Single Mode Breakdown + Grouped Paths */}
+      {compareMode === 'off' && (
+        <>
 
       {/* 3-Column Maze Outcome Breakdown */}
       <div className="space-y-2">
@@ -371,6 +687,8 @@ export function PathAnalysisCard({
             ))}
           </div>
         </div>
+      )}
+        </>
       )}
     </section>
   );

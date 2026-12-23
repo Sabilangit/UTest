@@ -263,6 +263,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
           enableClickTracking: draft.enableClickTracking,
           enableSessionReplay: draft.enableSessionReplay,
           enableSus: draft.enableSus,
+          enableWarmup: Boolean(draft.enableWarmup),
           consentEnabled: draft.consentEnabled,
           consentText: draft.consentText,
           devicePolicy: draft.devicePolicy,

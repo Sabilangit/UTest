@@ -20,8 +20,10 @@ import {
 } from 'lucide-react';
 import type {
   MissionPathAnalysis,
+  OpenTextInsights,
   SegmentCrossTabGroup,
   SegmentCrossTabRow,
+  StudyDropoffFunnel,
   StudyIssueDto,
   SusInterpretation,
   UsabilityMetricsSummary,
@@ -49,6 +51,8 @@ import {
 import { RetestComparison } from '../../components/analytics/RetestComparison.js';
 import { CheckpointTable } from '../../components/analytics/CheckpointTable.js';
 import { CrossTabComparisonCard } from '../../components/analytics/CrossTabComparisonCard.js';
+import { StudyDropoffFunnelCard } from '../../components/analytics/StudyDropoffFunnelCard.js';
+import { OpenTextInsightsCard } from '../../components/analytics/OpenTextInsightsCard.js';
 import type { ReplaySessionItem } from '../../components/analytics/SessionsReplayTab.js';
 import {
   MazeBlockCard,
@@ -109,6 +113,13 @@ interface AnalyticsOverviewResponse {
     usabilityMetrics?: UsabilityMetricsSummary;
     filterOptions?: FilterOptionsDto;
     crossTabs?: SegmentCrossTabGroup[];
+    studyFunnel?: StudyDropoffFunnel;
+    textInsights?: OpenTextInsights;
+    retestLink?: {
+      sourceStudyId: string;
+      sourceMissionId: string;
+      targetMissionId: string;
+    } | null;
     funnel: FunnelItem[];
     segmentQuotas?: { segment: string; limit: number; completed: number; active: number; remaining: number }[] | null;
     inviteSources?: { source: 'direct' | 'whatsapp' | 'qr' | 'unknown'; started: number; completed: number }[];
@@ -1078,6 +1089,17 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                     onOpenTaskTab={(fIdx) => setTab('tasks', fIdx)}
                   />
 
+                  <StudyDropoffFunnelCard
+                    funnel={analytics.studyFunnel}
+                    onOpenSusTab={() => setTab('sus')}
+                    onOpenTaskTab={(fIdx) => setTab('tasks', fIdx)}
+                  />
+
+                  <OpenTextInsightsCard
+                    studyId={studyId}
+                    insights={analytics.textInsights}
+                  />
+
                   {analytics.crossTabs && analytics.crossTabs.length > 0 && (
                     <CrossTabComparisonCard
                       groups={analytics.crossTabs}
@@ -1152,6 +1174,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                           targetType={study.targetType ?? 'web'}
                           analysis={taskPath}
                           isLoading={pathsQuery.isLoading}
+                          retestLink={analytics.retestLink}
                         />
                       </Suspense>
                     );
@@ -1205,6 +1228,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                           orderIndex: t.orderIndex,
                           title: t.title,
                         }))}
+                        retestLink={analytics.retestLink}
                       />
                     </Suspense>
                   </ErrorBoundary>

@@ -177,7 +177,8 @@ export function parseAcademicAuthors(authorsText: string): AcademicAuthor[] {
     .filter((a) => a.name.length > 0);
 }
 
-export function fmtDec(val: number, digits = 2, comma = true): string {
+export function fmtDec(val: number | null | undefined, digits = 2, comma = true): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
   const fixed = val.toFixed(digits);
   return comma ? fixed.replace('.', ',') : fixed;
 }

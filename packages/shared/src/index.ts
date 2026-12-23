@@ -16,3 +16,6 @@ export * from './utils/quality.js';
 export * from './utils/crosstab.js';
 export * from './utils/statistics.js';
 export * from './utils/path-analysis.js';
+export * from './utils/study-funnel.js';
+export * from './utils/text-insights.js';
+export * from './utils/replay-highlights.js';

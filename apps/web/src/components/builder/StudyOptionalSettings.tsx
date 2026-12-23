@@ -368,6 +368,31 @@ export function StudyOptionalSettings({
       </CollapsibleSection>
 
       <CollapsibleSection
+        title="Latihan Singkat (Warm-Up)"
+        badge={studyDraft.enableWarmup ? 'Aktif' : 'Opsional'}
+        badgeVariant={studyDraft.enableWarmup ? 'active' : 'optional'}
+      >
+        <div className="flex items-center justify-between gap-3 text-xs">
+          <div className="space-y-0.5">
+            <label
+              htmlFor={`${uid}-enable-warmup`}
+              className="font-medium text-ios-ink cursor-pointer block"
+            >
+              Kartu Latihan 5 Detik Sebelum Task 1
+            </label>
+            <p className="text-[11px] text-ios-secondary">
+              Mengenalkan fungsi Mission Bar &amp; Hint tanpa mencatat metrik Task 1.
+            </p>
+          </div>
+          <Switch
+            id={`${uid}-enable-warmup`}
+            checked={Boolean(studyDraft.enableWarmup)}
+            onCheckedChange={(checked) => onUpdateField('enableWarmup', checked)}
+          />
+        </div>
+      </CollapsibleSection>
+
+      <CollapsibleSection
         title="Privasi & Perangkat"
         badge={
           studyDraft.consentEnabled || (studyDraft.devicePolicy && studyDraft.devicePolicy !== 'any')
