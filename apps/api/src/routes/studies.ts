@@ -28,7 +28,12 @@ import { env } from '../config/env.js';
 import { requireAuth, type AuthVariables } from '../middleware/auth.js';
 import { apiError } from '../utils/api-error.js';
 import { getOwnedStudy } from '../utils/study-access.js';
-import { invalidateAllStudyCaches, invalidateStudyCache } from '../services/cache.js';
+import {
+  getCachedStudyMissions,
+  getCachedSurveyQuestions,
+  invalidateAllStudyCaches,
+  invalidateStudyCache,
+} from '../services/cache.js';
 import { buildSnippets } from '../services/snippets.js';
 import { createPickerSession, getPickerSession } from '../services/picker-store.js';
 import { validateScreening, validateSegmentQuota } from '../services/recruitment.js';
@@ -65,7 +70,7 @@ studyRoutes.get('/', async (c) => {
     .filter((s) => s.targetType === 'prototype')
     .map((s) => s.id);
 
-  const [sessionStatsRows, missionCountRows, resultRows, firstScreenRows] = await Promise.all([
+  const [sessionStatsRows, missionCountRows, openIssueRows, firstScreenRows] = await Promise.all([
     db
       .select({
         studyId: sessions.studyId,
@@ -88,19 +93,21 @@ studyRoutes.get('/', async (c) => {
     db
       .select({
         studyId: sessions.studyId,
-        status: missionResults.status,
-        usedHint: missionResults.usedHint,
-        hintSource: missionResults.hintSource,
-        wrongClickCount: missionResults.wrongClickCount,
-        offPathCount: missionResults.offPathCount,
-        rageClickCount: missionResults.rageClickCount,
-        deadClickCount: missionResults.deadClickCount,
-        seqScore: missionResults.seqScore,
-        usabilityIssue: missionResults.usabilityIssue,
+        openIssueCount: sql<number>`COUNT(*) FILTER (WHERE
+          ${missionResults.usedHint} = true
+          OR ${missionResults.wrongClickCount} >= 1
+          OR ${missionResults.offPathCount} >= 1
+          OR ${missionResults.rageClickCount} >= 1
+          OR ${missionResults.deadClickCount} >= 2
+          OR ${missionResults.status} IN ('give_up', 'drop_off')
+          OR (${missionResults.seqScore} IS NOT NULL AND ${missionResults.seqScore} <= 2)
+          OR BTRIM(${missionResults.usabilityIssue}) <> ''
+        )::int`,
       })
       .from(missionResults)
       .innerJoin(sessions, eq(sessions.id, missionResults.sessionId))
-      .where(and(inArray(sessions.studyId, studyIds), eq(sessions.isPreview, false))),
+      .where(and(inArray(sessions.studyId, studyIds), eq(sessions.isPreview, false)))
+      .groupBy(sessions.studyId),
     prototypeStudyIds.length > 0
       ? db
           .selectDistinctOn([prototypeScreens.studyId], {
@@ -116,23 +123,9 @@ studyRoutes.get('/', async (c) => {
   const sessionStatsMap = new Map(sessionStatsRows.map((row) => [row.studyId, row]));
   const missionCountMap = new Map(missionCountRows.map((row) => [row.studyId, Number(row.missionCount)]));
   const firstScreenMap = new Map(firstScreenRows.map((row) => [row.studyId, row.id]));
-  const openIssueCountMap = new Map<string, number>();
-
-  for (const r of resultRows) {
-    const flags = buildAutoIssueFlags({
-      status: r.status as MissionResultStatus,
-      usedHint: r.usedHint,
-      hintSource: r.hintSource as HintSource,
-      wrongClickCount: r.wrongClickCount,
-      offPathCount: r.offPathCount,
-      rageClickCount: r.rageClickCount,
-      deadClickCount: r.deadClickCount,
-      seqScore: r.seqScore,
-    });
-    if (flags.length > 0 || r.usabilityIssue.trim() !== '') {
-      openIssueCountMap.set(r.studyId, (openIssueCountMap.get(r.studyId) ?? 0) + 1);
-    }
-  }
+  const openIssueCountMap = new Map(
+    openIssueRows.map((row) => [row.studyId, Number(row.openIssueCount)]),
+  );
 
   const items = userStudies.map((study) => {
     const stats = sessionStatsMap.get(study.id);
@@ -272,17 +265,10 @@ studyRoutes.get('/:studyId', async (c) => {
   const { error, study } = await getOwnedStudy(c, studyId, user.sub);
   if (error || !study) return error;
 
-  const studyMissions = await db
-    .select()
-    .from(missions)
-    .where(eq(missions.studyId, study.id))
-    .orderBy(asc(missions.orderIndex));
-
-  const studyQuestions = await db
-    .select()
-    .from(surveyQuestions)
-    .where(eq(surveyQuestions.studyId, study.id))
-    .orderBy(asc(surveyQuestions.orderIndex));
+  const [studyMissions, studyQuestions] = await Promise.all([
+    getCachedStudyMissions(study.id),
+    getCachedSurveyQuestions(study.id),
+  ]);
 
   const appBase = env.APP_URL.replace(/\/$/, '');
 

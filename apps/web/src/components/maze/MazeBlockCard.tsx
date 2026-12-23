@@ -14,6 +14,7 @@ export interface MazeBlockCardProps {
   footer?: ReactNode;
   collapsed?: boolean;
   onClick: () => void;
+  onPrefetch?: () => void;
   titleTooltip?: string;
 }
 
@@ -29,6 +30,7 @@ export function MazeBlockCard({
   footer,
   collapsed = false,
   onClick,
+  onPrefetch,
   titleTooltip,
 }: MazeBlockCardProps) {
   const hasError = errorCount > 0;
@@ -47,6 +49,8 @@ export function MazeBlockCard({
       <button
         type="button"
         onClick={onClick}
+        onMouseEnter={onPrefetch}
+        onFocus={onPrefetch}
         title={titleTooltip ?? `${title}${subtitle ? ` — ${subtitle}` : ''}`}
         aria-label={title}
         aria-current={active ? 'true' : undefined}
@@ -73,6 +77,8 @@ export function MazeBlockCard({
         <button
           type="button"
           onClick={onClick}
+          onMouseEnter={onPrefetch}
+          onFocus={onPrefetch}
           aria-current={active ? 'true' : undefined}
           className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
         >

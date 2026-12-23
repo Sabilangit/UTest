@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowRight,
@@ -10,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { MissionPathAnalysis, PathOutcome } from '@utest/shared';
+import { prefetchSessionReplay } from '../../utils/routePreload.js';
 
 interface PathAnalysisCardProps {
   studyId: string;
@@ -56,6 +58,7 @@ export function PathAnalysisCard({
   analysis,
   isLoading = false,
 }: PathAnalysisCardProps) {
+  const queryClient = useQueryClient();
   const [outcomeFilter, setOutcomeFilter] = useState<'all' | PathOutcome>('all');
   const [expandedSig, setExpandedSig] = useState<string | null>(null);
 
@@ -316,6 +319,8 @@ export function PathAnalysisCard({
                       <Link
                         key={p.sessionId}
                         to={`/studies/${studyId}/sessions/${p.sessionId}`}
+                        onMouseEnter={() => prefetchSessionReplay(queryClient, studyId, p.sessionId)}
+                        onFocus={() => prefetchSessionReplay(queryClient, studyId, p.sessionId)}
                         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-mz-border bg-mz-surface hover:border-mz-accent text-xs text-mz-ink transition-colors tabular-nums"
                       >
                         <Play className="w-3 h-3 text-mz-accent" aria-hidden="true" />

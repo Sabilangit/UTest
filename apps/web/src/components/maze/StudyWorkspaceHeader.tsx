@@ -14,6 +14,12 @@ import { CommandPalette } from '../CommandPalette.js';
 import { ThemeToggleButton } from '../ThemeProvider.js';
 import { useToast } from '../ToastProvider.js';
 import { DropdownMenu } from '../ui/index.js';
+import {
+  prefetchStudyAnalytics,
+  prefetchStudyEditor,
+  prefetchStudyList,
+  prefetchStudyReportPrint,
+} from '../../utils/routePreload.js';
 
 export type WorkspaceSection = 'setup' | 'build' | 'share' | 'analyze' | 'report';
 
@@ -89,6 +95,8 @@ export function StudyWorkspaceHeader({
     return (
       <Link
         to={`/studies/${studyId}/edit?step=${stepNum}`}
+        onMouseEnter={() => prefetchStudyEditor(queryClient, studyId)}
+        onFocus={() => prefetchStudyEditor(queryClient, studyId)}
         aria-current={active ? 'page' : undefined}
         className={navBtnCls(active)}
       >
@@ -118,6 +126,8 @@ export function StudyWorkspaceHeader({
         <div className="flex items-center gap-2 min-w-0 lg:min-w-[240px]">
           <Link
             to="/studies"
+            onMouseEnter={() => prefetchStudyList(queryClient)}
+            onFocus={() => prefetchStudyList(queryClient)}
             aria-label="Kembali ke daftar studi"
             title="Kembali ke Daftar Studi"
             className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-mz-border bg-mz-surface text-mz-muted hover:text-mz-ink hover:bg-mz-tile shrink-0 transition-colors"
@@ -128,6 +138,8 @@ export function StudyWorkspaceHeader({
           <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 min-w-0 text-[13px]">
             <Link
               to="/studies"
+              onMouseEnter={() => prefetchStudyList(queryClient)}
+              onFocus={() => prefetchStudyList(queryClient)}
               className="hidden sm:inline text-mz-muted hover:text-mz-ink transition-colors shrink-0"
             >
               Studi
@@ -159,6 +171,8 @@ export function StudyWorkspaceHeader({
           {renderEditTab('share', 'Sebar', 4)}
           <Link
             to={`/studies/${studyId}/analytics`}
+            onMouseEnter={() => prefetchStudyAnalytics(queryClient, studyId)}
+            onFocus={() => prefetchStudyAnalytics(queryClient, studyId)}
             aria-current={activeSection === 'analyze' ? 'page' : undefined}
             className={navBtnCls(activeSection === 'analyze')}
           >
@@ -166,6 +180,8 @@ export function StudyWorkspaceHeader({
           </Link>
           <Link
             to={`/studies/${studyId}/report-print`}
+            onMouseEnter={() => prefetchStudyReportPrint(queryClient, studyId)}
+            onFocus={() => prefetchStudyReportPrint(queryClient, studyId)}
             aria-current={activeSection === 'report' ? 'page' : undefined}
             className={navBtnCls(activeSection === 'report')}
           >

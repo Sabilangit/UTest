@@ -25,10 +25,12 @@ import {
 import {
   getCachedMissionConfigVersion,
   getCachedPrototypeMeta,
+  getCachedScreenImage,
   getCachedStudyMissions,
   getCachedSurveyQuestions,
   invalidatePrototypeMetaCache,
   invalidateStudyCache,
+  setCachedScreenImage,
 } from '../services/cache.js';
 import {
   collectUnresolvedTargetDiagnostics,
@@ -69,23 +71,43 @@ publicPrototypeRoutes.get('/screens/:screenId/image', async (c) => {
     return apiError(c, 404, 'NOT_FOUND', 'Screen tidak ditemukan.');
   }
 
-  const [screen] = await db
-    .select({
-      imageBytes: prototypeScreens.imageBytes,
-      mimeType: prototypeScreens.mimeType,
-    })
-    .from(prototypeScreens)
-    .where(eq(prototypeScreens.id, screenId));
+  let cached = getCachedScreenImage(screenId);
+  if (!cached) {
+    const [screen] = await db
+      .select({
+        studyId: prototypeScreens.studyId,
+        imageBytes: prototypeScreens.imageBytes,
+        mimeType: prototypeScreens.mimeType,
+      })
+      .from(prototypeScreens)
+      .where(eq(prototypeScreens.id, screenId));
 
-  if (!screen) {
-    return apiError(c, 404, 'NOT_FOUND', 'Screen tidak ditemukan.');
+    if (!screen) {
+      return apiError(c, 404, 'NOT_FOUND', 'Screen tidak ditemukan.');
+    }
+
+    cached = setCachedScreenImage(
+      screenId,
+      screen.studyId,
+      screen.imageBytes,
+      screen.mimeType || 'image/png',
+    );
   }
 
-  return c.body(new Uint8Array(screen.imageBytes), 200, {
-    'Content-Type': screen.mimeType || 'image/png',
+  const cacheHeaders = {
+    ETag: cached.etag,
     'Cache-Control': 'public, max-age=31536000, immutable',
     'CDN-Cache-Control': 'public, max-age=31536000, immutable',
     'Vercel-CDN-Cache-Control': 'public, max-age=31536000, immutable',
+  };
+
+  if (c.req.header('If-None-Match') === cached.etag) {
+    return c.body(null, 304, cacheHeaders);
+  }
+
+  return c.body(new Uint8Array(cached.buf), 200, {
+    'Content-Type': cached.mimeType,
+    ...cacheHeaders,
   });
 });
 

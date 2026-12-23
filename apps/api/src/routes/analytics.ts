@@ -1,3 +1,4 @@
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import { Hono, type Context } from 'hono';
 import { and, asc, desc, eq, gt, inArray, lt, or } from 'drizzle-orm';
@@ -50,6 +51,13 @@ import {
   bulkDeleteSessionsAndRenumber,
   deleteSingleSessionAndRenumber,
 } from '../services/session-management.js';
+import {
+  getCachedReplayEvents,
+  invalidateStudyAnalyticsCache,
+  setCachedReplayEvents,
+} from '../services/cache.js';
+
+const gunzipAsync = promisify(zlib.gunzip);
 
 export const analyticsRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -81,6 +89,22 @@ analyticsRoutes.get('/:studyId/missions/:missionId/checkpoints', async c => {
   return c.json(await getCheckpointReport(
     study.id, study.baseUrl, mission, parseSegmentationFilters(c), checkpointId ? { checkpointId, page } : null,
   ));
+});
+
+analyticsRoutes.get('/:studyId/analytics-bundle', async (c) => {
+  const user = c.get('user');
+  const { studyId } = c.req.param();
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
+
+  const data = await getStudyAnalyticsAndTables(studyId, parseSegmentationFilters(c), study);
+  if (!data) return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
+
+  return c.json({
+    study: data.study,
+    analytics: data.analytics,
+    tables: data.tables,
+  });
 });
 
 analyticsRoutes.get('/:studyId/analytics', async (c) => {
@@ -158,6 +182,7 @@ analyticsRoutes.patch('/:studyId/mission-results/:resultId/qualitative', async (
     .where(eq(missionResults.id, resultId))
     .returning();
 
+  invalidateStudyAnalyticsCache(studyId);
   return c.json({ result: updated });
 });
 
@@ -550,6 +575,7 @@ analyticsRoutes.patch('/:studyId/sessions/:sessionId/exclude', async (c) => {
     .returning({ id: sessions.id, excludedFromStats: sessions.excludedFromStats });
 
   if (!updated) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+  invalidateStudyAnalyticsCache(studyId);
   return c.json({ session: updated });
 });
 
@@ -568,6 +594,7 @@ analyticsRoutes.post('/:studyId/sessions/bulk-delete', async (c) => {
   }
 
   const { deletedCount } = await bulkDeleteSessionsAndRenumber(studyId, parsed.data);
+  invalidateStudyAnalyticsCache(studyId);
   return c.json({ ok: true, deletedCount });
 });
 
@@ -579,6 +606,7 @@ analyticsRoutes.delete('/:studyId/sessions/:sessionId', async (c) => {
 
   const { deleted } = await deleteSingleSessionAndRenumber(studyId, sessionId);
   if (!deleted) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+  invalidateStudyAnalyticsCache(studyId);
   return c.json({ ok: true, deletedCount: 1 });
 });
 
@@ -594,6 +622,11 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
     .from(sessions)
     .where(and(eq(sessions.id, sessionId), eq(sessions.studyId, studyId)));
   if (!sess) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+
+  const cachedReplay =
+    sess.status === 'completed'
+      ? getCachedReplayEvents(sessionId, sess.replayBytesTotal)
+      : undefined;
 
   const [prevRows, nextRows, chunks, results, studyMissions, clicks, issueList] = await Promise.all([
     sess.participantSeq !== null
@@ -624,15 +657,17 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
           .orderBy(asc(sessions.participantSeq))
           .limit(1)
       : Promise.resolve([]),
-    db
-      .select({
-        payloadGzip: replayChunks.payloadGzip,
-        firstTimestampMs: replayChunks.firstTimestampMs,
-        lastTimestampMs: replayChunks.lastTimestampMs,
-      })
-      .from(replayChunks)
-      .where(eq(replayChunks.sessionId, sessionId))
-      .orderBy(asc(replayChunks.chunkIndex)),
+    cachedReplay
+      ? Promise.resolve([])
+      : db
+          .select({
+            payloadGzip: replayChunks.payloadGzip,
+            firstTimestampMs: replayChunks.firstTimestampMs,
+            lastTimestampMs: replayChunks.lastTimestampMs,
+          })
+          .from(replayChunks)
+          .where(eq(replayChunks.sessionId, sessionId))
+          .orderBy(asc(replayChunks.chunkIndex)),
     db
       .select()
       .from(missionResults)
@@ -684,18 +719,38 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
       : null,
   };
 
-  const events: unknown[] = [];
-  const replayRanges: { start: number; end: number }[] = [];
-  for (const ch of chunks) {
-    try {
-      const jsonStr = zlib.gunzipSync(ch.payloadGzip).toString('utf-8');
-      const parsed = JSON.parse(jsonStr);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        events.push(...parsed);
-        replayRanges.push({ start: ch.firstTimestampMs, end: ch.lastTimestampMs });
-      }
-    } catch {
-      // skip corrupt chunk
+  let events: unknown[];
+  let replayRanges: { start: number; end: number }[];
+  if (cachedReplay) {
+    events = cachedReplay.events;
+    replayRanges = cachedReplay.replayRanges;
+  } else {
+    events = [];
+    replayRanges = [];
+    const decodedChunks = await Promise.all(
+      chunks.map(async (ch) => {
+        try {
+          const unzipped = await gunzipAsync(ch.payloadGzip);
+          const parsed = JSON.parse(unzipped.toString('utf-8'));
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return {
+              parsed,
+              range: { start: ch.firstTimestampMs, end: ch.lastTimestampMs },
+            };
+          }
+        } catch {
+          // skip corrupt chunk
+        }
+        return null;
+      }),
+    );
+    for (const item of decodedChunks) {
+      if (!item) continue;
+      events.push(...item.parsed);
+      replayRanges.push(item.range);
+    }
+    if (sess.status === 'completed') {
+      setCachedReplayEvents(sessionId, sess.replayBytesTotal, { events, replayRanges });
     }
   }
 
@@ -927,6 +982,7 @@ analyticsRoutes.post('/:studyId/sessions/:sessionId/notes', async (c) => {
     createdAt: createdNote.createdAt.toISOString(),
   };
 
+  invalidateStudyAnalyticsCache(studyId);
   return c.json({ note: enrichedNote, createdIssue }, 201);
 });
 
@@ -957,6 +1013,7 @@ analyticsRoutes.patch('/:studyId/notes/:noteId', async (c) => {
     .where(eq(replayNotes.id, noteId))
     .returning();
 
+  invalidateStudyAnalyticsCache(studyId);
   return c.json({ note: updated });
 });
 
@@ -975,6 +1032,7 @@ analyticsRoutes.delete('/:studyId/notes/:noteId', async (c) => {
   if (deleted.length === 0) {
     return apiError(c, 404, 'NOT_FOUND', 'Catatan tidak ditemukan.');
   }
+  invalidateStudyAnalyticsCache(studyId);
   return c.json({ ok: true });
 });
 
@@ -1023,6 +1081,7 @@ analyticsRoutes.post('/:studyId/issues', async (c) => {
     })
     .returning();
 
+  invalidateStudyAnalyticsCache(studyId);
   return c.json({ issue: created }, 201);
 });
 
@@ -1053,6 +1112,7 @@ analyticsRoutes.patch('/:studyId/issues/:issueId', async (c) => {
     .where(eq(studyIssues.id, issueId))
     .returning();
 
+  invalidateStudyAnalyticsCache(studyId);
   return c.json({ issue: updated });
 });
 
@@ -1071,5 +1131,6 @@ analyticsRoutes.delete('/:studyId/issues/:issueId', async (c) => {
   if (deleted.length === 0) {
     return apiError(c, 404, 'NOT_FOUND', 'Isu UX tidak ditemukan.');
   }
+  invalidateStudyAnalyticsCache(studyId);
   return c.json({ ok: true });
 });

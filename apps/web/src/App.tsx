@@ -1,60 +1,41 @@
 import { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, apiFetch, type AuthUser, type StudyDetail } from './api/client.js';
 import { BuilderSkeleton, StudyListSkeleton } from './components/Skeletons.js';
 import { ErrorBoundary, ErrorState } from './components/ui/index.js';
+import {
+  loadCombinedReportPage,
+  loadLoginPage,
+  loadPostSurveyPage,
+  loadPrototypeBuilderPage,
+  loadPrototypePlayerPage,
+  loadRegisterPage,
+  loadReportPrintPage,
+  loadSessionReplayPage,
+  loadSharedReportPage,
+  loadStudyAnalyticsPage,
+  loadStudyBuilderPage,
+  loadStudyListPage,
+  loadThankYouPage,
+  loadWelcomePage,
+  resolveCachedTargetType,
+} from './utils/routePreload.js';
 
-const LoginPage = lazy(() =>
-  import('./pages/auth/LoginPage.js').then((m) => ({ default: m.LoginPage })),
-);
-const RegisterPage = lazy(() =>
-  import('./pages/auth/RegisterPage.js').then((m) => ({ default: m.RegisterPage })),
-);
-const StudyListPage = lazy(() =>
-  import('./pages/dashboard/StudyListPage.js').then((m) => ({ default: m.StudyListPage })),
-);
-const StudyBuilderPage = lazy(() =>
-  import('./pages/dashboard/StudyBuilderPage.js').then((m) => ({ default: m.StudyBuilderPage })),
-);
-const StudyAnalyticsPage = lazy(() =>
-  import('./pages/dashboard/StudyAnalyticsPage.js').then((m) => ({ default: m.StudyAnalyticsPage })),
-);
-const ReportPrintPage = lazy(() =>
-  import('./pages/dashboard/ReportPrintPage.js').then((m) => ({ default: m.ReportPrintPage })),
-);
-const CombinedReportPage = lazy(() =>
-  import('./pages/dashboard/CombinedReportPage.js').then((m) => ({
-    default: m.CombinedReportPage,
-  })),
-);
-const SessionReplayPage = lazy(() =>
-  import('./pages/dashboard/SessionReplayPage.js').then((m) => ({ default: m.SessionReplayPage })),
-);
-const WelcomePage = lazy(() =>
-  import('./pages/participant/WelcomePage.js').then((m) => ({ default: m.WelcomePage })),
-);
-const PostSurveyPage = lazy(() =>
-  import('./pages/participant/PostSurveyPage.js').then((m) => ({ default: m.PostSurveyPage })),
-);
-const ThankYouPage = lazy(() =>
-  import('./pages/participant/ThankYouPage.js').then((m) => ({ default: m.ThankYouPage })),
-);
-const PrototypeBuilderPage = lazy(() =>
-  import('./features/prototype/PrototypeBuilderPage.js').then((m) => ({
-    default: m.PrototypeBuilderPage,
-  })),
-);
-const PrototypePlayerPage = lazy(() =>
-  import('./features/prototype/PrototypePlayerPage.js').then((m) => ({
-    default: m.PrototypePlayerPage,
-  })),
-);
-const SharedReportPage = lazy(() =>
-  import('./pages/public/SharedReportPage.js').then((m) => ({
-    default: m.SharedReportPage,
-  })),
-);
+const LoginPage = lazy(loadLoginPage);
+const RegisterPage = lazy(loadRegisterPage);
+const StudyListPage = lazy(loadStudyListPage);
+const StudyBuilderPage = lazy(loadStudyBuilderPage);
+const StudyAnalyticsPage = lazy(loadStudyAnalyticsPage);
+const ReportPrintPage = lazy(loadReportPrintPage);
+const CombinedReportPage = lazy(loadCombinedReportPage);
+const SessionReplayPage = lazy(loadSessionReplayPage);
+const WelcomePage = lazy(loadWelcomePage);
+const PostSurveyPage = lazy(loadPostSurveyPage);
+const ThankYouPage = lazy(loadThankYouPage);
+const PrototypeBuilderPage = lazy(loadPrototypeBuilderPage);
+const PrototypePlayerPage = lazy(loadPrototypePlayerPage);
+const SharedReportPage = lazy(loadSharedReportPage);
 
 function useAuthUser() {
   return useQuery({
@@ -134,6 +115,18 @@ function ProtectedRoute({ children }: { children: (user: AuthUser) => React.Reac
 
 function StudyBuilderSwitch({ user }: { user: AuthUser }) {
   const { id: studyId = '' } = useParams();
+  const queryClient = useQueryClient();
+  const cachedTargetType = resolveCachedTargetType(queryClient, studyId);
+
+  // Start loading the editor chunk in parallel with GET /api/studies/:id
+  useEffect(() => {
+    if (cachedTargetType === 'prototype') {
+      void loadPrototypeBuilderPage();
+    } else if (cachedTargetType === 'web') {
+      void loadStudyBuilderPage();
+    }
+  }, [cachedTargetType]);
+
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['study', studyId],
     queryFn: () => apiFetch<{ study: StudyDetail }>(`/api/studies/${studyId}`),
@@ -152,7 +145,8 @@ function StudyBuilderSwitch({ user }: { user: AuthUser }) {
     );
   }
 
-  if (isLoading) {
+  const effectiveTargetType = data?.study.targetType ?? cachedTargetType;
+  if (isLoading && !effectiveTargetType) {
     return (
       <div className="min-h-dvh bg-ios-bg">
         <BuilderSkeleton />
@@ -160,7 +154,7 @@ function StudyBuilderSwitch({ user }: { user: AuthUser }) {
     );
   }
 
-  if (data?.study.targetType === 'prototype') {
+  if (effectiveTargetType === 'prototype') {
     return <PrototypeBuilderPage user={user} />;
   }
   return <StudyBuilderPage user={user} />;

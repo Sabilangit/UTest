@@ -70,19 +70,89 @@ async function fetchWithRetry(
   const sessionToken = sessionStorage.getItem('__utest_session') || '';
   if (!apiOrigin || !sessionToken) return;
 
+  const pendingKey = `__utest_pending_result_${sessionToken}`;
+  const runnerConfigCacheKey = `__utest_rcfg_${sessionToken.slice(0, 16)}`;
+  const RUNNER_CONFIG_CACHE_TTL_MS = 5 * 60 * 1000;
+
+  const saveRunnerConfigCache = (cfg: RunnerConfigResponse) => {
+    try {
+      sessionStorage.setItem(
+        runnerConfigCacheKey,
+        JSON.stringify({ savedAt: Date.now(), config: cfg }),
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const clearRunnerConfigCache = () => {
+    try {
+      sessionStorage.removeItem(runnerConfigCacheKey);
+    } catch {
+      // ignore
+    }
+  };
+
+  const readRunnerConfigCache = (): RunnerConfigResponse | null => {
+    try {
+      const raw = sessionStorage.getItem(runnerConfigCacheKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { savedAt?: number; config?: RunnerConfigResponse };
+      if (
+        !parsed.config ||
+        typeof parsed.savedAt !== 'number' ||
+        Date.now() - parsed.savedAt > RUNNER_CONFIG_CACHE_TTL_MS
+      ) {
+        return null;
+      }
+      if (parsed.config.status !== 'in_progress' || parsed.config.sessionToken !== sessionToken) {
+        return null;
+      }
+      return parsed.config;
+    } catch {
+      return null;
+    }
+  };
+
+  const pending = readPendingMissionResult(sessionStorage, pendingKey);
+  const cachedConfig = !pending ? readRunnerConfigCache() : null;
+
   let config: RunnerConfigResponse;
-  try {
-    const res = await fetchWithRetry(
+  if (cachedConfig) {
+    // Instant MPA boot: mount Mission Bar immediately from sessionStorage cache
+    // and revalidate server session status in the background.
+    config = cachedConfig;
+    void fetchWithRetry(
       `${apiOrigin}/api/public/runner/config?sessionToken=${encodeURIComponent(sessionToken)}`,
-    );
-    if (!res.ok) return;
-    config = (await res.json()) as RunnerConfigResponse;
-  } catch {
-    return;
+    )
+      .then((res) => (res.ok ? (res.json() as Promise<RunnerConfigResponse>) : null))
+      .then((fresh) => {
+        if (!fresh) return;
+        if (fresh.status === 'completed') {
+          clearRunnerConfigCache();
+          window.location.href = fresh.returnUrl;
+          return;
+        }
+        if (fresh.status === 'in_progress') {
+          saveRunnerConfigCache(fresh);
+        }
+      })
+      .catch(() => {});
+  } else {
+    try {
+      const res = await fetchWithRetry(
+        `${apiOrigin}/api/public/runner/config?sessionToken=${encodeURIComponent(sessionToken)}`,
+      );
+      if (!res.ok) return;
+      config = (await res.json()) as RunnerConfigResponse;
+      if (config.status === 'in_progress') {
+        saveRunnerConfigCache(config);
+      }
+    } catch {
+      return;
+    }
   }
 
-  const pendingKey = `__utest_pending_result_${sessionToken}`;
-  const pending = readPendingMissionResult(sessionStorage, pendingKey);
   if (pending && (config.status !== 'in_progress' || config.currentMissionIndex > pending.missionIndex)) {
     clearPendingMissionResult(sessionStorage, pendingKey);
   } else if (pending && config.currentMissionIndex === pending.missionIndex &&
@@ -93,6 +163,7 @@ async function fetchWithRetry(
       });
       if (response.ok) {
         clearPendingMissionResult(sessionStorage, pendingKey);
+        clearRunnerConfigCache();
         window.location.reload();
       }
     } catch {
@@ -711,9 +782,12 @@ async function fetchWithRetry(
       currentIdx += 1;
       if (config.isPreview) {
         sessionStorage.setItem('__utest_preview_idx', String(currentIdx));
+      } else {
+        saveRunnerConfigCache({ ...config, currentMissionIndex: currentIdx });
       }
 
       if (currentIdx >= config.missions.length) {
+        clearRunnerConfigCache();
         clearActiveSessionStorage();
         nativeRemoveListener(document, 'visibilitychange', onVisibilityChange);
         nativeRemoveListener(window, 'input', onInputOrChange, true);
@@ -945,6 +1019,7 @@ async function fetchWithRetry(
       navigateOrSetup(activeMission.startUrl || '/');
     },
     onExitPreview: () => {
+      clearRunnerConfigCache();
       clearActiveSessionStorage();
       clearMissionState(activeMission.id);
       nativeRemoveListener(document, 'visibilitychange', onVisibilityChange);

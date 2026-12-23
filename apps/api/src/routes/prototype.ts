@@ -39,7 +39,11 @@ import {
 } from '../services/prototype-sync.js';
 import { apiError } from '../utils/api-error.js';
 import { getOwnedStudy } from '../utils/study-access.js';
-import { invalidatePrototypeMetaCache, invalidateStudyCache } from '../services/cache.js';
+import {
+  getCachedPrototypeMeta,
+  invalidatePrototypeMetaCache,
+  invalidateStudyCache,
+} from '../services/cache.js';
 
 export const prototypeRoutes = new Hono<{ Variables: AuthVariables }>();
 
@@ -52,16 +56,7 @@ prototypeRoutes.get('/:studyId/prototype', async (c) => {
   const { error, study } = await getOwnedStudy(c, studyId, user.sub);
   if (error || !study) return error;
 
-  const screens = await db
-    .select(PROTOTYPE_SCREEN_META_COLUMNS)
-    .from(prototypeScreens)
-    .where(eq(prototypeScreens.studyId, study.id))
-    .orderBy(asc(prototypeScreens.orderIndex));
-
-  const hotspots = await db
-    .select()
-    .from(prototypeHotspots)
-    .where(eq(prototypeHotspots.studyId, study.id));
+  const { screens, hotspots } = await getCachedPrototypeMeta(study.id);
 
   return c.json({
     prototypeConfig: study.prototypeConfig ?? {

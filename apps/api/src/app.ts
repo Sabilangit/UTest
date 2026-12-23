@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { compress } from 'hono/compress';
 import { checkDbConnection } from './db/index.js';
 import { authRoutes } from './routes/auth.js';
 import { studyRoutes } from './routes/studies.js';
@@ -14,6 +15,8 @@ import { publicReportRoutes, reportSettingsRoutes } from './routes/report-share.
 import { apiError } from './utils/api-error.js';
 
 export const app = new Hono();
+
+app.use('*', compress());
 
 app.onError((err, c) => {
   console.error('Unhandled API error:', err);

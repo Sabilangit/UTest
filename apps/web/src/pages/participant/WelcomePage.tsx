@@ -1,7 +1,7 @@
 import { normalizeInviteSource } from '@utest/shared';
 import { useEffect, useState, type FormEvent } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Check,
   Clock,
@@ -17,7 +17,6 @@ import {
   SkipForward,
   Smartphone,
 } from 'lucide-react';
-import QRCode from 'qrcode';
 import type {
   ProfileFieldDef,
   PrototypeViewportPreset,
@@ -34,6 +33,7 @@ import {
   readParticipantResumeSession,
   saveParticipantResumeSession,
 } from '../../utils/participant-session.js';
+import { preloadParticipantFlow } from '../../utils/routePreload.js';
 
 interface PublicStudyInfo {
   shortCode: string;
@@ -43,6 +43,7 @@ interface PublicStudyInfo {
   collectParticipantName: boolean;
   profileFields: ProfileFieldDef[];
   targetType?: 'web' | 'prototype';
+  targetOrigin?: string | null;
   prototypeViewport?: PrototypeViewportPreset | null;
   status: StudyStatus;
   isQuotaReached: boolean;
@@ -69,6 +70,8 @@ interface SessionResumeStatus {
 
 export function WelcomePage() {
   const { shortCode = '' } = useParams();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const previewToken = searchParams.get('previewToken') || undefined;
   const inviteSource = normalizeInviteSource(searchParams.get('src'));
@@ -127,14 +130,28 @@ export function WelcomePage() {
     (devicePolicy === 'mobile_only' && viewportWidth >= 640 && !data?.study?.isPreview);
 
   useEffect(() => {
+    if (!data?.study) return;
+    return preloadParticipantFlow(data.study.targetType ?? 'web', data.study.targetOrigin);
+  }, [data?.study]);
+
+  useEffect(() => {
     if (!needQrNow || typeof window === 'undefined') return;
-    QRCode.toDataURL(window.location.href, {
-      width: 180,
-      margin: 2,
-      color: { dark: '#18181B', light: '#FFFFFF' },
-    })
-      .then(setQrUrl)
+    let active = true;
+    void import('qrcode')
+      .then(({ default: QRCode }) =>
+        QRCode.toDataURL(window.location.href, {
+          width: 180,
+          margin: 2,
+          color: { dark: '#18181B', light: '#FFFFFF' },
+        }),
+      )
+      .then((url) => {
+        if (active) setQrUrl(url);
+      })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [needQrNow]);
 
   if (isLoading) {
@@ -185,6 +202,19 @@ export function WelcomePage() {
     window.setTimeout(() => setCopiedLink(false), 1800);
   };
 
+  const navigateToTargetUrl = (rawUrl: string) => {
+    try {
+      const target = new URL(rawUrl, window.location.origin);
+      if (target.origin === window.location.origin && target.pathname.startsWith('/t/')) {
+        navigate(`${target.pathname}${target.search}${target.hash}`);
+        return;
+      }
+    } catch {
+      // Fallback to hard navigation
+    }
+    window.location.href = rawUrl;
+  };
+
   const handleStart = async (e: FormEvent) => {
     e.preventDefault();
     if (study.consentEnabled && !study.isPreview && !consentAccepted) {
@@ -216,7 +246,18 @@ export function WelcomePage() {
           participantName,
         });
       }
-      window.location.href = res.redirectUrl;
+      if (study.targetType === 'prototype' && res.sessionToken) {
+        // Kick off config fetch before SPA transition mounts PrototypePlayerPage
+        void queryClient.prefetchQuery({
+          queryKey: ['prototype-player-config', res.sessionToken],
+          queryFn: () =>
+            apiFetch(
+              `/api/public/prototype/config?sessionToken=${encodeURIComponent(res.sessionToken)}`,
+            ),
+          staleTime: 5 * 60_000,
+        });
+      }
+      navigateToTargetUrl(res.redirectUrl);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Gagal memulai sesi.');
       setSubmitting(false);
@@ -437,7 +478,7 @@ export function WelcomePage() {
                     className="flex-1"
                     onClick={() => {
                       if (resumableData.resumeUrl) {
-                        window.location.href = resumableData.resumeUrl;
+                        navigateToTargetUrl(resumableData.resumeUrl);
                       }
                     }}
                   >

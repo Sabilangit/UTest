@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { asc, eq } from 'drizzle-orm';
 import { db, ensureReportUpgradeSchema } from '../db/index.js';
 import {
@@ -66,6 +67,30 @@ class BoundedTtlCache<T> {
 // while multi-instance/serverless deployments stay within a 30s staleness window.
 const STUDY_META_TTL_MS = 30_000;
 const INGEST_SESSION_TTL_MS = 60_000;
+const ANALYTICS_TTL_MS = 8_000;
+const SCREEN_IMAGE_TTL_MS = 10 * 60_000;
+const SCREEN_IMAGE_MAX_BYTES = 24 * 1024 * 1024;
+const SCREEN_IMAGE_MAX_ENTRIES = 120;
+const REPLAY_EVENTS_TTL_MS = 5 * 60_000;
+const ACTIVITY_REFRESH_THROTTLE_MS = 30_000;
+
+export interface CachedScreenImage {
+  studyId: string;
+  buf: Buffer;
+  mimeType: string;
+  etag: string;
+  expiresAt: number;
+}
+
+export interface CachedReplayEvents {
+  events: unknown[];
+  replayRanges: { start: number; end: number }[];
+}
+
+interface AnalyticsCacheEntry {
+  studyId: string;
+  value: unknown;
+}
 
 export type StudyRow = typeof studies.$inferSelect;
 export type MissionRow = typeof missions.$inferSelect;
@@ -105,6 +130,135 @@ const missionVersionCache = new BoundedTtlCache<string>(STUDY_META_TTL_MS, 2000)
 const surveyQuestionsCache = new BoundedTtlCache<SurveyQuestionRow[]>(STUDY_META_TTL_MS, 500);
 const prototypeMetaCache = new BoundedTtlCache<CachedPrototypeMeta>(STUDY_META_TTL_MS, 300);
 const ingestSessionCache = new BoundedTtlCache<CachedIngestSession>(INGEST_SESSION_TTL_MS, 2000);
+const analyticsCache = new BoundedTtlCache<AnalyticsCacheEntry>(ANALYTICS_TTL_MS, 100);
+const analyticsInFlight = new Map<string, Promise<unknown>>();
+const replayEventsCache = new BoundedTtlCache<CachedReplayEvents>(REPLAY_EVENTS_TTL_MS, 20);
+const lastActivityWriteAt = new Map<string, number>();
+
+const screenImageCache = new Map<string, CachedScreenImage>();
+let screenImageCacheBytes = 0;
+
+function evictScreenImagesIfNeeded(incomingBytes: number): void {
+  while (
+    screenImageCache.size > 0 &&
+    (screenImageCache.size >= SCREEN_IMAGE_MAX_ENTRIES ||
+      screenImageCacheBytes + incomingBytes > SCREEN_IMAGE_MAX_BYTES)
+  ) {
+    const oldestKey = screenImageCache.keys().next().value;
+    if (!oldestKey) break;
+    const evicted = screenImageCache.get(oldestKey);
+    screenImageCache.delete(oldestKey);
+    if (evicted) screenImageCacheBytes -= evicted.buf.length;
+  }
+}
+
+export function getCachedScreenImage(screenId: string): CachedScreenImage | undefined {
+  const entry = screenImageCache.get(screenId);
+  if (!entry) return undefined;
+  if (Date.now() > entry.expiresAt) {
+    screenImageCache.delete(screenId);
+    screenImageCacheBytes -= entry.buf.length;
+    return undefined;
+  }
+  screenImageCache.delete(screenId);
+  screenImageCache.set(screenId, entry);
+  return entry;
+}
+
+export function setCachedScreenImage(
+  screenId: string,
+  studyId: string,
+  buf: Buffer,
+  mimeType: string,
+): CachedScreenImage {
+  const etag = `"${crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16)}"`;
+  const entry: CachedScreenImage = {
+    studyId,
+    buf,
+    mimeType,
+    etag,
+    expiresAt: Date.now() + SCREEN_IMAGE_TTL_MS,
+  };
+  const prev = screenImageCache.get(screenId);
+  if (prev) {
+    screenImageCache.delete(screenId);
+    screenImageCacheBytes -= prev.buf.length;
+  }
+  if (buf.length <= 4 * 1024 * 1024) {
+    evictScreenImagesIfNeeded(buf.length);
+    screenImageCache.set(screenId, entry);
+    screenImageCacheBytes += buf.length;
+  }
+  return entry;
+}
+
+export function invalidateScreenImagesByStudy(studyId: string): void {
+  for (const [screenId, entry] of screenImageCache.entries()) {
+    if (entry.studyId === studyId) {
+      screenImageCache.delete(screenId);
+      screenImageCacheBytes -= entry.buf.length;
+    }
+  }
+}
+
+export async function coalesceAnalyticsCompute<T>(
+  cacheKey: string,
+  studyId: string,
+  compute: () => Promise<T>,
+): Promise<T> {
+  const cached = analyticsCache.get(cacheKey);
+  if (cached) return cached.value as T;
+
+  const pending = analyticsInFlight.get(cacheKey);
+  if (pending) return pending as Promise<T>;
+
+  const promise = compute()
+    .then((result) => {
+      if (result !== null && result !== undefined) {
+        analyticsCache.set(cacheKey, { studyId, value: result });
+      }
+      return result;
+    })
+    .finally(() => {
+      analyticsInFlight.delete(cacheKey);
+    });
+
+  analyticsInFlight.set(cacheKey, promise);
+  return promise;
+}
+
+export function invalidateStudyAnalyticsCache(studyId: string): void {
+  analyticsCache.deleteWhere((entry) => entry.studyId === studyId);
+}
+
+export function getCachedReplayEvents(
+  sessionId: string,
+  replayBytesTotal: number,
+): CachedReplayEvents | undefined {
+  return replayEventsCache.get(`${sessionId}:${replayBytesTotal}`);
+}
+
+export function setCachedReplayEvents(
+  sessionId: string,
+  replayBytesTotal: number,
+  value: CachedReplayEvents,
+): void {
+  replayEventsCache.set(`${sessionId}:${replayBytesTotal}`, value);
+}
+
+export function shouldRefreshSessionActivity(sessionId: string): boolean {
+  const now = Date.now();
+  const prev = lastActivityWriteAt.get(sessionId);
+  if (prev !== undefined && now - prev < ACTIVITY_REFRESH_THROTTLE_MS) {
+    return false;
+  }
+  lastActivityWriteAt.set(sessionId, now);
+  if (lastActivityWriteAt.size > 4000) {
+    const oldestKey = lastActivityWriteAt.keys().next().value;
+    if (oldestKey) lastActivityWriteAt.delete(oldestKey);
+  }
+  return true;
+}
 
 export async function getCachedStudyById(studyId: string): Promise<StudyRow | null> {
   const cached = studyByIdCache.get(studyId);
@@ -208,6 +362,7 @@ export function invalidateStudyCache(studyId: string, shortCode?: string): void 
   if (shortCode) shortCodeToIdCache.delete(shortCode);
   if (existing) shortCodeToIdCache.delete(existing.shortCode);
   shortCodeToIdCache.deleteWhere((id) => id === studyId);
+  invalidateStudyAnalyticsCache(studyId);
 }
 
 export function invalidateStudyMissionsCache(studyId: string): void {
@@ -220,14 +375,17 @@ export function invalidateStudyMissionsCache(studyId: string): void {
     });
   }
   missionsCache.delete(studyId);
+  invalidateStudyAnalyticsCache(studyId);
 }
 
 export function invalidateStudySurveyQuestionsCache(studyId: string): void {
   surveyQuestionsCache.delete(studyId);
+  invalidateStudyAnalyticsCache(studyId);
 }
 
 export function invalidatePrototypeMetaCache(studyId: string): void {
   prototypeMetaCache.delete(studyId);
+  invalidateScreenImagesByStudy(studyId);
 }
 
 export function invalidateAllStudyCaches(studyId: string, shortCode?: string): void {
@@ -235,6 +393,7 @@ export function invalidateAllStudyCaches(studyId: string, shortCode?: string): v
   invalidateStudyMissionsCache(studyId);
   invalidateStudySurveyQuestionsCache(studyId);
   invalidatePrototypeMetaCache(studyId);
+  invalidateStudyAnalyticsCache(studyId);
   ingestSessionCache.deleteWhere((s) => s.studyId === studyId);
 }
 

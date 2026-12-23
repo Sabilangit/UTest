@@ -15,6 +15,12 @@ export function buildPoolConfig(databaseUrl: string): pg.PoolConfig {
     config.idleTimeoutMillis = 2_000;
     config.connectionTimeoutMillis = 10_000;
     config.allowExitOnIdle = true;
+  } else {
+    config.max = 15;
+    config.idleTimeoutMillis = 30_000;
+    config.connectionTimeoutMillis = 10_000;
+    config.keepAlive = true;
+    config.keepAliveInitialDelayMillis = 10_000;
   }
 
   try {

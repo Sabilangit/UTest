@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronDown,
   ChevronLeft,
@@ -31,13 +31,10 @@ import { apiFetch, type AuthUser } from '../../api/client.js';
 import { AppHeader } from '../../components/AppHeader.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { EmptyState } from '../../components/EmptyState.js';
-import { HeatmapCanvas } from '../../components/HeatmapCanvas.js';
-import { ShareKitModal } from '../../components/ShareKitModal.js';
-import { AnalyticsSkeleton } from '../../components/Skeletons.js';
-import {
-  SusReportTables,
-  type CustomSurveySummary,
-  type SusAndProfileProps,
+import { AnalyticsSkeleton, TableSkeleton } from '../../components/Skeletons.js';
+import type {
+  CustomSurveySummary,
+  SusAndProfileProps,
 } from '../../components/SusReportTables.js';
 import {
   TaskReportTables,
@@ -52,12 +49,7 @@ import {
 import { RetestComparison } from '../../components/analytics/RetestComparison.js';
 import { CheckpointTable } from '../../components/analytics/CheckpointTable.js';
 import { CrossTabComparisonCard } from '../../components/analytics/CrossTabComparisonCard.js';
-import { IssueSynthesisTab } from '../../components/analytics/IssueSynthesisTab.js';
-import { PathAnalysisCard } from '../../components/analytics/PathAnalysisCard.js';
-import {
-  SessionsReplayTab,
-  type ReplaySessionItem,
-} from '../../components/analytics/SessionsReplayTab.js';
+import type { ReplaySessionItem } from '../../components/analytics/SessionsReplayTab.js';
 import {
   MazeBlockCard,
   MazeBlockIcon,
@@ -71,6 +63,22 @@ import {
   Select,
   buttonClasses,
 } from '../../components/ui/index.js';
+import {
+  loadHeatmapCanvas,
+  loadIssueSynthesisTab,
+  loadPathAnalysisCard,
+  loadSessionsReplayTab,
+  loadShareKitModal,
+  loadSusReportTables,
+  warmAnalyticsTabChunk,
+} from '../../utils/routePreload.js';
+
+const HeatmapCanvas = lazy(loadHeatmapCanvas);
+const IssueSynthesisTab = lazy(loadIssueSynthesisTab);
+const SessionsReplayTab = lazy(loadSessionsReplayTab);
+const PathAnalysisCard = lazy(loadPathAnalysisCard);
+const SusReportTables = lazy(loadSusReportTables);
+const ShareKitModal = lazy(loadShareKitModal);
 
 interface FilterOptionsDto {
   totalUnfilteredSessions: number;
@@ -115,6 +123,10 @@ interface ReportTablesResponse {
   sus: SusAndProfileProps['sus'];
   customSurvey?: CustomSurveySummary[];
   issues?: StudyIssueDto[];
+}
+
+interface AnalyticsBundleResponse extends AnalyticsOverviewResponse {
+  tables: ReportTablesResponse;
 }
 
 type DeleteDialogState =
@@ -185,19 +197,12 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
   const segSuffix = segParams.toString() ? `?${segParams.toString()}` : '';
   const liveInterval = liveMode ? 15_000 : false;
 
-  const overviewQuery = useQuery({
-    queryKey: ['analytics', studyId, viewportFilter, profileFieldFilter, profileValueFilter],
+  const bundleQuery = useQuery({
+    queryKey: ['analytics-bundle', studyId, viewportFilter, profileFieldFilter, profileValueFilter],
     queryFn: () =>
-      apiFetch<AnalyticsOverviewResponse>(`/api/studies/${studyId}/analytics${segSuffix}`),
+      apiFetch<AnalyticsBundleResponse>(`/api/studies/${studyId}/analytics-bundle${segSuffix}`),
     enabled: Boolean(studyId),
-    refetchInterval: liveInterval,
-  });
-
-  const tablesQuery = useQuery({
-    queryKey: ['report-tables', studyId, viewportFilter, profileFieldFilter, profileValueFilter],
-    queryFn: () =>
-      apiFetch<ReportTablesResponse>(`/api/studies/${studyId}/reports/tables${segSuffix}`),
-    enabled: Boolean(studyId),
+    placeholderData: keepPreviousData,
     refetchInterval: liveInterval,
   });
 
@@ -206,6 +211,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     queryFn: () =>
       apiFetch<{ tasks: MissionPathAnalysis[] }>(`/api/studies/${studyId}/paths${segSuffix}`),
     enabled: Boolean(studyId) && tab === 'tasks',
+    placeholderData: keepPreviousData,
     refetchInterval: liveInterval,
   });
 
@@ -216,8 +222,27 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     refetchInterval: liveInterval,
   });
 
+  const prefetchTab = (targetTab: 'tasks' | 'issues' | 'sus' | 'heatmap' | 'replay') => {
+    warmAnalyticsTabChunk(targetTab);
+    if (!studyId) return;
+    if (targetTab === 'tasks') {
+      void queryClient.prefetchQuery({
+        queryKey: ['study-paths', studyId, viewportFilter, profileFieldFilter, profileValueFilter],
+        queryFn: () =>
+          apiFetch<{ tasks: MissionPathAnalysis[] }>(`/api/studies/${studyId}/paths${segSuffix}`),
+        staleTime: 20_000,
+      });
+    } else if (targetTab === 'replay') {
+      void queryClient.prefetchQuery({
+        queryKey: ['study-sessions', studyId],
+        queryFn: () => apiFetch<{ sessions: ReplaySessionItem[] }>(`/api/studies/${studyId}/sessions`),
+        staleTime: 20_000,
+      });
+    }
+  };
+
   useEffect(() => {
-    const currentTotal = overviewQuery.data?.analytics.totalSessions;
+    const currentTotal = bundleQuery.data?.analytics.totalSessions;
     if (typeof currentTotal !== 'number') return;
     setLastRefreshedAt(new Date());
     if (
@@ -229,11 +254,10 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
       toast(`+${diff} responden baru masuk!`, 'success');
     }
     prevSessionsRef.current = currentTotal;
-  }, [overviewQuery.data?.analytics.totalSessions, overviewQuery.dataUpdatedAt, liveMode, toast]);
+  }, [bundleQuery.data?.analytics.totalSessions, bundleQuery.dataUpdatedAt, liveMode, toast]);
 
   const handleManualRefresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ['analytics', studyId] });
-    void queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
+    void queryClient.invalidateQueries({ queryKey: ['analytics-bundle', studyId] });
     void queryClient.invalidateQueries({ queryKey: ['study-paths', studyId] });
     void queryClient.invalidateQueries({ queryKey: ['study-sessions', studyId] });
     setLastRefreshedAt(new Date());
@@ -241,6 +265,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
 
   const invalidateSessionQueries = () => {
     void queryClient.invalidateQueries({ queryKey: ['checkpoints', studyId] });
+    queryClient.invalidateQueries({ queryKey: ['analytics-bundle', studyId] });
     queryClient.invalidateQueries({ queryKey: ['analytics', studyId] });
     queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
     queryClient.invalidateQueries({ queryKey: ['study-paths', studyId] });
@@ -368,7 +393,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
   const requestDeleteSingle = (target: DeleteSessionRequest) => {
     const profileName =
       target.participantName ??
-      tablesQuery.data?.profiles.find((p) => p.sessionId === target.sessionId)?.participantName;
+      bundleQuery.data?.tables.profiles.find((p) => p.sessionId === target.sessionId)?.participantName;
     setDeleteDialog({
       mode: 'single',
       sessionId: target.sessionId,
@@ -377,7 +402,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     });
   };
 
-  if (overviewQuery.isError || tablesQuery.isError) {
+  if (bundleQuery.isError) {
     return (
       <div className="min-h-dvh bg-ios-bg">
         <AppHeader user={user} breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: 'Analitik' }]} />
@@ -386,8 +411,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
             title="Gagal memuat analitik studi"
             message="Tidak dapat mengambil data laporan dari server."
             onRetry={() => {
-              void overviewQuery.refetch();
-              void tablesQuery.refetch();
+              void bundleQuery.refetch();
             }}
           />
         </main>
@@ -395,7 +419,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     );
   }
 
-  if (overviewQuery.isLoading || tablesQuery.isLoading || !overviewQuery.data || !tablesQuery.data) {
+  if (bundleQuery.isLoading || !bundleQuery.data) {
     return (
       <div className="min-h-dvh bg-ios-bg">
         <AppHeader user={user} breadcrumb={[{ label: 'Studi', to: '/studies' }, { label: 'Analitik' }]} />
@@ -404,8 +428,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     );
   }
 
-  const { study, analytics } = overviewQuery.data;
-  const tables = tablesQuery.data;
+  const { study, analytics, tables } = bundleQuery.data;
   const taskIconKind: MazeBlockIconKind =
     study.targetType === 'prototype' ? 'prototype_task' : 'web_task';
 
@@ -625,6 +648,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                 subtitle={`${tables.issues?.length ?? 0} temuan`}
                 active={tab === 'issues'}
                 collapsed={railCollapsed}
+                onPrefetch={() => prefetchTab('issues')}
                 onClick={() => setTab('issues')}
               />
             </div>
@@ -655,6 +679,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                           </span>
                         ) : undefined
                       }
+                      onPrefetch={() => prefetchTab('tasks')}
                       onClick={() => setTab('tasks', idx)}
                     />
                   );
@@ -679,6 +704,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                 }
                 active={tab === 'sus'}
                 collapsed={railCollapsed}
+                onPrefetch={() => prefetchTab('sus')}
                 onClick={() => setTab('sus')}
               />
               <MazeBlockCard
@@ -687,6 +713,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                 subtitle="Peta klik visual"
                 active={tab === 'heatmap'}
                 collapsed={railCollapsed}
+                onPrefetch={() => prefetchTab('heatmap')}
                 onClick={() => setTab('heatmap')}
               />
               <MazeBlockCard
@@ -695,6 +722,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                 subtitle={`${analytics.totalSessions} sesi`}
                 active={tab === 'replay'}
                 collapsed={railCollapsed}
+                onPrefetch={() => prefetchTab('replay')}
                 onClick={() => setTab('replay')}
               />
             </div>
@@ -827,7 +855,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                           className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-mz-border bg-mz-surface text-mz-muted hover:text-mz-ink hover:bg-mz-tile cursor-pointer transition-colors"
                         >
                           <RefreshCw
-                            className={`w-3.5 h-3.5 ${overviewQuery.isFetching ? 'animate-spin text-mz-accent' : ''}`}
+                            className={`w-3.5 h-3.5 ${bundleQuery.isFetching ? 'animate-spin text-mz-accent' : ''}`}
                             aria-hidden="true"
                           />
                         </button>
@@ -1093,6 +1121,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                         : undefined
                     }
                     onQualitativeUpdated={() => {
+                      queryClient.invalidateQueries({ queryKey: ['analytics-bundle', studyId] });
                       queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
                     }}
                     onRequestDeleteSession={requestDeleteSingle}
@@ -1106,12 +1135,14 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                       (p) => p.missionId === activeTask.missionId,
                     );
                     return (
-                      <PathAnalysisCard
-                        studyId={studyId}
-                        targetType={study.targetType ?? 'web'}
-                        analysis={taskPath}
-                        isLoading={pathsQuery.isLoading}
-                      />
+                      <Suspense fallback={<TableSkeleton rows={3} />}>
+                        <PathAnalysisCard
+                          studyId={studyId}
+                          targetType={study.targetType ?? 'web'}
+                          analysis={taskPath}
+                          isLoading={pathsQuery.isLoading}
+                        />
+                      </Suspense>
                     );
                   })()}
                 </div>
@@ -1119,28 +1150,32 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
 
               {tab === 'issues' && (
                 <div id="analytics-panel-issues" role="tabpanel">
-                  <IssueSynthesisTab
-                    studyId={studyId}
-                    allowRetest={study.targetType === 'web'}
-                    missions={tables.tasks.map((t) => ({
-                      id: t.missionId,
-                      orderIndex: t.orderIndex,
-                      title: t.title,
-                    }))}
-                  />
+                  <Suspense fallback={<TableSkeleton rows={4} />}>
+                    <IssueSynthesisTab
+                      studyId={studyId}
+                      allowRetest={study.targetType === 'web'}
+                      missions={tables.tasks.map((t) => ({
+                        id: t.missionId,
+                        orderIndex: t.orderIndex,
+                        title: t.title,
+                      }))}
+                    />
+                  </Suspense>
                 </div>
               )}
 
               {tab === 'sus' && (
                 <div id="analytics-panel-sus" role="tabpanel">
-                  <SusReportTables
-                    studyId={studyId}
-                    profileFields={study.profileFields}
-                    profiles={tables.profiles}
-                    sus={tables.sus}
-                    customSurvey={tables.customSurvey}
-                    onRequestDeleteSession={requestDeleteSingle}
-                  />
+                  <Suspense fallback={<TableSkeleton rows={5} />}>
+                    <SusReportTables
+                      studyId={studyId}
+                      profileFields={study.profileFields}
+                      profiles={tables.profiles}
+                      sus={tables.sus}
+                      customSurvey={tables.customSurvey}
+                      onRequestDeleteSession={requestDeleteSingle}
+                    />
+                  </Suspense>
                 </div>
               )}
 
@@ -1151,33 +1186,37 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                     resetKey={studyId}
                     fallbackTitle="Gagal merender heatmap klik"
                   >
-                    <HeatmapCanvas
-                      studyId={studyId}
-                      missions={tables.tasks.map((t) => ({
-                        id: t.missionId,
-                        orderIndex: t.orderIndex,
-                        title: t.title,
-                      }))}
-                    />
+                    <Suspense fallback={<TableSkeleton rows={4} />}>
+                      <HeatmapCanvas
+                        studyId={studyId}
+                        missions={tables.tasks.map((t) => ({
+                          id: t.missionId,
+                          orderIndex: t.orderIndex,
+                          title: t.title,
+                        }))}
+                      />
+                    </Suspense>
                   </ErrorBoundary>
                 </div>
               )}
 
               {tab === 'replay' && (
                 <div id="analytics-panel-replay" role="tabpanel">
-                  <SessionsReplayTab
-                    studyId={studyId}
-                    sessions={sessionsQuery.data?.sessions ?? []}
-                    isLoading={sessionsQuery.isLoading}
-                    isError={sessionsQuery.isError}
-                    onRetry={() => void sessionsQuery.refetch()}
-                    selectedSessionIds={selectedSessionIds}
-                    onChangeSelectedSessionIds={setSelectedSessionIds}
-                    onRequestDelete={setDeleteDialog}
-                    onToggleExclude={(sessionId, excluded) =>
-                      excludeSessionMutation.mutate({ sessionId, excluded })
-                    }
-                  />
+                  <Suspense fallback={<TableSkeleton rows={5} />}>
+                    <SessionsReplayTab
+                      studyId={studyId}
+                      sessions={sessionsQuery.data?.sessions ?? []}
+                      isLoading={sessionsQuery.isLoading}
+                      isError={sessionsQuery.isError}
+                      onRetry={() => void sessionsQuery.refetch()}
+                      selectedSessionIds={selectedSessionIds}
+                      onChangeSelectedSessionIds={setSelectedSessionIds}
+                      onRequestDelete={setDeleteDialog}
+                      onToggleExclude={(sessionId, excluded) =>
+                        excludeSessionMutation.mutate({ sessionId, excluded })
+                      }
+                    />
+                  </Suspense>
                 </div>
               )}
             </div>
@@ -1277,13 +1316,17 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
         }}
       />
 
-      <ShareKitModal
-        open={shareOpen}
-        studyTitle={study.title}
-        shareUrl={`${window.location.origin}/t/${study.shortCode}`}
-        missionCount={tables.tasks.length}
-        onClose={() => setShareOpen(false)}
-      />
+      {shareOpen && (
+        <Suspense fallback={null}>
+          <ShareKitModal
+            open={shareOpen}
+            studyTitle={study.title}
+            shareUrl={`${window.location.origin}/t/${study.shortCode}`}
+            missionCount={tables.tasks.length}
+            onClose={() => setShareOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

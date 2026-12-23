@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Eye, EyeOff, Film, Play, Search, Trash2 } from 'lucide-react';
 import type { SessionQualityFlag } from '@utest/shared';
 import { EmptyState } from '../EmptyState.js';
@@ -7,6 +8,7 @@ import { MazeBlockIcon, MazeStatTile } from '../maze/index.js';
 import { TableSkeleton } from '../Skeletons.js';
 import { SessionStatusBadge, ViewportBadge } from '../StatusBadge.js';
 import { Button, ErrorState, buttonClasses } from '../ui/index.js';
+import { prefetchSessionReplay } from '../../utils/routePreload.js';
 
 export interface ReplaySessionItem {
   id: string;
@@ -52,6 +54,7 @@ export function SessionsReplayTab({
   onRequestDelete,
   onToggleExclude,
 }: SessionsReplayTabProps) {
+  const queryClient = useQueryClient();
   const [sessionSearch, setSessionSearch] = useState('');
   const [sessionQuickFilter, setSessionQuickFilter] = useState<
     'all' | 'issues' | 'quality' | 'excluded' | 'low_sus' | 'mobile' | 'desktop'
@@ -386,6 +389,8 @@ export function SessionsReplayTab({
                       )}
                       <Link
                         to={`/studies/${studyId}/sessions/${s.id}`}
+                        onMouseEnter={() => prefetchSessionReplay(queryClient, studyId, s.id)}
+                        onFocus={() => prefetchSessionReplay(queryClient, studyId, s.id)}
                         className={buttonClasses({ variant: 'primary', size: 'xs' })}
                       >
                         <Play className="w-3 h-3" aria-hidden="true" />

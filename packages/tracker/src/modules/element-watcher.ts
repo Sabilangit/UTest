@@ -13,6 +13,10 @@ function getRenderedText(el: Element): string {
   return raw.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
+function getFastText(el: Element): string {
+  return (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
 export function isElementVisible(el: Element): boolean {
   if (isInsideUtestHost(el)) return false;
   const style = window.getComputedStyle(el);
@@ -26,6 +30,12 @@ export function isElementVisible(el: Element): boolean {
 export function findElementByText(rawNeedle: string): Element | null {
   const alts = splitTargetAlternatives(rawNeedle).map((s) => s.toLowerCase());
   if (alts.length === 0 || !document.body) return null;
+
+  // Zero-reflow fast exit when none of the target strings exist anywhere in body textContent
+  const bodyFastText = getFastText(document.body);
+  if (!bodyFastText || !alts.some((a) => bodyFastText.includes(a))) {
+    return null;
+  }
 
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
     acceptNode(node) {
@@ -49,9 +59,13 @@ export function findElementByText(rawNeedle: string): Element | null {
   while (current) {
     const el = current as Element;
     if (el !== document.body) {
-      const text = getRenderedText(el);
-      if (text && alts.some((a) => text.includes(a)) && isElementVisible(el)) {
-        best = el;
+      // Pre-filter with layout-free textContent before calling innerText / getComputedStyle
+      const fastText = getFastText(el);
+      if (fastText && alts.some((a) => fastText.includes(a)) && isElementVisible(el)) {
+        const rendered = getRenderedText(el);
+        if (rendered && alts.some((a) => rendered.includes(a))) {
+          best = el;
+        }
       }
     }
     current = walker.nextNode();
@@ -61,6 +75,15 @@ export function findElementByText(rawNeedle: string): Element | null {
 
 export function isVisibleTextMatch(needle: string): boolean {
   return findElementByText(needle) !== null;
+}
+
+function getFastActionText(el: Element): string {
+  return (
+    getFastText(el) ||
+    el.getAttribute('aria-label')?.trim().toLowerCase() ||
+    (el as HTMLInputElement).value?.trim().toLowerCase() ||
+    ''
+  );
 }
 
 function getElementActionText(el: Element): string {
@@ -85,7 +108,11 @@ export function findClickableElementByText(rawNeedle: string): Element | null {
   let bestLen = Number.POSITIVE_INFINITY;
 
   for (const el of Array.from(candidates)) {
-    if (isInsideUtestHost(el) || !isElementVisible(el)) continue;
+    if (isInsideUtestHost(el)) continue;
+    // Layout-free pre-filter before calling getComputedStyle / getBoundingClientRect / innerText
+    const fast = getFastActionText(el);
+    if (!fast || fast.length > 400 || !alts.some((a) => fast.includes(a))) continue;
+    if (!isElementVisible(el)) continue;
     const text = getElementActionText(el);
     if (!text || text.length > 300 || !alts.some((a) => text.includes(a))) continue;
 

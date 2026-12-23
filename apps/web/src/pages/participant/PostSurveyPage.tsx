@@ -12,6 +12,7 @@ import { MazeBlockIcon } from '../../components/maze/index.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
 import { Button } from '../../components/ui/index.js';
 import { clearParticipantResumeSession } from '../../utils/participant-session.js';
+import { loadThankYouPage } from '../../utils/routePreload.js';
 
 function renderSusStatement(text: string, polarity: 'positive' | 'negative') {
   if (polarity !== 'negative') return text;
@@ -63,6 +64,14 @@ export function PostSurveyPage() {
   const study = data?.study;
   const answeredCount = susAnswers.filter((v) => v !== null).length;
   const allSusAnswered = !study?.enableSus || answeredCount === 10;
+
+  // Warm ThankYouPage chunk as participant approaches completion
+  useEffect(() => {
+    if (!study) return;
+    if (!study.enableSus || answeredCount >= 7) {
+      void loadThankYouPage();
+    }
+  }, [study, answeredCount]);
 
   const jumpToQuestion = useCallback((idx: number) => {
     setActiveIndex(idx);

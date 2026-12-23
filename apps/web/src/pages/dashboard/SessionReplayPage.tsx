@@ -129,8 +129,10 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
     mutationFn: () =>
       apiFetch(`/api/studies/${studyId}/sessions/${sessionId}`, { method: 'DELETE' }),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['analytics-bundle', studyId] });
       queryClient.invalidateQueries({ queryKey: ['analytics', studyId] });
       queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
+      queryClient.invalidateQueries({ queryKey: ['study-paths', studyId] });
       queryClient.invalidateQueries({ queryKey: ['study-sessions', studyId] });
       queryClient.invalidateQueries({ queryKey: ['heatmap', studyId] });
       queryClient.invalidateQueries({ queryKey: ['studies'] });

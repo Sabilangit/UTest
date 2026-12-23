@@ -30,6 +30,11 @@ import {
 import { summarizeSegmentCapacity } from './recruitment.js';
 import { resolveExpiredDropOffs } from './dropoff-resolver.js';
 import { getStudyIssuesWithEvidence } from './issue-synthesis.js';
+import {
+  coalesceAnalyticsCompute,
+  getCachedStudyMissions,
+  getCachedSurveyQuestions,
+} from './cache.js';
 
 export interface AnalyticsSegmentationFilters {
   viewport?: ViewportBucket;
@@ -51,6 +56,17 @@ export async function getStudyAnalyticsAndTables(
   filters?: AnalyticsSegmentationFilters,
   preloadedStudy?: typeof studies.$inferSelect,
 ) {
+  const cacheKey = `${studyId}|${filters?.viewport ?? ''}|${filters?.profileFieldId ?? ''}|${filters?.profileValue ?? ''}`;
+  return coalesceAnalyticsCompute(cacheKey, studyId, () =>
+    computeStudyAnalyticsAndTables(studyId, filters, preloadedStudy),
+  );
+}
+
+async function computeStudyAnalyticsAndTables(
+  studyId: string,
+  filters?: AnalyticsSegmentationFilters,
+  preloadedStudy?: typeof studies.$inferSelect,
+) {
   await ensureResearchUpgradeSchema();
   await resolveExpiredDropOffs(studyId);
 
@@ -58,21 +74,13 @@ export async function getStudyAnalyticsAndTables(
     preloadedStudy
       ? Promise.resolve(preloadedStudy)
       : db.select().from(studies).where(eq(studies.id, studyId)).then((rows) => rows[0]),
-    db
-      .select()
-      .from(missions)
-      .where(eq(missions.studyId, studyId))
-      .orderBy(asc(missions.orderIndex)),
+    getCachedStudyMissions(studyId),
     db
       .select()
       .from(sessions)
       .where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, false)))
       .orderBy(asc(sessions.participantSeq)),
-    db
-      .select()
-      .from(surveyQuestions)
-      .where(eq(surveyQuestions.studyId, studyId))
-      .orderBy(asc(surveyQuestions.orderIndex)),
+    getCachedSurveyQuestions(studyId),
   ]);
   const study = studyRow;
   if (!study) return null;

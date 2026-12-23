@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { Suspense, lazy, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -24,12 +24,10 @@ import {
 } from 'lucide-react';
 import { apiFetch, ApiError, type AuthUser, type StudyListItem } from '../../api/client.js';
 import { AppHeader } from '../../components/AppHeader.js';
-import { CombinedReportModal } from '../../components/CombinedReportModal.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { EmptyState } from '../../components/EmptyState.js';
 import { MazeBlockIcon, MazeRadioCard } from '../../components/maze/index.js';
 import { Modal } from '../../components/Modal.js';
-import { ShareKitModal } from '../../components/ShareKitModal.js';
 import { StudyListSkeleton } from '../../components/Skeletons.js';
 import { StudyStatusBadge } from '../../components/StatusBadge.js';
 import { useToast } from '../../components/ToastProvider.js';
@@ -41,6 +39,18 @@ import {
   Select,
   buttonClasses,
 } from '../../components/ui/index.js';
+import {
+  loadShareKitModal,
+  prefetchStudyAnalytics,
+  prefetchStudyEditor,
+} from '../../utils/routePreload.js';
+
+const ShareKitModal = lazy(loadShareKitModal);
+const CombinedReportModal = lazy(() =>
+  import('../../components/CombinedReportModal.js').then((m) => ({
+    default: m.CombinedReportModal,
+  })),
+);
 
 type SortMode = 'newest' | 'respondents' | 'sus';
 type ViewMode = 'grid' | 'table';
@@ -634,12 +644,16 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                               <>
                                 <Link
                                   to={`/studies/${study.id}/edit`}
+                                  onMouseEnter={() => prefetchStudyEditor(queryClient, study.id, study.targetType)}
+                                  onFocus={() => prefetchStudyEditor(queryClient, study.id, study.targetType)}
                                   className={buttonClasses({ variant: 'primary', size: 'xs' })}
                                 >
                                   Lanjut Edit
                                 </Link>
                                 <Link
                                   to={`/studies/${study.id}/analytics`}
+                                  onMouseEnter={() => prefetchStudyAnalytics(queryClient, study.id)}
+                                  onFocus={() => prefetchStudyAnalytics(queryClient, study.id)}
                                   className={buttonClasses({ variant: 'secondary', size: 'xs' })}
                                 >
                                   Hasil
@@ -649,12 +663,16 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                               <>
                                 <Link
                                   to={`/studies/${study.id}/analytics`}
+                                  onMouseEnter={() => prefetchStudyAnalytics(queryClient, study.id)}
+                                  onFocus={() => prefetchStudyAnalytics(queryClient, study.id)}
                                   className={buttonClasses({ variant: 'primary', size: 'xs' })}
                                 >
                                   Hasil
                                 </Link>
                                 <Link
                                   to={`/studies/${study.id}/edit`}
+                                  onMouseEnter={() => prefetchStudyEditor(queryClient, study.id, study.targetType)}
+                                  onFocus={() => prefetchStudyEditor(queryClient, study.id, study.targetType)}
                                   className={buttonClasses({ variant: 'secondary', size: 'xs' })}
                                 >
                                   Edit
@@ -750,6 +768,16 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                         <div className="min-w-0">
                           <Link
                             to={titleLink}
+                            onMouseEnter={() =>
+                              isDraftEmpty
+                                ? prefetchStudyEditor(queryClient, study.id, study.targetType)
+                                : prefetchStudyAnalytics(queryClient, study.id)
+                            }
+                            onFocus={() =>
+                              isDraftEmpty
+                                ? prefetchStudyEditor(queryClient, study.id, study.targetType)
+                                : prefetchStudyAnalytics(queryClient, study.id)
+                            }
                             className="text-[15px] font-semibold leading-snug tracking-[-0.01em] text-mz-ink hover:text-mz-accent transition-colors line-clamp-2"
                           >
                             {study.title}
@@ -844,6 +872,8 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                       <>
                         <Link
                           to={`/studies/${study.id}/edit`}
+                          onMouseEnter={() => prefetchStudyEditor(queryClient, study.id, study.targetType)}
+                          onFocus={() => prefetchStudyEditor(queryClient, study.id, study.targetType)}
                           className={buttonClasses({ variant: 'primary', size: 'sm' })}
                         >
                           <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
@@ -851,6 +881,8 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                         </Link>
                         <Link
                           to={`/studies/${study.id}/analytics`}
+                          onMouseEnter={() => prefetchStudyAnalytics(queryClient, study.id)}
+                          onFocus={() => prefetchStudyAnalytics(queryClient, study.id)}
                           className={buttonClasses({ variant: 'secondary', size: 'sm' })}
                         >
                           <BarChart3 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -861,6 +893,8 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                       <>
                         <Link
                           to={`/studies/${study.id}/analytics`}
+                          onMouseEnter={() => prefetchStudyAnalytics(queryClient, study.id)}
+                          onFocus={() => prefetchStudyAnalytics(queryClient, study.id)}
                           className={buttonClasses({ variant: 'primary', size: 'sm' })}
                         >
                           <BarChart3 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -868,6 +902,8 @@ export function StudyListPage({ user }: { user: AuthUser }) {
                         </Link>
                         <Link
                           to={`/studies/${study.id}/edit`}
+                          onMouseEnter={() => prefetchStudyEditor(queryClient, study.id, study.targetType)}
+                          onFocus={() => prefetchStudyEditor(queryClient, study.id, study.targetType)}
                           className={buttonClasses({ variant: 'secondary', size: 'sm' })}
                         >
                           <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1127,20 +1163,26 @@ export function StudyListPage({ user }: { user: AuthUser }) {
       />
 
       {shareTarget && (
-        <ShareKitModal
-          open={true}
-          studyTitle={shareTarget.title}
-          shareUrl={`${window.location.origin}/t/${shareTarget.shortCode}`}
-          missionCount={shareTarget.missionCount ?? 0}
-          onClose={() => setShareTarget(null)}
-        />
+        <Suspense fallback={null}>
+          <ShareKitModal
+            open={true}
+            studyTitle={shareTarget.title}
+            shareUrl={`${window.location.origin}/t/${shareTarget.shortCode}`}
+            missionCount={shareTarget.missionCount ?? 0}
+            onClose={() => setShareTarget(null)}
+          />
+        </Suspense>
       )}
 
-      <CombinedReportModal
-        open={combinedOpen}
-        studies={studies}
-        onClose={() => setCombinedOpen(false)}
-      />
+      {combinedOpen && (
+        <Suspense fallback={null}>
+          <CombinedReportModal
+            open={combinedOpen}
+            studies={studies}
+            onClose={() => setCombinedOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

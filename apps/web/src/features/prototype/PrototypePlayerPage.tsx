@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown,
   ArrowUp,
@@ -39,6 +39,7 @@ import {
   clearParticipantResumeSession,
   saveParticipantResumeSession,
 } from '../../utils/participant-session.js';
+import { preloadPostTaskFlow } from '../../utils/routePreload.js';
 
 interface PlayerMission {
   id: string;
@@ -101,6 +102,15 @@ interface PendingClickEvent {
   elementTag: string;
   elementText: string;
   timestampMs: number;
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    parts.push(String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + CHUNK))));
+  }
+  return btoa(parts.join(''));
 }
 
 function sendBeaconJson(url: string, body: unknown) {
@@ -185,6 +195,8 @@ function RichProtoText({ text, keyPrefix }: { text: string; keyPrefix: string })
 
 export function PrototypePlayerPage() {
   const { shortCode = '' } = useParams();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const sessionToken = searchParams.get('sessionToken') || '';
   const singleTaskMode = searchParams.get('singleTask') === '1';
@@ -248,6 +260,7 @@ export function PrototypePlayerPage() {
   const livePulseTimerRef = useRef<number | null>(null);
   const hotspotFlashTimerRef = useRef<number | null>(null);
   const preloadedUrlsRef = useRef<Set<string>>(new Set());
+  const decodedUrlsRef = useRef<Set<string>>(new Set());
 
   // Telemetry refs
   const missionStartMsRef = useRef<number>(Date.now());
@@ -266,7 +279,7 @@ export function PrototypePlayerPage() {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const idleTimerRef = useRef<number | null>(null);
   const replayStopRef = useRef<(() => void) | null>(null);
-  const replayFlushRef = useRef<(() => void) | null>(null);
+  const replayFlushRef = useRef<((sync?: boolean) => void) | null>(null);
 
   const screensById = useMemo(
     () => new Map((config?.screens ?? []).map((s) => [s.id, s])),
@@ -376,29 +389,87 @@ export function PrototypePlayerPage() {
     };
   }, [config, shortCode, initMission]);
 
-  // Preload adjacent screens linked from active screen hotspots + next mission start screen
+  // Prioritized screen image preloader + GPU decode queue (1-hop -> 2-hop -> next task)
   useEffect(() => {
     if (!config || !currentScreenId) return;
-    const urls = new Set<string>();
+    const orderedUrls: string[] = [];
+    const seen = new Set<string>();
+    const enqueueUrl = (url?: string) => {
+      if (!url || seen.has(url) || preloadedUrlsRef.current.has(url)) return;
+      seen.add(url);
+      orderedUrls.push(url);
+    };
+
+    const oneHopIds: string[] = [];
     const curHotspots = hotspotsByScreen.get(currentScreenId) ?? [];
     for (const hs of curHotspots) {
       if (hs.targetScreenId) {
-        const scr = screensById.get(hs.targetScreenId);
-        if (scr?.imageUrl) urls.add(scr.imageUrl);
+        oneHopIds.push(hs.targetScreenId);
+        enqueueUrl(screensById.get(hs.targetScreenId)?.imageUrl);
+      }
+    }
+    for (const nextId of oneHopIds) {
+      const twoHopHotspots = hotspotsByScreen.get(nextId) ?? [];
+      for (const hs of twoHopHotspots) {
+        if (hs.targetScreenId) {
+          enqueueUrl(screensById.get(hs.targetScreenId)?.imageUrl);
+        }
       }
     }
     const nextMission = config.missions[missionIdx + 1];
     if (nextMission?.startUrl) {
-      const nextScr = screensById.get(nextMission.startUrl);
-      if (nextScr?.imageUrl) urls.add(nextScr.imageUrl);
+      enqueueUrl(screensById.get(nextMission.startUrl)?.imageUrl);
     }
-    for (const url of urls) {
-      if (preloadedUrlsRef.current.has(url)) continue;
+
+    if (orderedUrls.length === 0) return;
+
+    let cancelled = false;
+    let cursor = 0;
+    const CONCURRENCY = 3;
+
+    const loadNext = () => {
+      if (cancelled || cursor >= orderedUrls.length) return;
+      const url = orderedUrls[cursor++];
       preloadedUrlsRef.current.add(url);
       const img = new Image();
+      img.decoding = 'async';
       img.src = url;
+      const finish = () => {
+        if (!cancelled) loadNext();
+      };
+      if (typeof img.decode === 'function') {
+        img
+          .decode()
+          .then(() => {
+            decodedUrlsRef.current.add(url);
+          })
+          .catch(() => {})
+          .finally(finish);
+      } else {
+        img.onload = () => {
+          decodedUrlsRef.current.add(url);
+          finish();
+        };
+        img.onerror = finish;
+      }
+    };
+
+    for (let i = 0; i < Math.min(CONCURRENCY, orderedUrls.length); i += 1) {
+      loadNext();
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [config, currentScreenId, hotspotsByScreen, screensById, missionIdx]);
+
+  // Preload PostSurvey / ThankYou page chunk and study survey data during the final task
+  useEffect(() => {
+    if (!config || config.missions.length === 0) return;
+    if (missionIdx < config.missions.length - 1) return;
+    const needsSurvey = config.returnUrl.includes('/survey');
+    return preloadPostTaskFlow(queryClient, shortCode, needsSurvey);
+  }, [config, missionIdx, queryClient, shortCode]);
 
   // Periodic click flush
   useEffect(() => {
@@ -406,7 +477,7 @@ export function PrototypePlayerPage() {
     const onHide = () => {
       if (document.visibilityState === 'hidden') {
         flushClicks();
-        replayFlushRef.current?.();
+        replayFlushRef.current?.(true);
       }
     };
     window.addEventListener('visibilitychange', onHide);
@@ -417,7 +488,7 @@ export function PrototypePlayerPage() {
     };
   }, [flushClicks]);
 
-  // Lazy rrweb session replay for prototype stage
+  // Lazy rrweb session replay for prototype stage (sampled + non-blocking async gzip)
   useEffect(() => {
     if (!config || config.isPreview || !config.enableSessionReplay) return;
     let cancelled = false;
@@ -427,47 +498,76 @@ export function PrototypePlayerPage() {
 
     (async () => {
       try {
-        const [{ record }, { gzipSync }] = await Promise.all([
+        const [{ record }, { gzip, gzipSync }] = await Promise.all([
           import('rrweb'),
           import('fflate'),
         ]);
         if (cancelled) return;
 
-        const flushReplay = () => {
+        const dispatchChunk = (
+          gz: Uint8Array,
+          seqIdx: number,
+          eventCount: number,
+          hasFullSnapshot: boolean,
+          firstTimestampMs: number,
+          lastTimestampMs: number,
+        ) => {
+          sendBeaconJson('/api/public/ingest/replay', {
+            sessionToken: config.sessionToken,
+            chunkIndex: seqIdx,
+            payloadGzipBase64: uint8ToBase64(gz),
+            eventCount,
+            hasFullSnapshot,
+            firstTimestampMs,
+            lastTimestampMs,
+          });
+        };
+
+        const flushReplay = (sync = false) => {
           if (events.length === 0) return;
           const batch = events;
           events = [];
-          const jsonBytes = new TextEncoder().encode(JSON.stringify(batch));
-          const gz = gzipSync(jsonBytes);
-          let binary = '';
-          for (let i = 0; i < gz.length; i++) binary += String.fromCharCode(gz[i]);
-          const payloadGzipBase64 = btoa(binary);
+          const seqIdx = chunkIndex++;
           const firstTs = (batch[0] as { timestamp?: number }).timestamp ?? Date.now();
           const lastTs = (batch[batch.length - 1] as { timestamp?: number }).timestamp ?? firstTs;
           const hasFullSnapshot = batch.some((e) => (e as { type?: number }).type === 2);
+          const jsonBytes = new TextEncoder().encode(JSON.stringify(batch));
 
-          sendBeaconJson('/api/public/ingest/replay', {
-            sessionToken: config.sessionToken,
-            chunkIndex: chunkIndex++,
-            payloadGzipBase64,
-            eventCount: batch.length,
-            hasFullSnapshot,
-            firstTimestampMs: firstTs,
-            lastTimestampMs: lastTs,
-          });
+          if (sync) {
+            const gz = gzipSync(jsonBytes, { level: 5 });
+            dispatchChunk(gz, seqIdx, batch.length, hasFullSnapshot, firstTs, lastTs);
+          } else {
+            gzip(jsonBytes, { level: 5 }, (err, gz) => {
+              if (err || !gz) return;
+              dispatchChunk(gz, seqIdx, batch.length, hasFullSnapshot, firstTs, lastTs);
+            });
+          }
         };
 
         replayFlushRef.current = flushReplay;
         const stop = record({
           emit(ev) {
             events.push(ev);
-            if (events.length >= 40) flushReplay();
+            if (events.length >= 40) flushReplay(false);
           },
           blockSelector: '#utest-proto-mission-bar, #utest-proto-mission-bar-mobile, #utest-proto-mission-drawer-mobile',
           maskAllInputs: true,
+          sampling: {
+            mousemove: 50,
+            mouseInteraction: true,
+            scroll: 150,
+            media: 800,
+            input: 'last',
+          },
+          slimDOMOptions: {
+            script: true,
+            comment: true,
+            headFavicon: true,
+            headWhitespace: true,
+          },
         });
         replayStopRef.current = stop ?? null;
-        flushTimer = window.setInterval(flushReplay, 5000);
+        flushTimer = window.setInterval(() => flushReplay(false), 5000);
       } catch {
         // Ignore replay init errors so participant flow never blocks
       }
@@ -476,7 +576,7 @@ export function PrototypePlayerPage() {
     return () => {
       cancelled = true;
       if (flushTimer) window.clearInterval(flushTimer);
-      replayFlushRef.current?.();
+      replayFlushRef.current?.(true);
       replayStopRef.current?.();
     };
   }, [config]);
@@ -649,8 +749,18 @@ export function PrototypePlayerPage() {
     if (nextIdx < config.missions.length) {
       initMission(nextIdx, config);
     } else {
+      replayFlushRef.current?.(true);
       if (!config.isPreview && shortCode) {
         clearParticipantResumeSession(shortCode);
+      }
+      try {
+        const ret = new URL(config.returnUrl, window.location.origin);
+        if (ret.origin === window.location.origin && ret.pathname.startsWith('/t/')) {
+          navigate(`${ret.pathname}${ret.search}${ret.hash}`, { replace: true });
+          return;
+        }
+      } catch {
+        // Fallback below
       }
       window.location.href = config.returnUrl;
     }
@@ -1732,7 +1842,7 @@ export function PrototypePlayerPage() {
                     width={activeScreen.width}
                     height={activeScreen.height}
                     fetchPriority="high"
-                    decoding="async"
+                    decoding={decodedUrlsRef.current.has(activeScreen.imageUrl) ? 'sync' : 'async'}
                     draggable={false}
                     onError={() => {
                       if (screenImgRetry < 1) {

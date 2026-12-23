@@ -37,6 +37,7 @@ import {
   getCachedStudyByShortCode,
   getCachedStudyMissions,
   getCachedSurveyQuestions,
+  invalidateStudyAnalyticsCache,
   invalidateStudyCache,
 } from '../services/cache.js';
 import { finishSessionTx, lockSession, needsStudySurvey } from '../services/session-management.js';
@@ -144,6 +145,7 @@ publicRunnerRoutes.get('/studies/:shortCode', async (c) => {
       collectParticipantName: study.collectParticipantName,
       profileFields: study.profileFields,
       targetType: study.targetType,
+      targetOrigin: study.targetType === 'web' ? study.targetOrigin : null,
       prototypeViewport: study.prototypeConfig?.viewportPreset ?? null,
       status: study.status,
       isQuotaReached,
@@ -248,16 +250,12 @@ publicRunnerRoutes.post('/sessions', async (c) => {
     consentAccepted,
   } = parsed.data;
 
-  const [study] = await db.select().from(studies).where(eq(studies.shortCode, shortCode));
+  const study = await getCachedStudyByShortCode(shortCode);
   if (!study) {
     return apiError(c, 404, 'NOT_FOUND', 'Studi tidak ditemukan.');
   }
 
-  const studyMissions = await db
-    .select()
-    .from(missions)
-    .where(eq(missions.studyId, study.id))
-    .orderBy(asc(missions.orderIndex));
+  const studyMissions = await getCachedStudyMissions(study.id);
 
   if (studyMissions.length === 0) {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Studi belum memiliki task.');
@@ -405,6 +403,7 @@ publicRunnerRoutes.post('/sessions', async (c) => {
       status: 'in_progress',
     });
 
+    invalidateStudyAnalyticsCache(study.id);
     return c.json({
       sessionToken: inserted.sessionToken, isPreview: false, redirectUrl: buildRedirect(inserted.sessionToken, false),
     }, 201);
@@ -550,6 +549,7 @@ publicRunnerRoutes.post('/sessions/mission-hint', async (c) => {
     )).returning({ id: missionResults.id });
     if (!updated) return apiError(c, 404, 'NOT_FOUND', 'Percobaan tugas tidak ditemukan.');
     await tx.update(sessions).set({ lastActivityAt: new Date() }).where(eq(sessions.id, session.id));
+    invalidateStudyAnalyticsCache(session.studyId);
     return c.json({ ok: true });
   });
 });
@@ -620,6 +620,7 @@ publicRunnerRoutes.post('/sessions/pin-note', async (c) => {
       .set({ lastActivityAt: new Date() })
       .where(eq(sessions.id, session.id));
 
+    invalidateStudyAnalyticsCache(session.studyId);
     return c.json({ ok: true, noteId: inserted.id }, 201);
   });
 });
@@ -684,6 +685,7 @@ publicRunnerRoutes.post('/sessions/mission-state', async (c) => {
     } else if (!await needsStudySurvey(tx, study)) {
       await finishSessionTx(tx, session.id, study, now);
     }
+    invalidateStudyAnalyticsCache(study.id);
     return c.json({ ok: true });
   });
 });
@@ -717,6 +719,7 @@ publicRunnerRoutes.post('/sessions/:sessionToken/survey', async (c) => {
         .onConflictDoNothing();
     }
     await finishSessionTx(tx, session.id, study, new Date());
+    invalidateStudyAnalyticsCache(study.id);
     return c.json({ ok: true, susScore });
   });
 });

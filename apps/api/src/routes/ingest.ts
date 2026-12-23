@@ -6,12 +6,17 @@ import { clickEvents, replayChunks, sessions } from '../db/schema.js';
 import { env } from '../config/env.js';
 import { dynamicCors, parseJsonOrTextBody } from '../middleware/dynamic-cors.js';
 import { INACTIVITY_TIMEOUT_MS } from '../services/dropoff-resolver.js';
-import { getCachedIngestSession, setCachedIngestSession } from '../services/cache.js';
+import {
+  getCachedIngestSession,
+  setCachedIngestSession,
+  shouldRefreshSessionActivity,
+} from '../services/cache.js';
 import { apiError } from '../utils/api-error.js';
 
 export const ingestRoutes = new Hono();
 
 async function refreshActivity(sessionId: string) {
+  if (!shouldRefreshSessionActivity(sessionId)) return;
   const now = new Date();
   await db.update(sessions).set({ lastActivityAt: now }).where(and(
     eq(sessions.id, sessionId), eq(sessions.status, 'in_progress'),
