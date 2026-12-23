@@ -10,9 +10,11 @@ import {
   CornerUpLeft,
   KeyRound,
   Lightbulb,
+  Monitor,
   Pin,
   RotateCcw,
   ShieldAlert,
+  Smartphone,
   X,
 } from 'lucide-react';
 import {
@@ -233,6 +235,8 @@ export function PrototypePlayerPage() {
   const [submittingState, setSubmittingState] = useState(false);
   const [singlePreviewDone, setSinglePreviewDone] = useState(false);
   const [missRipple, setMissRipple] = useState<{ x: number; y: number; key: number } | null>(null);
+  const [hotspotFlash, setHotspotFlash] = useState(false);
+  const [showDeviceFrame, setShowDeviceFrame] = useState(true);
   const [screenImgRetry, setScreenImgRetry] = useState(0);
   const [screenImgFailed, setScreenImgFailed] = useState(false);
   const [overlayImgRetry, setOverlayImgRetry] = useState(0);
@@ -242,6 +246,7 @@ export function PrototypePlayerPage() {
 
   const skipTimerRef = useRef<number | null>(null);
   const livePulseTimerRef = useRef<number | null>(null);
+  const hotspotFlashTimerRef = useRef<number | null>(null);
   const preloadedUrlsRef = useRef<Set<string>>(new Set());
 
   // Telemetry refs
@@ -325,6 +330,11 @@ export function PrototypePlayerPage() {
     setFeedbackTags([]);
     setSinglePreviewDone(false);
     setSkipConfirm(false);
+    setHotspotFlash(false);
+    if (hotspotFlashTimerRef.current !== null) {
+      window.clearTimeout(hotspotFlashTimerRef.current);
+      hotspotFlashTimerRef.current = null;
+    }
 
     missionStartMsRef.current = Date.now();
     reachedCheckpointsRef.current = new Map();
@@ -906,6 +916,16 @@ export function PrototypePlayerPage() {
       window.setTimeout(() => setMissRipple((prev) => (prev?.key === now ? null : prev)), 450);
     }
 
+    // Subtle Maze-style hotspot hint pulse on non-hotspot miss click (telemetry unchanged)
+    setHotspotFlash(true);
+    if (hotspotFlashTimerRef.current !== null) {
+      window.clearTimeout(hotspotFlashTimerRef.current);
+    }
+    hotspotFlashTimerRef.current = window.setTimeout(() => {
+      setHotspotFlash(false);
+      hotspotFlashTimerRef.current = null;
+    }, 650);
+
     logStageClick(e.clientX, e.clientY, {
       isWrongClick: false,
       isRageClick: isRage,
@@ -923,9 +943,95 @@ export function PrototypePlayerPage() {
     }
   };
 
+  const startScreenId =
+    (activeMission && config?.screens.find((s) => s.id === activeMission.startUrl)?.id) ??
+    config?.screens[0]?.id ??
+    null;
+
+  const hasHint = Boolean(
+    activeMission &&
+      (activeMission.hintText.trim() !== '' || Boolean(activeCfg?.visualHintEnabled)),
+  );
+
+  // Clean up ephemeral timers on unmount
+  useEffect(() => {
+    return () => {
+      if (hotspotFlashTimerRef.current !== null) window.clearTimeout(hotspotFlashTimerRef.current);
+      if (skipTimerRef.current !== null) window.clearTimeout(skipTimerRef.current);
+      if (livePulseTimerRef.current !== null) window.clearTimeout(livePulseTimerRef.current);
+    };
+  }, []);
+
+  // Keyboard shortcuts: R (restart screen), H (toggle hint), Esc (close overlay/drawer/pin)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!activeMission || postModal || singlePreviewDone || successBanner) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target != null &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (e.key === 'Escape') {
+        if (overlayScreenId) {
+          e.preventDefault();
+          setOverlayScreenId(null);
+        } else if (pinOpen) {
+          e.preventDefault();
+          setPinOpen(false);
+        } else if (mobileSheetExpanded) {
+          e.preventDefault();
+          setMobileSheetExpanded(false);
+        }
+        return;
+      }
+
+      if (isTyping || !taskStarted) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'r' && startScreenId) {
+        e.preventDefault();
+        setCurrentScreenId(startScreenId);
+        setOverlayScreenId(null);
+        setHistoryStack([]);
+        setOffPathVisible(false);
+        pulseProtoActivity('Kembali ke layar awal', 'info');
+      } else if (key === 'h' && hasHint) {
+        e.preventDefault();
+        if (!hintOpen) {
+          recordHintOpened('manual');
+        } else {
+          setHintOpen(false);
+          setSpotlightHotspotId(null);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeMission,
+    postModal,
+    singlePreviewDone,
+    successBanner,
+    overlayScreenId,
+    pinOpen,
+    mobileSheetExpanded,
+    taskStarted,
+    startScreenId,
+    hasHint,
+    hintOpen,
+    recordHintOpened,
+    pulseProtoActivity,
+  ]);
+
   if (!sessionToken || isError) {
     return (
-      <main className="min-h-dvh bg-zinc-50 flex items-center justify-center p-4">
+      <main className="mz-workspace min-h-dvh bg-mz-canvas flex items-center justify-center p-4">
         <div className="max-w-md w-full">
           <EmptyState
             icon={ShieldAlert}
@@ -938,15 +1044,15 @@ export function PrototypePlayerPage() {
 
   if (isLoading || !config) {
     return (
-      <div className="min-h-dvh bg-ios-bg grid grid-cols-1 md:grid-cols-[minmax(380px,42%)_1fr]">
-        <div className="bg-ios-surface border-r border-ios-sep p-10 space-y-4">
-          <div className="h-1 w-full bg-ios-fill rounded-full" />
-          <div className="h-7 w-2/3 bg-ios-fill animate-pulse rounded-lg" />
-          <div className="h-4 w-full bg-ios-fill animate-pulse rounded" />
-          <div className="h-4 w-4/5 bg-ios-fill animate-pulse rounded" />
+      <div className="mz-workspace min-h-dvh bg-mz-canvas grid grid-cols-1 md:grid-cols-[minmax(380px,42%)_1fr]">
+        <div className="bg-mz-surface border-r border-mz-border p-10 space-y-4">
+          <div className="h-1 w-full bg-mz-tile rounded-full" />
+          <div className="h-7 w-2/3 bg-mz-tile animate-pulse rounded-lg" />
+          <div className="h-4 w-full bg-mz-tile animate-pulse rounded" />
+          <div className="h-4 w-4/5 bg-mz-tile animate-pulse rounded" />
         </div>
-        <div className="hidden md:flex items-center justify-center bg-zinc-100/80 dark:bg-zinc-900/50 p-10">
-          <div className="w-72 h-[520px] rounded-2xl bg-ios-fill animate-pulse" />
+        <div className="hidden md:flex items-center justify-center bg-mz-canvas mz-dot-grid p-10">
+          <div className="w-72 h-[540px] rounded-[40px] bg-mz-tile border border-mz-border animate-pulse" />
         </div>
       </div>
     );
@@ -959,15 +1065,6 @@ export function PrototypePlayerPage() {
   const isDesktopFrame =
     config.prototypeConfig.viewportPreset === 'desktop' ||
     (activeScreen ? activeScreen.width > activeScreen.height : false);
-  const startScreenId =
-    (activeMission && config.screens.find((s) => s.id === activeMission.startUrl)?.id) ??
-    config.screens[0]?.id ??
-    null;
-
-  const hasHint = Boolean(
-    activeMission &&
-      (activeMission.hintText.trim() !== '' || Boolean(activeCfg?.visualHintEnabled)),
-  );
   const progressPct = Math.round(
     ((missionIdx + 1) / Math.max(1, config.missions.length)) * 100,
   );
@@ -999,25 +1096,35 @@ export function PrototypePlayerPage() {
   ) : null;
 
   const progressBar = (
-    <div className="h-[3px] w-full bg-zinc-200/80 dark:bg-zinc-800 shrink-0">
+    <div className="h-[3px] w-full bg-mz-border shrink-0">
       <div
-        className="h-full bg-zinc-900 dark:bg-zinc-100 transition-[width] duration-300"
+        className="h-full bg-mz-accent transition-[width] duration-300"
         style={{ width: `${progressPct}%` }}
       />
     </div>
   );
 
+  const isHotspotBlockedByGuard = (hs: PrototypeHotspotDto): boolean => {
+    if (!activeCfg?.strictGuardEnabled || !activeMission) return false;
+    const isSuccessTarget =
+      activeMission.successType === 'hotspot_click' && activeMission.successValue === hs.id;
+    if (isSuccessTarget) return false;
+    return activeCfg.strictGuardMode === 'block_list'
+      ? activeCfg.blockedSelectors.includes(hs.id)
+      : activeCfg.allowedSelectors.length > 0 && !activeCfg.allowedSelectors.includes(hs.id);
+  };
+
   const renderContextBlock = (keyPrefix: string) =>
     activeMission && activeMission.contextText.trim() !== '' ? (
-      <div className="bg-[#F8FAFC] dark:bg-zinc-900/70 border border-ios-sep border-l-[3px] border-l-zinc-400 dark:border-l-zinc-500 rounded-r-lg px-3.5 py-2.5">
+      <div className="bg-[#F8FAFC] dark:bg-zinc-900/70 border border-mz-border border-l-[3px] border-l-mz-accent rounded-r-xl px-3.5 py-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-ios-secondary">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-mz-muted">
             Konteks Awal
           </span>
           <button
             type="button"
             onClick={() => setCtxOpen((v) => !v)}
-            className="inline-flex items-center gap-0.5 text-[11px] text-ios-secondary hover:text-ios-ink cursor-pointer"
+            className="inline-flex items-center gap-0.5 text-[11px] text-mz-muted hover:text-mz-ink cursor-pointer"
           >
             {ctxOpen ? (
               <>
@@ -1031,7 +1138,7 @@ export function PrototypePlayerPage() {
           </button>
         </div>
         {ctxOpen && (
-          <div className="mt-1.5 text-[13px] text-ios-secondary leading-relaxed">
+          <div className="mt-1.5 text-[13px] text-mz-muted leading-relaxed">
             <RichProtoText text={activeMission.contextText} keyPrefix={keyPrefix} />
           </div>
         )}
@@ -1158,7 +1265,7 @@ export function PrototypePlayerPage() {
           <button
             type="button"
             onClick={() => triggerTaskFinish('success')}
-            className="min-h-[38px] md:min-h-[34px] px-3.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 cursor-pointer utest-pressable"
+            className="min-h-[38px] md:min-h-[34px] px-4 py-1.5 rounded-lg text-xs font-semibold bg-mz-accent text-white hover:bg-mz-accent-hover cursor-pointer utest-pressable"
           >
             Selesai
           </button>
@@ -1308,33 +1415,52 @@ export function PrototypePlayerPage() {
 
   return (
     <div
-      className={`min-h-dvh bg-ios-bg md:grid md:grid-cols-[minmax(380px,42%)_1fr] lg:grid-cols-[minmax(420px,40%)_1fr] ${
+      className={`mz-workspace min-h-dvh bg-mz-canvas md:grid md:grid-cols-[minmax(380px,42%)_1fr] lg:grid-cols-[minmax(420px,40%)_1fr] ${
         taskStarted ? 'max-md:flex max-md:flex-col max-md:h-dvh max-md:overflow-hidden' : ''
       }`}
     >
-      {/* Left Pane — Maze-style Split-Screen Task Panel (Excluded from rrweb) */}
+      {/* Left Pane — Maze Studio Split-Screen Task Panel (Excluded from rrweb) */}
       {activeMission && (
         <aside
           id="utest-proto-mission-bar"
           aria-label="Panduan tugas prototype"
           className={`${
             taskStarted ? 'hidden md:flex' : 'flex min-h-dvh'
-          } flex-col bg-ios-surface border-r border-ios-sep md:h-dvh md:sticky md:top-0 shadow-xs md:shadow-[1px_0_24px_rgba(0,0,0,0.03)] z-30`}
+          } flex-col bg-mz-surface border-r border-mz-border md:h-dvh md:sticky md:top-0 shadow-xs md:shadow-[1px_0_24px_rgba(15,23,42,0.04)] z-30`}
         >
           {previewStrip}
           {progressBar}
 
           <div className="flex-1 overflow-y-auto px-6 md:px-10 lg:px-12 py-8 lg:py-10 space-y-5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 border border-ios-sep text-ios-secondary tabular-nums shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-mz-accent-soft border border-mz-accent-border text-mz-accent tabular-nums shrink-0">
                   Task {missionIdx + 1}/{config.missions.length}
                 </span>
+                {config.missions.length > 1 && (
+                  <div
+                    className="hidden sm:flex items-center gap-1"
+                    aria-label={`Progres task ${missionIdx + 1} dari ${config.missions.length}`}
+                  >
+                    {config.missions.map((m, idx) => (
+                      <span
+                        key={m.id}
+                        className={`h-1.5 rounded-full transition-all ${
+                          idx < missionIdx
+                            ? 'w-2 bg-emerald-500'
+                            : idx === missionIdx
+                              ? 'w-5 bg-mz-accent'
+                              : 'w-2 bg-mz-border-strong'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                )}
                 {taskStarted &&
                   activeCfg &&
                   activeCfg.showCheckpointsInBar &&
                   activeCfg.checkpoints.length > 0 && (
-                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-ios-fill-secondary border border-ios-sep text-ios-secondary tabular-nums shrink-0">
+                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-mz-tile border border-mz-border text-mz-muted tabular-nums shrink-0">
                       {reachedCheckpointCount}/{activeCfg.checkpoints.length} langkah
                     </span>
                   )}
@@ -1348,9 +1474,9 @@ export function PrototypePlayerPage() {
                     setHistoryStack([]);
                     setOffPathVisible(false);
                   }}
-                  title="Kembali ke Screen Awal"
+                  title="Kembali ke Screen Awal (R)"
                   aria-label="Kembali ke Screen Awal"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-ios-sep text-[11px] text-ios-secondary hover:bg-ios-fill hover:text-ios-ink cursor-pointer utest-pressable shrink-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-mz-border text-[11px] font-medium text-mz-muted hover:bg-mz-tile hover:text-mz-ink cursor-pointer utest-pressable shrink-0"
                 >
                   <RotateCcw className="w-3 h-3" aria-hidden="true" />
                   Ulang layar
@@ -1359,7 +1485,7 @@ export function PrototypePlayerPage() {
             </div>
 
             <div className="space-y-4">
-              <h1 className="text-xl lg:text-2xl font-semibold text-ios-ink tracking-[-0.02em] leading-snug">
+              <h1 className="text-xl lg:text-2xl font-semibold text-mz-ink tracking-[-0.02em] leading-snug">
                 {activeMission.title}
               </h1>
 
@@ -1383,7 +1509,7 @@ export function PrototypePlayerPage() {
                 <button
                   type="button"
                   onClick={() => setDemoOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-mz-border bg-mz-surface text-mz-ink hover:bg-mz-tile cursor-pointer"
                 >
                   <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
                   {config.demoAccount.label || 'Akun Demo'}
@@ -1393,19 +1519,43 @@ export function PrototypePlayerPage() {
             )}
           </div>
 
-          <div className="sticky bottom-0 border-t border-ios-sep bg-ios-surface px-6 md:px-10 lg:px-12 py-4 shrink-0">
+          <div className="sticky bottom-0 border-t border-mz-border bg-mz-surface px-6 md:px-10 lg:px-12 py-4 shrink-0 space-y-2.5">
             {!taskStarted ? (
               <div className="flex justify-end">
                 <button
                   type="button"
                   onClick={handleStartTask}
-                  className="w-full md:w-auto px-6 py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-sm font-medium cursor-pointer utest-pressable"
+                  className="w-full md:w-auto px-6 py-2.5 rounded-xl bg-mz-accent hover:bg-mz-accent-hover text-white text-sm font-semibold shadow-xs cursor-pointer utest-pressable"
                 >
                   Mulai Task
                 </button>
               </div>
             ) : (
-              renderTaskActions()
+              <>
+                {renderTaskActions()}
+                <div className="hidden lg:flex items-center gap-3 pt-1 text-[11px] text-mz-muted">
+                  <span className="inline-flex items-center gap-1">
+                    <kbd className="px-1.5 py-0.5 rounded bg-mz-tile border border-mz-border font-mono text-[10px] text-mz-ink">
+                      R
+                    </kbd>
+                    Ulang layar
+                  </span>
+                  {hasHint && (
+                    <span className="inline-flex items-center gap-1">
+                      <kbd className="px-1.5 py-0.5 rounded bg-mz-tile border border-mz-border font-mono text-[10px] text-mz-ink">
+                        H
+                      </kbd>
+                      Petunjuk
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1">
+                    <kbd className="px-1.5 py-0.5 rounded bg-mz-tile border border-mz-border font-mono text-[10px] text-mz-ink">
+                      Esc
+                    </kbd>
+                    Tutup overlay
+                  </span>
+                </div>
+              </>
             )}
           </div>
         </aside>
@@ -1417,10 +1567,10 @@ export function PrototypePlayerPage() {
           id="utest-proto-mission-bar-mobile"
           onClick={(e) => e.stopPropagation()}
           className={`md:hidden shrink-0 w-full z-40 text-white pt-[env(safe-area-inset-top,0px)] transition-colors ${
-            successBanner ? 'bg-emerald-600' : 'bg-zinc-900'
+            successBanner ? 'bg-emerald-600' : 'bg-mz-accent'
           }`}
         >
-          <div className="h-[2px] w-full bg-white/15">
+          <div className="h-[2px] w-full bg-white/20">
             <div
               className="h-full bg-white transition-[width] duration-300"
               style={{ width: `${progressPct}%` }}
@@ -1432,7 +1582,7 @@ export function PrototypePlayerPage() {
               onClick={() => setMobileSheetExpanded(true)}
               className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer py-1.5"
             >
-              <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-white/15 text-white tabular-nums shrink-0">
+              <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-white/20 text-white tabular-nums shrink-0">
                 T{missionIdx + 1}/{config.missions.length}
               </span>
               <span className="text-xs font-medium text-white truncate">
@@ -1447,7 +1597,7 @@ export function PrototypePlayerPage() {
               type="button"
               aria-label="Lihat detail tugas"
               onClick={() => setMobileSheetExpanded(true)}
-              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-[11px] font-semibold text-white cursor-pointer"
+              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/20 hover:bg-white/30 text-[11px] font-semibold text-white cursor-pointer"
             >
               Detail
             </button>
@@ -1455,232 +1605,324 @@ export function PrototypePlayerPage() {
         </header>
       )}
 
-      {/* Right Pane — Clean Unblocked Prototype Stage */}
+      {/* Right Pane — Maze Studio Dot-Grid Prototype Stage with Optional Device Frame Bezel */}
       <div
         className={`${
           !taskStarted ? 'hidden md:flex' : 'flex'
-        } relative md:min-h-dvh max-md:flex-1 max-md:min-h-0 bg-zinc-100/80 dark:bg-zinc-900/50 utest-dot-grid flex-col items-center justify-center p-3 sm:p-6 lg:p-10 overflow-auto ${
-          !isDesktopFrame ? 'max-md:bg-white max-md:p-0 max-md:justify-start' : ''
+        } relative md:min-h-dvh max-md:flex-1 max-md:min-h-0 bg-mz-canvas mz-dot-grid flex-col items-center justify-center p-3 sm:p-6 lg:p-10 overflow-auto ${
+          !isDesktopFrame ? 'max-md:bg-white max-md:bg-none max-md:p-0 max-md:justify-start' : ''
         }`}
       >
+        {/* Subtle Desktop-only Device Frame Toggle */}
+        {activeScreen && taskStarted && (
+          <div className="hidden md:flex items-center gap-1.5 absolute top-4 right-4 z-10">
+            <button
+              type="button"
+              onClick={() => setShowDeviceFrame((v) => !v)}
+              aria-pressed={showDeviceFrame}
+              title={showDeviceFrame ? 'Sembunyikan bingkai perangkat' : 'Tampilkan bingkai perangkat'}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium backdrop-blur-sm cursor-pointer transition-colors ${
+                showDeviceFrame
+                  ? 'bg-mz-surface/95 border-mz-border text-mz-ink shadow-xs hover:bg-mz-tile'
+                  : 'bg-mz-surface/75 border-mz-border text-mz-muted hover:text-mz-ink'
+              }`}
+            >
+              {isDesktopFrame ? (
+                <Monitor className="w-3.5 h-3.5 text-mz-accent" aria-hidden="true" />
+              ) : (
+                <Smartphone className="w-3.5 h-3.5 text-mz-accent" aria-hidden="true" />
+              )}
+              <span>Bingkai</span>
+            </button>
+          </div>
+        )}
+
         {activeScreen ? (
           <div
-            id="utest-proto-stage"
-            ref={stageRef}
-            onClick={handleStageMissClick}
-            className={`relative bg-white border border-zinc-200 shadow-sm overflow-x-hidden ${
-              activeScreen.scrollDirection === 'vertical'
-                ? 'overflow-y-auto max-h-[88dvh] max-md:max-h-full'
-                : 'overflow-y-hidden'
-            } ${
-              isDesktopFrame
-                ? 'w-full max-w-4xl rounded-lg'
-                : 'w-full max-w-[390px] rounded-2xl max-md:max-w-none max-md:rounded-none max-md:border-0 max-md:shadow-none'
-            } ${transitionClass}`}
-            style={{
-              aspectRatio:
-                activeScreen.scrollDirection === 'vertical'
-                  ? undefined
-                  : `${activeScreen.width} / ${activeScreen.height}`,
-            }}
+            className={
+              showDeviceFrame
+                ? isDesktopFrame
+                  ? 'w-full max-w-4xl md:rounded-2xl md:bg-mz-surface md:border md:border-mz-border-strong md:shadow-[0_22px_54px_rgba(15,23,42,0.14)] md:overflow-hidden'
+                  : 'relative max-md:w-full max-md:flex-1 md:w-full md:max-w-[416px] md:rounded-[44px] md:bg-zinc-900 dark:md:bg-zinc-950 md:p-3 md:pt-8 md:pb-5 md:shadow-[0_26px_64px_rgba(15,23,42,0.24)] md:ring-1 md:ring-black/20'
+                : isDesktopFrame
+                  ? 'w-full max-w-4xl'
+                  : 'w-full max-w-[390px] max-md:max-w-none max-md:flex-1'
+            }
           >
-            <div
-              className="relative w-full"
-              style={{ aspectRatio: `${activeScreen.width} / ${activeScreen.height}` }}
-            >
-              {screenImgFailed ? (
-                <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-zinc-50 text-zinc-600 p-4 text-center">
-                  <ShieldAlert className="w-6 h-6 text-amber-500" aria-hidden="true" />
-                  <p className="text-xs font-medium">Gambar screen gagal dimuat</p>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setScreenImgFailed(false);
-                      setScreenImgRetry((r) => r + 1);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 text-white text-xs font-medium cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                    Muat Ulang
-                  </button>
-                </div>
-              ) : (
-                <img
-                  src={
-                    screenImgRetry > 0
-                      ? `${activeScreen.imageUrl}${activeScreen.imageUrl.includes('?') ? '&' : '?'}r=${screenImgRetry}`
-                      : activeScreen.imageUrl
-                  }
-                  alt={activeScreen.name}
-                  width={activeScreen.width}
-                  height={activeScreen.height}
-                  fetchPriority="high"
-                  decoding="async"
-                  draggable={false}
-                  onError={() => {
-                    if (screenImgRetry < 1) {
-                      window.setTimeout(() => setScreenImgRetry((r) => r + 1), 800);
-                    } else {
-                      setScreenImgFailed(true);
-                    }
-                  }}
-                  className="w-full h-full object-fill block select-none"
-                />
-              )}
-
-              {activeHotspots.map((hs) => {
-                const isSpotlit = taskStarted && spotlightHotspotId === hs.id;
-                const calloutBelow = hs.yPct < 22;
-                const spotLabel = (
-                  activeMission?.hintText ||
-                  hs.label ||
-                  'Klik di sini'
-                ).slice(0, 90);
-                return (
-                  <div
-                    key={hs.id}
-                    className="absolute"
-                    style={{
-                      left: `${hs.xPct}%`,
-                      top: `${hs.yPct}%`,
-                      width: `${hs.wPct}%`,
-                      height: `${hs.hPct}%`,
-                    }}
-                  >
-                    <button
-                      type="button"
-                      tabIndex={taskStarted ? 0 : -1}
-                      aria-label={hs.label || 'Area interaktif'}
-                      onClick={(e) => handleHotspotClick(e, hs)}
-                      className={`w-full h-full cursor-pointer bg-transparent focus-visible:outline-2 focus-visible:outline-zinc-900 ${
-                        isSpotlit
-                          ? 'ring-4 ring-amber-400/80 bg-amber-300/20 rounded utest-ring-notice'
-                          : ''
-                      }`}
-                    />
-                    {isSpotlit && (
-                      <div
-                        className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 w-max max-w-[220px] ${
-                          calloutBelow
-                            ? 'top-[calc(100%+8px)] flex-col-reverse'
-                            : 'bottom-[calc(100%+8px)] flex-col'
-                        }`}
-                      >
-                        <span className="bg-zinc-900 text-white text-[11px] font-semibold leading-snug px-2.5 py-1 rounded-md shadow-md text-center">
-                          {spotLabel}
-                        </span>
-                        {calloutBelow ? (
-                          <ArrowUp
-                            className="w-4 h-4 text-amber-500 drop-shadow utest-nudge-down"
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <ArrowDown
-                            className="w-4 h-4 text-amber-500 drop-shadow utest-nudge-up"
-                            aria-hidden="true"
-                          />
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-
-              {missRipple && (
-                <span
-                  key={missRipple.key}
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 border-zinc-900/40 utest-ripple-once"
-                  style={{ left: `${missRipple.x}%`, top: `${missRipple.y}%` }}
-                />
-              )}
-            </div>
-
-            {/* Overlay Screen Layer */}
-            {overlayScreen && (
+            {/* Mobile Device Notch / Speaker Island (desktop viewports only) */}
+            {showDeviceFrame && !isDesktopFrame && (
               <div
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setOverlayScreenId(null);
-                }}
-                className={`absolute inset-0 z-20 bg-zinc-950/45 flex p-3 ${
-                  overlayPos === 'bottom'
-                    ? 'items-end justify-center'
-                    : overlayPos === 'top_left'
-                      ? 'items-start justify-start'
-                      : 'items-center justify-center'
-                }`}
+                aria-hidden="true"
+                className="hidden md:flex items-center justify-center absolute top-2.5 inset-x-0 pointer-events-none"
               >
-                <div
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleStageMissClick(e);
-                  }}
-                  className="relative bg-white rounded-xl overflow-hidden shadow-lg max-w-full"
-                  style={{
-                    width: `${Math.min(100, Math.round((overlayScreen.width / activeScreen.width) * 100))}%`,
-                    aspectRatio: `${overlayScreen.width} / ${overlayScreen.height}`,
-                  }}
-                >
-                  {overlayImgFailed ? (
-                    <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-zinc-50 text-zinc-600 p-4 text-center">
-                      <ShieldAlert className="w-5 h-5 text-amber-500" aria-hidden="true" />
-                      <p className="text-xs font-medium">Overlay gagal dimuat</p>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setOverlayImgFailed(false);
-                          setOverlayImgRetry((r) => r + 1);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 text-white text-xs font-medium cursor-pointer"
-                      >
-                        <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                        Muat Ulang
-                      </button>
-                    </div>
-                  ) : (
-                    <img
-                      src={
-                        overlayImgRetry > 0
-                          ? `${overlayScreen.imageUrl}${overlayScreen.imageUrl.includes('?') ? '&' : '?'}r=${overlayImgRetry}`
-                          : overlayScreen.imageUrl
-                      }
-                      alt={overlayScreen.name}
-                      width={overlayScreen.width}
-                      height={overlayScreen.height}
-                      loading="lazy"
-                      decoding="async"
-                      draggable={false}
-                      onError={() => {
-                        if (overlayImgRetry < 1) {
-                          window.setTimeout(() => setOverlayImgRetry((r) => r + 1), 800);
-                        } else {
-                          setOverlayImgFailed(true);
-                        }
-                      }}
-                      className="w-full h-full object-fill block select-none"
-                    />
-                  )}
-                  {overlayHotspots.map((hs) => (
+                <div className="w-20 h-3.5 rounded-full bg-zinc-800 ring-1 ring-white/5 flex items-center justify-end pr-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-zinc-700" />
+                </div>
+              </div>
+            )}
+
+            {/* Desktop Browser Window Chrome (desktop viewports only) */}
+            {showDeviceFrame && isDesktopFrame && (
+              <div className="hidden md:flex items-center justify-between gap-3 px-3.5 py-2 bg-mz-tile border-b border-mz-border select-none">
+                <div className="flex items-center gap-1.5 shrink-0" aria-hidden="true">
+                  <span className="w-2.5 h-2.5 rounded-full bg-zinc-300 dark:bg-zinc-700" />
+                  <span className="w-2.5 h-2.5 rounded-full bg-zinc-300 dark:bg-zinc-700" />
+                  <span className="w-2.5 h-2.5 rounded-full bg-zinc-300 dark:bg-zinc-700" />
+                </div>
+                <div className="px-3 py-0.5 rounded-md bg-mz-surface border border-mz-border text-[11px] font-medium text-mz-muted truncate max-w-xs">
+                  {activeScreen.name}
+                </div>
+                <div className="w-10 shrink-0" aria-hidden="true" />
+              </div>
+            )}
+
+            <div
+              id="utest-proto-stage"
+              ref={stageRef}
+              onClick={handleStageMissClick}
+              className={`relative bg-white overflow-x-hidden ${
+                activeScreen.scrollDirection === 'vertical'
+                  ? 'overflow-y-auto max-h-[84dvh] max-md:max-h-full'
+                  : 'overflow-y-hidden'
+              } ${
+                isDesktopFrame
+                  ? showDeviceFrame
+                    ? 'w-full md:rounded-none md:border-0 border border-mz-border rounded-lg shadow-xs md:shadow-none'
+                    : 'w-full rounded-xl border border-mz-border shadow-sm'
+                  : showDeviceFrame
+                    ? 'w-full md:rounded-[30px] md:border md:border-black/15 max-md:rounded-none max-md:border-0 max-md:shadow-none'
+                    : 'w-full rounded-2xl border border-mz-border shadow-sm max-md:rounded-none max-md:border-0 max-md:shadow-none'
+              } ${transitionClass}`}
+              style={{
+                aspectRatio:
+                  activeScreen.scrollDirection === 'vertical'
+                    ? undefined
+                    : `${activeScreen.width} / ${activeScreen.height}`,
+              }}
+            >
+              <div
+                className="relative w-full"
+                style={{ aspectRatio: `${activeScreen.width} / ${activeScreen.height}` }}
+              >
+                {screenImgFailed ? (
+                  <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-zinc-50 text-zinc-600 p-4 text-center">
+                    <ShieldAlert className="w-6 h-6 text-amber-500" aria-hidden="true" />
+                    <p className="text-xs font-medium">Gambar screen gagal dimuat</p>
                     <button
-                      key={hs.id}
                       type="button"
-                      tabIndex={taskStarted ? 0 : -1}
-                      aria-label={hs.label || 'Area interaktif overlay'}
-                      onClick={(e) => handleHotspotClick(e, hs)}
-                      className="absolute cursor-pointer bg-transparent"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setScreenImgFailed(false);
+                        setScreenImgRetry((r) => r + 1);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-mz-accent text-white text-xs font-medium cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                      Muat Ulang
+                    </button>
+                  </div>
+                ) : (
+                  <img
+                    src={
+                      screenImgRetry > 0
+                        ? `${activeScreen.imageUrl}${activeScreen.imageUrl.includes('?') ? '&' : '?'}r=${screenImgRetry}`
+                        : activeScreen.imageUrl
+                    }
+                    alt={activeScreen.name}
+                    width={activeScreen.width}
+                    height={activeScreen.height}
+                    fetchPriority="high"
+                    decoding="async"
+                    draggable={false}
+                    onError={() => {
+                      if (screenImgRetry < 1) {
+                        window.setTimeout(() => setScreenImgRetry((r) => r + 1), 800);
+                      } else {
+                        setScreenImgFailed(true);
+                      }
+                    }}
+                    className="w-full h-full object-fill block select-none"
+                  />
+                )}
+
+                {activeHotspots.map((hs) => {
+                  const isSpotlit = taskStarted && spotlightHotspotId === hs.id;
+                  const showHintPulse =
+                    taskStarted &&
+                    !isSpotlit &&
+                    !isHotspotBlockedByGuard(hs) &&
+                    (hotspotFlash || (hintOpen && !spotlightHotspotId));
+                  const calloutBelow = hs.yPct < 22;
+                  const spotLabel = (
+                    activeMission?.hintText ||
+                    hs.label ||
+                    'Klik di sini'
+                  ).slice(0, 90);
+                  return (
+                    <div
+                      key={hs.id}
+                      className="absolute"
                       style={{
                         left: `${hs.xPct}%`,
                         top: `${hs.yPct}%`,
                         width: `${hs.wPct}%`,
                         height: `${hs.hPct}%`,
                       }}
-                    />
-                  ))}
-                </div>
+                    >
+                      <button
+                        type="button"
+                        tabIndex={taskStarted ? 0 : -1}
+                        aria-label={hs.label || 'Area interaktif'}
+                        onClick={(e) => handleHotspotClick(e, hs)}
+                        className={`w-full h-full cursor-pointer bg-transparent focus-visible:outline-2 focus-visible:outline-mz-accent transition-all duration-200 ${
+                          isSpotlit
+                            ? 'ring-4 ring-amber-400/80 bg-amber-300/20 rounded utest-ring-notice'
+                            : showHintPulse
+                              ? 'ring-2 ring-mz-accent/70 bg-mz-accent/14 rounded-md animate-pulse'
+                              : ''
+                        }`}
+                      />
+                      {isSpotlit && (
+                        <div
+                          className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 w-max max-w-[220px] ${
+                            calloutBelow
+                              ? 'top-[calc(100%+8px)] flex-col-reverse'
+                              : 'bottom-[calc(100%+8px)] flex-col'
+                          }`}
+                        >
+                          <span className="bg-zinc-900 text-white text-[11px] font-semibold leading-snug px-2.5 py-1 rounded-md shadow-md text-center">
+                            {spotLabel}
+                          </span>
+                          {calloutBelow ? (
+                            <ArrowUp
+                              className="w-4 h-4 text-amber-500 drop-shadow utest-nudge-down"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <ArrowDown
+                              className="w-4 h-4 text-amber-500 drop-shadow utest-nudge-up"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {missRipple && (
+                  <span
+                    key={missRipple.key}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 border-mz-accent/60 bg-mz-accent/10 utest-ripple-once"
+                    style={{ left: `${missRipple.x}%`, top: `${missRipple.y}%` }}
+                  />
+                )}
               </div>
+
+              {/* Overlay Screen Layer */}
+              {overlayScreen && (
+                <div
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setOverlayScreenId(null);
+                  }}
+                  className={`absolute inset-0 z-20 bg-zinc-950/45 flex p-3 ${
+                    overlayPos === 'bottom'
+                      ? 'items-end justify-center'
+                      : overlayPos === 'top_left'
+                        ? 'items-start justify-start'
+                        : 'items-center justify-center'
+                  }`}
+                >
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleStageMissClick(e);
+                    }}
+                    className="relative bg-white rounded-xl overflow-hidden shadow-lg max-w-full"
+                    style={{
+                      width: `${Math.min(100, Math.round((overlayScreen.width / activeScreen.width) * 100))}%`,
+                      aspectRatio: `${overlayScreen.width} / ${overlayScreen.height}`,
+                    }}
+                  >
+                    {overlayImgFailed ? (
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-zinc-50 text-zinc-600 p-4 text-center">
+                        <ShieldAlert className="w-5 h-5 text-amber-500" aria-hidden="true" />
+                        <p className="text-xs font-medium">Overlay gagal dimuat</p>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOverlayImgFailed(false);
+                            setOverlayImgRetry((r) => r + 1);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-mz-accent text-white text-xs font-medium cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                          Muat Ulang
+                        </button>
+                      </div>
+                    ) : (
+                      <img
+                        src={
+                          overlayImgRetry > 0
+                            ? `${overlayScreen.imageUrl}${overlayScreen.imageUrl.includes('?') ? '&' : '?'}r=${overlayImgRetry}`
+                            : overlayScreen.imageUrl
+                        }
+                        alt={overlayScreen.name}
+                        width={overlayScreen.width}
+                        height={overlayScreen.height}
+                        loading="lazy"
+                        decoding="async"
+                        draggable={false}
+                        onError={() => {
+                          if (overlayImgRetry < 1) {
+                            window.setTimeout(() => setOverlayImgRetry((r) => r + 1), 800);
+                          } else {
+                            setOverlayImgFailed(true);
+                          }
+                        }}
+                        className="w-full h-full object-fill block select-none"
+                      />
+                    )}
+                    {overlayHotspots.map((hs) => {
+                      const showOverlayPulse =
+                        taskStarted &&
+                        !isHotspotBlockedByGuard(hs) &&
+                        (hotspotFlash || (hintOpen && !spotlightHotspotId));
+                      return (
+                        <button
+                          key={hs.id}
+                          type="button"
+                          tabIndex={taskStarted ? 0 : -1}
+                          aria-label={hs.label || 'Area interaktif overlay'}
+                          onClick={(e) => handleHotspotClick(e, hs)}
+                          className={`absolute cursor-pointer bg-transparent focus-visible:outline-2 focus-visible:outline-mz-accent transition-all duration-200 ${
+                            showOverlayPulse
+                              ? 'ring-2 ring-mz-accent/70 bg-mz-accent/14 rounded-md animate-pulse'
+                              : ''
+                          }`}
+                          style={{
+                            left: `${hs.xPct}%`,
+                            top: `${hs.yPct}%`,
+                            width: `${hs.wPct}%`,
+                            height: `${hs.hPct}%`,
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Mobile Device Bottom Home Indicator (desktop viewports only) */}
+            {showDeviceFrame && !isDesktopFrame && (
+              <div
+                aria-hidden="true"
+                className="hidden md:block w-28 h-1 rounded-full bg-zinc-700/90 mx-auto mt-3 pointer-events-none"
+              />
             )}
           </div>
         ) : (
@@ -1694,7 +1936,7 @@ export function PrototypePlayerPage() {
         {!taskStarted && activeMission && (
           <div
             aria-hidden="true"
-            className="hidden md:block absolute inset-0 bg-zinc-950/35 z-20 transition-opacity"
+            className="hidden md:block absolute inset-0 bg-slate-950/35 z-20 transition-opacity"
           />
         )}
       </div>
@@ -1707,19 +1949,19 @@ export function PrototypePlayerPage() {
           aria-modal="true"
           aria-label="Detail tugas prototype"
           onClick={() => setMobileSheetExpanded(false)}
-          className="md:hidden fixed inset-0 z-50 bg-zinc-950/50 flex items-end"
+          className="md:hidden fixed inset-0 z-50 bg-slate-950/50 flex items-end"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-h-[82dvh] bg-ios-surface rounded-t-2xl border-t border-ios-sep flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom,0px)]"
+            className="w-full max-h-[82dvh] bg-mz-surface rounded-t-2xl border-t border-mz-border flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom,0px)]"
           >
             {previewStrip}
-            <div className="px-4 py-3 border-b border-ios-sep flex items-center justify-between gap-2 shrink-0">
+            <div className="px-4 py-3 border-b border-mz-border flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 tabular-nums shrink-0">
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-mz-accent text-white tabular-nums shrink-0">
                   Task {missionIdx + 1}/{config.missions.length}
                 </span>
-                <span className="text-sm font-semibold text-ios-ink truncate">
+                <span className="text-sm font-semibold text-mz-ink truncate">
                   {activeMission.title}
                 </span>
               </div>
@@ -1727,7 +1969,7 @@ export function PrototypePlayerPage() {
                 type="button"
                 aria-label="Tutup detail tugas"
                 onClick={() => setMobileSheetExpanded(false)}
-                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-ios-sep text-xs font-medium text-ios-ink hover:bg-ios-fill cursor-pointer"
+                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-mz-border text-xs font-medium text-mz-ink hover:bg-mz-tile cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" aria-hidden="true" />
                 Tutup
@@ -1744,7 +1986,7 @@ export function PrototypePlayerPage() {
                     setOffPathVisible(false);
                     setMobileSheetExpanded(false);
                   }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-ios-sep text-xs text-ios-secondary hover:bg-ios-fill hover:text-ios-ink cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-mz-border text-xs text-mz-muted hover:bg-mz-tile hover:text-mz-ink cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                   Kembali ke layar awal
@@ -1758,7 +2000,7 @@ export function PrototypePlayerPage() {
               {renderDemoPanel()}
               {renderPinPanel()}
             </div>
-            <div className="px-4 py-3 border-t border-ios-sep bg-ios-surface shrink-0">
+            <div className="px-4 py-3 border-t border-mz-border bg-mz-surface shrink-0">
               {renderTaskActions()}
             </div>
           </div>

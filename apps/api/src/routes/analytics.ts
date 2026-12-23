@@ -45,6 +45,7 @@ import {
   getStudyAnalyticsAndTables,
   type AnalyticsSegmentationFilters,
 } from '../services/report-tables.js';
+import { getStudyPathAnalysis } from '../services/path-analysis.js';
 import {
   bulkDeleteSessionsAndRenumber,
   deleteSingleSessionAndRenumber,
@@ -110,6 +111,17 @@ analyticsRoutes.get('/:studyId/reports/tables', async (c) => {
     study: data.study,
     ...data.tables,
   });
+});
+
+analyticsRoutes.get('/:studyId/paths', async (c) => {
+  const user = c.get('user');
+  const { studyId } = c.req.param();
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
+
+  const missionId = c.req.query('missionId') || undefined;
+  const result = await getStudyPathAnalysis(study, parseSegmentationFilters(c), missionId);
+  return c.json(result);
 });
 
 analyticsRoutes.patch('/:studyId/mission-results/:resultId/qualitative', async (c) => {

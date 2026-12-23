@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -12,11 +12,14 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Printer,
+  Radio,
+  RefreshCw,
   Share2,
   Users,
   X,
 } from 'lucide-react';
 import type {
+  MissionPathAnalysis,
   SegmentCrossTabGroup,
   SegmentCrossTabRow,
   StudyIssueDto,
@@ -50,6 +53,7 @@ import { RetestComparison } from '../../components/analytics/RetestComparison.js
 import { CheckpointTable } from '../../components/analytics/CheckpointTable.js';
 import { CrossTabComparisonCard } from '../../components/analytics/CrossTabComparisonCard.js';
 import { IssueSynthesisTab } from '../../components/analytics/IssueSynthesisTab.js';
+import { PathAnalysisCard } from '../../components/analytics/PathAnalysisCard.js';
 import {
   SessionsReplayTab,
   type ReplaySessionItem,
@@ -160,6 +164,9 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
   const [shareOpen, setShareOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
+  const [liveMode, setLiveMode] = useState(false);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
+  const prevSessionsRef = useRef<number | null>(null);
   const [deleteDialog, setDeleteDialog] = useState<DeleteDialogState>(null);
   const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
   const [viewportFilter, setViewportFilter] = useState<'all' | ViewportBucket>(() => {
@@ -176,12 +183,14 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     segParams.set('profileValue', profileValueFilter);
   }
   const segSuffix = segParams.toString() ? `?${segParams.toString()}` : '';
+  const liveInterval = liveMode ? 15_000 : false;
 
   const overviewQuery = useQuery({
     queryKey: ['analytics', studyId, viewportFilter, profileFieldFilter, profileValueFilter],
     queryFn: () =>
       apiFetch<AnalyticsOverviewResponse>(`/api/studies/${studyId}/analytics${segSuffix}`),
     enabled: Boolean(studyId),
+    refetchInterval: liveInterval,
   });
 
   const tablesQuery = useQuery({
@@ -189,18 +198,52 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     queryFn: () =>
       apiFetch<ReportTablesResponse>(`/api/studies/${studyId}/reports/tables${segSuffix}`),
     enabled: Boolean(studyId),
+    refetchInterval: liveInterval,
+  });
+
+  const pathsQuery = useQuery({
+    queryKey: ['study-paths', studyId, viewportFilter, profileFieldFilter, profileValueFilter],
+    queryFn: () =>
+      apiFetch<{ tasks: MissionPathAnalysis[] }>(`/api/studies/${studyId}/paths${segSuffix}`),
+    enabled: Boolean(studyId) && tab === 'tasks',
+    refetchInterval: liveInterval,
   });
 
   const sessionsQuery = useQuery({
     queryKey: ['study-sessions', studyId],
     queryFn: () => apiFetch<{ sessions: ReplaySessionItem[] }>(`/api/studies/${studyId}/sessions`),
     enabled: Boolean(studyId) && tab === 'replay',
+    refetchInterval: liveInterval,
   });
+
+  useEffect(() => {
+    const currentTotal = overviewQuery.data?.analytics.totalSessions;
+    if (typeof currentTotal !== 'number') return;
+    setLastRefreshedAt(new Date());
+    if (
+      liveMode &&
+      prevSessionsRef.current !== null &&
+      currentTotal > prevSessionsRef.current
+    ) {
+      const diff = currentTotal - prevSessionsRef.current;
+      toast(`+${diff} responden baru masuk!`, 'success');
+    }
+    prevSessionsRef.current = currentTotal;
+  }, [overviewQuery.data?.analytics.totalSessions, overviewQuery.dataUpdatedAt, liveMode, toast]);
+
+  const handleManualRefresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['analytics', studyId] });
+    void queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
+    void queryClient.invalidateQueries({ queryKey: ['study-paths', studyId] });
+    void queryClient.invalidateQueries({ queryKey: ['study-sessions', studyId] });
+    setLastRefreshedAt(new Date());
+  };
 
   const invalidateSessionQueries = () => {
     void queryClient.invalidateQueries({ queryKey: ['checkpoints', studyId] });
     queryClient.invalidateQueries({ queryKey: ['analytics', studyId] });
     queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
+    queryClient.invalidateQueries({ queryKey: ['study-paths', studyId] });
     queryClient.invalidateQueries({ queryKey: ['study-sessions', studyId] });
     queryClient.invalidateQueries({ queryKey: ['heatmap', studyId] });
     queryClient.invalidateQueries({ queryKey: ['studies'] });
@@ -662,85 +705,136 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
         <div className="flex-1 flex flex-col lg:h-full lg:overflow-hidden bg-mz-canvas">
           <main id="main-content" className="flex-1 overflow-y-auto">
             <div className="max-w-5xl mx-auto px-4 sm:px-7 py-6 space-y-5">
-              {/* Maze Clean Filter Trigger & Active Filter Chips (16.png) */}
-              {(tab === 'overview' || tab === 'tasks' || tab === 'sus') &&
-                analytics.filterOptions &&
-                analytics.filterOptions.totalUnfilteredSessions > 0 &&
-                (() => {
-                  const opts = analytics.filterOptions!;
-                  const fieldsWithValues = study.profileFields.filter(
-                    (f) => (opts.profileValues[f.id] ?? []).length > 0,
-                  );
-                  const activeFieldId = profileFieldFilter || fieldsWithValues[0]?.id || '';
-                  const activeValues = activeFieldId ? opts.profileValues[activeFieldId] ?? [] : [];
+              {/* Top Utility Bar: Filters + Live Mode */}
+              {(() => {
+                const showFilters =
+                  (tab === 'overview' || tab === 'tasks' || tab === 'sus') &&
+                  Boolean(analytics.filterOptions) &&
+                  (analytics.filterOptions?.totalUnfilteredSessions ?? 0) > 0;
+                const opts = analytics.filterOptions;
+                const fieldsWithValues =
+                  showFilters && opts
+                    ? study.profileFields.filter((f) => (opts.profileValues[f.id] ?? []).length > 0)
+                    : [];
+                const activeFieldId = profileFieldFilter || fieldsWithValues[0]?.id || '';
+                const activeValues =
+                  showFilters && opts && activeFieldId ? opts.profileValues[activeFieldId] ?? [] : [];
 
-                  return (
-                    <div className="space-y-2.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setFilterOpen((v) => !v)}
-                          aria-expanded={filterOpen}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-                            filterOpen || hasSegFilter
-                              ? 'border-mz-accent/50 bg-mz-accent-soft text-mz-accent'
-                              : 'border-mz-border bg-mz-surface text-mz-accent hover:bg-mz-accent-soft/40'
-                          }`}
-                        >
-                          <Filter className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{hasSegFilter ? `Filter (${activeFilterCount})` : 'Add filters'}</span>
-                        </button>
+                return (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {showFilters && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setFilterOpen((v) => !v)}
+                            aria-expanded={filterOpen}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                              filterOpen || hasSegFilter
+                                ? 'border-mz-accent/50 bg-mz-accent-soft text-mz-accent'
+                                : 'border-mz-border bg-mz-surface text-mz-accent hover:bg-mz-accent-soft/40'
+                            }`}
+                          >
+                            <Filter className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{hasSegFilter ? `Filter (${activeFilterCount})` : 'Add filters'}</span>
+                          </button>
 
-                        {viewportFilter !== 'all' && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-mz-accent/30 bg-mz-accent-soft/60 text-xs font-medium text-mz-accent">
-                            <span>Perangkat: {viewportFilter}</span>
-                            <button
-                              type="button"
-                              onClick={() => setViewportFilter('all')}
-                              aria-label="Hapus filter perangkat"
-                              className="hover:opacity-75 cursor-pointer"
-                            >
-                              <X className="w-3 h-3" aria-hidden="true" />
-                            </button>
-                          </span>
-                        )}
-
-                        {profileFieldFilter && profileValueFilter && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-mz-accent/30 bg-mz-accent-soft/60 text-xs font-medium text-mz-accent">
-                            <span>
-                              {study.profileFields.find((f) => f.id === profileFieldFilter)?.label ?? 'Profil'}:{' '}
-                              {profileValueFilter}
+                          {viewportFilter !== 'all' && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-mz-accent/30 bg-mz-accent-soft/60 text-xs font-medium text-mz-accent">
+                              <span>Perangkat: {viewportFilter}</span>
+                              <button
+                                type="button"
+                                onClick={() => setViewportFilter('all')}
+                                aria-label="Hapus filter perangkat"
+                                className="hover:opacity-75 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" aria-hidden="true" />
+                              </button>
                             </span>
+                          )}
+
+                          {profileFieldFilter && profileValueFilter && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-mz-accent/30 bg-mz-accent-soft/60 text-xs font-medium text-mz-accent">
+                              <span>
+                                {study.profileFields.find((f) => f.id === profileFieldFilter)?.label ?? 'Profil'}:{' '}
+                                {profileValueFilter}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setProfileFieldFilter('');
+                                  setProfileValueFilter('');
+                                }}
+                                aria-label="Hapus filter profil"
+                                className="hover:opacity-75 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" aria-hidden="true" />
+                              </button>
+                            </span>
+                          )}
+
+                          {hasSegFilter && (
                             <button
                               type="button"
                               onClick={() => {
+                                setViewportFilter('all');
                                 setProfileFieldFilter('');
                                 setProfileValueFilter('');
                               }}
-                              aria-label="Hapus filter profil"
-                              className="hover:opacity-75 cursor-pointer"
+                              className="text-xs text-mz-muted hover:text-mz-ink underline cursor-pointer"
                             >
-                              <X className="w-3 h-3" aria-hidden="true" />
+                              Reset semua
                             </button>
+                          )}
+                        </>
+                      )}
+
+                      <div className="ml-auto flex items-center gap-1.5">
+                        {liveMode && lastRefreshedAt && (
+                          <span className="hidden sm:inline text-[11px] text-mz-muted tabular-nums">
+                            Update {lastRefreshedAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                           </span>
                         )}
-
-                        {hasSegFilter && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setViewportFilter('all');
-                              setProfileFieldFilter('');
-                              setProfileValueFilter('');
-                            }}
-                            className="text-xs text-mz-muted hover:text-mz-ink underline cursor-pointer"
-                          >
-                            Reset semua
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          aria-pressed={liveMode}
+                          onClick={() => setLiveMode((v) => !v)}
+                          title="Aktifkan pembaruan otomatis setiap 15 detik"
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                            liveMode
+                              ? 'border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'border-mz-border bg-mz-surface text-mz-muted hover:text-mz-ink hover:bg-mz-tile'
+                          }`}
+                        >
+                          <span className="relative inline-flex h-2 w-2">
+                            {liveMode && (
+                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                            )}
+                            <span
+                              className={`relative inline-flex rounded-full h-2 w-2 ${
+                                liveMode ? 'bg-emerald-500' : 'bg-mz-muted/50'
+                              }`}
+                            />
+                          </span>
+                          <Radio className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{liveMode ? 'Live · 15 dtk' : 'Live Mode'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleManualRefresh}
+                          aria-label="Muat ulang data analitik"
+                          title="Muat ulang data sekarang"
+                          className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-mz-border bg-mz-surface text-mz-muted hover:text-mz-ink hover:bg-mz-tile cursor-pointer transition-colors"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 ${overviewQuery.isFetching ? 'animate-spin text-mz-accent' : ''}`}
+                            aria-hidden="true"
+                          />
+                        </button>
                       </div>
+                    </div>
 
-                      {filterOpen && (
+                    {showFilters && opts && filterOpen && (
                         <div className="bg-mz-surface border border-mz-border rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-[11px] font-medium text-mz-muted mr-1">
@@ -977,7 +1071,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               )}
 
               {tab === 'tasks' && (
-                <div id="analytics-panel-tasks" role="tabpanel">
+                <div id="analytics-panel-tasks" role="tabpanel" className="space-y-5">
                   <TaskReportTables
                     studyId={studyId}
                     tasks={tables.tasks}
@@ -1003,6 +1097,23 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                     }}
                     onRequestDeleteSession={requestDeleteSingle}
                   />
+
+                  {(() => {
+                    const safeTaskIdx = Math.min(selectedTaskIdx, Math.max(0, tables.tasks.length - 1));
+                    const activeTask = tables.tasks[safeTaskIdx];
+                    if (!activeTask) return null;
+                    const taskPath = pathsQuery.data?.tasks.find(
+                      (p) => p.missionId === activeTask.missionId,
+                    );
+                    return (
+                      <PathAnalysisCard
+                        studyId={studyId}
+                        targetType={study.targetType ?? 'web'}
+                        analysis={taskPath}
+                        isLoading={pathsQuery.isLoading}
+                      />
+                    );
+                  })()}
                 </div>
               )}
 
