@@ -1353,7 +1353,6 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                       const cfg = normalizeGuardrailConfig(missionDraft.guardrailConfig);
                       const flowActive =
                         !cfg.autoNavigateStartUrl ||
-                        cfg.showBriefingBeforeStart ||
                         cfg.checkpoints.length > 0;
                       const updateCfg = (patch: Partial<typeof cfg>) =>
                         updateMissionField('guardrailConfig', { ...cfg, ...patch });
@@ -1374,17 +1373,6 @@ export function StudyBuilderPage({ user }: { user: AuthUser }) {
                                 }
                               />
                               Otomatis buka URL Mulai saat pindah task
-                            </label>
-
-                            <label className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={cfg.showBriefingBeforeStart}
-                                onChange={(e) =>
-                                  updateCfg({ showBriefingBeforeStart: e.target.checked })
-                                }
-                              />
-                              Kartu baca skenario sebelum timer berjalan
                             </label>
 
                             <div className="pt-2 border-t border-ios-sep space-y-2.5">

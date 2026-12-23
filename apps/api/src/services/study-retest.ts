@@ -66,7 +66,7 @@ export async function duplicateStudy(
       origMissions.map((m) => {
         let nextStartUrl = m.startUrl;
         let nextSuccessValue = m.successValue;
-        let nextGuardrail = m.guardrailConfig;
+        let nextGuardrail = normalizeGuardrailConfig(m.guardrailConfig);
 
         if (clonedIds) {
           nextStartUrl = clonedIds.screenIdMap.get(m.startUrl) ?? m.startUrl;

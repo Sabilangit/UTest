@@ -8,6 +8,7 @@ const INTERACTIVE_SELECTOR =
 
 export interface ClickStatsCallbacks {
   getActiveMissionId: () => string | null;
+  isTrackingActive?: () => boolean;
   getRailOffsetPx?: () => number;
   getTopOffsetPx?: () => number;
   onValidClick: (info: {
@@ -72,6 +73,10 @@ export class ClickTracker {
   }
 
   private handleClick(e: MouseEvent) {
+    if (this.callbacks.isTrackingActive && !this.callbacks.isTrackingActive()) {
+      return;
+    }
+
     const path = e.composedPath();
     if (
       path.some(

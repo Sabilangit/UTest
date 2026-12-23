@@ -3,7 +3,7 @@ import { normalizeGuardrailConfig } from '@utest/shared';
 import { db } from '../db/index.js';
 import { missionResults, missions, missionTraces, replayChunks, sessions } from '../db/schema.js';
 import { resolveExpiredDropOffs } from './dropoff-resolver.js';
-import { missionConfigVersion } from './mission-trace.js';
+import { matchesMissionConfigVersion } from './mission-trace.js';
 import { matchesAnalyticsSegment, type AnalyticsSegmentationFilters } from './report-tables.js';
 
 export async function getCheckpointReport(
@@ -25,10 +25,11 @@ export async function getCheckpointReport(
     .where(and(eq(missionResults.missionId, mission.id), eq(sessions.studyId, studyId), eq(sessions.isPreview, false)))
     .orderBy(asc(sessions.participantSeq));
 
-  const version = missionConfigVersion(baseUrl, mission);
   const finished = rows.filter(row => row.status !== 'in_progress' && matchesAnalyticsSegment(row, filters));
   const active = rows.filter(row => row.status === 'in_progress' && matchesAnalyticsSegment(row, filters)).length;
-  const withTrace = finished.filter(row => row.trace?.configVersion === version);
+  const withTrace = finished.filter(row =>
+    matchesMissionConfigVersion(row.trace?.configVersion, baseUrl, mission),
+  );
   const tracked = withTrace.filter(row => row.trace?.outcome === row.status);
   const partial = withTrace.filter(row => row.trace?.outcome !== row.status);
   const config = normalizeGuardrailConfig(mission.guardrailConfig);

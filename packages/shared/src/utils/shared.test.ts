@@ -23,6 +23,7 @@ import {
   formatThankYouMessage,
   isSusStraightLining,
   normalizeGuardrailConfig,
+  guardrailConfigSchema,
   getViewportBucket,
   bulkDeleteSessionsSchema,
   getNielsenSeverityMeta,
@@ -277,15 +278,20 @@ describe('Copyable tokens & guardrail normalization', () => {
     const normalized = normalizeGuardrailConfig({
       smartFrictionEnabled: true,
       deadClickThreshold: 3,
+      showBriefingBeforeStart: false,
     });
     assert.equal(normalized.smartFrictionEnabled, true);
     assert.equal(normalized.deadClickThreshold, 3);
     assert.equal(normalized.idleHintSeconds, 0);
     assert.equal(normalized.autoNavigateStartUrl, true);
+    assert.equal(normalized.showBriefingBeforeStart, true);
     assert.deepEqual(normalized.checkpoints, []);
     assert.equal(normalized.checkpointEnforce, true);
     assert.equal(normalized.checkpointOrder, 'any');
     assert.equal(normalized.showCheckpointsInBar, false);
+
+    const parsed = guardrailConfigSchema.parse({ showBriefingBeforeStart: false });
+    assert.equal(parsed.showBriefingBeforeStart, true);
   });
 });
 

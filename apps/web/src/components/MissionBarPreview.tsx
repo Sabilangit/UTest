@@ -208,11 +208,6 @@ export function MissionBarPreview({
       <div className="px-3.5 py-2.5 border-b border-ios-sep bg-ios-fill-secondary flex flex-wrap items-center justify-between gap-2 text-xs text-ios-secondary">
         <div className="flex items-center gap-2">
           <span className="font-semibold text-ios-ink">Live Preview</span>
-          {cfg.showBriefingBeforeStart && (
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-ios-fill text-ios-ink">
-              Briefing
-            </span>
-          )}
           {cfg.checkpoints.length > 0 && !cfg.showCheckpointsInBar && (
             <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-ios-fill text-ios-ink tabular-nums">
               {cfg.checkpoints.length} langkah

@@ -1341,6 +1341,14 @@ export class MissionBarUI {
         .edge-tab-btn-desktop { display: none !important; }
       }
 
+      .briefing-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(9, 9, 11, 0.35);
+        z-index: 2147483645;
+        pointer-events: auto;
+      }
+
       .modal-backdrop {
         position: fixed;
         inset: 0;
@@ -1458,6 +1466,9 @@ export class MissionBarUI {
       }
 
       @media (min-width: 1180px) {
+        .briefing-backdrop.split-side {
+          left: var(--ut-rail-w, 340px);
+        }
         .wrap.split-side,
         .wrap.split-side.bottom-right,
         .wrap.split-side.bottom-left,
@@ -2259,7 +2270,7 @@ export class MissionBarUI {
     if (this.isSplitActive()) {
       const railW = this.getSplitRailWidthPx();
       rules.push(
-        `@media (min-width: ${SPLIT_MIN_VIEWPORT_PX}px) { .wrap.split-side { --ut-rail-w: ${railW}px; width: ${railW}px; } }`,
+        `@media (min-width: ${SPLIT_MIN_VIEWPORT_PX}px) { .wrap.split-side { --ut-rail-w: ${railW}px; width: ${railW}px; } .briefing-backdrop.split-side { left: ${railW}px; } }`,
       );
       this.dynamicSheet.replaceSync(rules.join(' '));
       return;
@@ -2497,7 +2508,7 @@ export class MissionBarUI {
       ? { width: oldWrap.getBoundingClientRect().width, height: oldWrap.getBoundingClientRect().height }
       : this.lastWrapSize;
 
-    const existing = this.shadow.querySelectorAll('.wrap, .modal-backdrop');
+    const existing = this.shadow.querySelectorAll('.wrap, .modal-backdrop, .briefing-backdrop');
     existing.forEach((el) => el.remove());
     this.spotlight.ensureMounted();
 
@@ -2607,11 +2618,12 @@ export class MissionBarUI {
 
     const wrap = document.createElement('div');
     const isMobile = window.innerWidth < 640;
-    const effectiveMode: FloatingDisplayMode = splitActive
-      ? 'card'
-      : isMobile && this.displayMode === 'edge-tab'
-        ? 'pill'
-        : this.displayMode;
+    const effectiveMode: FloatingDisplayMode =
+      splitActive || this.briefingPending
+        ? 'card'
+        : isMobile && this.displayMode === 'edge-tab'
+          ? 'pill'
+          : this.displayMode;
     const isDragged =
       !splitActive &&
       !isMobile &&
@@ -3047,7 +3059,7 @@ export class MissionBarUI {
         </div>
         <div class="header-actions">
           ${
-            showResetBtn
+            showResetBtn && !this.briefingPending
               ? `<button type="button" class="icon-btn" id="utest-reset-btn" title="Kembali ke Awal Task" aria-label="Kembali ke Awal Task">${ICONS.rotateCcw}</button>`
               : ''
           }
@@ -3062,19 +3074,27 @@ export class MissionBarUI {
               : `<button type="button" class="icon-btn split-toggle-btn" id="utest-split-toggle-btn" title="Sematkan ke split-screen kiri" aria-label="Sematkan ke split-screen kiri">${ICONS.panelLeft}</button>`
           }
           <button type="button" class="icon-btn dock-toggle" id="utest-dock-btn" title="${nextCornerUi.label}" aria-label="${nextCornerUi.label}">${nextCornerUi.icon}</button>
-          <button type="button" class="icon-btn edge-tab-btn-desktop" id="utest-edge-btn" title="Sematkan ke tepi layar" aria-label="Sematkan ke tepi layar">${
-            preferredEdge === 'left' ? ICONS.panelLeft : ICONS.panelRight
-          }</button>
+          ${
+            !this.briefingPending
+              ? `<button type="button" class="icon-btn edge-tab-btn-desktop" id="utest-edge-btn" title="Sematkan ke tepi layar" aria-label="Sematkan ke tepi layar">${
+                  preferredEdge === 'left' ? ICONS.panelLeft : ICONS.panelRight
+                }</button>`
+              : ''
+          }
           <button type="button" class="icon-btn mobile-dock-toggle" id="utest-mobile-dock-btn" title="${
             this.mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'
           }" aria-label="${
             this.mobileDock === 'bottom' ? 'Pindah ke atas' : 'Pindah ke bawah'
           }">${this.mobileDock === 'bottom' ? ICONS.arrowUp : ICONS.arrowDown}</button>
-          <button type="button" class="icon-btn" id="utest-min-btn" title="${
-            isMobile ? 'Tutup detail' : 'Ringkaskan (Alt+M)'
-          }" aria-label="${isMobile ? 'Tutup detail tugas' : 'Ringkaskan panel'}">${
-            isMobile ? ICONS.x : ICONS.minus
-          }</button>
+          ${
+            !this.briefingPending
+              ? `<button type="button" class="icon-btn" id="utest-min-btn" title="${
+                  isMobile ? 'Tutup detail' : 'Ringkaskan (Alt+M)'
+                }" aria-label="${isMobile ? 'Tutup detail tugas' : 'Ringkaskan panel'}">${
+                  isMobile ? ICONS.x : ICONS.minus
+                }</button>`
+              : ''
+          }
         </div>
       </div>
 
@@ -3098,6 +3118,26 @@ export class MissionBarUI {
 
       <div class="body">
         <div class="instruction">${this.renderRichText(m.instruction, 'instr')}</div>
+
+        ${
+          this.demoOpen && this.demoAccount.enabled
+            ? `
+          <div class="demo-box">
+            ${this.demoAccount.note ? `<div class="demo-note">${this.escapeHtml(this.demoAccount.note)}</div>` : ''}
+            <div class="demo-row"><span>Email</span><button type="button" class="demo-copy ${this.copiedKey === 'demo-email' ? 'copied' : ''}" id="utest-copy-email">${this.copiedKey === 'demo-email' ? `${ICONS.check} Tersalin` : this.escapeHtml(this.demoAccount.email)}</button></div>
+            <div class="demo-row"><span>Password</span><button type="button" class="demo-copy ${this.copiedKey === 'demo-pass' ? 'copied' : ''}" id="utest-copy-pass">${this.copiedKey === 'demo-pass' ? `${ICONS.check} Tersalin` : this.escapeHtml(this.demoAccount.password)}</button></div>
+            ${
+              !this.briefingPending
+                ? `<div class="demo-row demo-row-actions">
+              <span class="demo-note">${this.escapeHtml(this.autoFillStatus)}</span>
+              <button type="button" class="btn-secondary btn-autofill" id="utest-autofill-btn">Isi Otomatis</button>
+            </div>`
+                : ''
+            }
+          </div>
+        `
+            : ''
+        }
 
         ${
           this.briefingPending
@@ -3163,22 +3203,6 @@ export class MissionBarUI {
                     }</div>`
                   : ''
               }
-            </div>
-          `
-              : ''
-          }
-
-          ${
-            this.demoOpen && this.demoAccount.enabled
-              ? `
-            <div class="demo-box">
-              ${this.demoAccount.note ? `<div class="demo-note">${this.escapeHtml(this.demoAccount.note)}</div>` : ''}
-              <div class="demo-row"><span>Email</span><button type="button" class="demo-copy ${this.copiedKey === 'demo-email' ? 'copied' : ''}" id="utest-copy-email">${this.copiedKey === 'demo-email' ? `${ICONS.check} Tersalin` : this.escapeHtml(this.demoAccount.email)}</button></div>
-              <div class="demo-row"><span>Password</span><button type="button" class="demo-copy ${this.copiedKey === 'demo-pass' ? 'copied' : ''}" id="utest-copy-pass">${this.copiedKey === 'demo-pass' ? `${ICONS.check} Tersalin` : this.escapeHtml(this.demoAccount.password)}</button></div>
-              <div class="demo-row demo-row-actions">
-                <span class="demo-note">${this.escapeHtml(this.autoFillStatus)}</span>
-                <button type="button" class="btn-secondary btn-autofill" id="utest-autofill-btn">Isi Otomatis</button>
-              </div>
             </div>
           `
               : ''
@@ -3278,6 +3302,25 @@ export class MissionBarUI {
       wrap.appendChild(card);
       if (toastEl && toastBelow) wrap.appendChild(toastEl);
       if (coachmarkEl && toastBelow) wrap.appendChild(coachmarkEl);
+    }
+    if (
+      this.briefingPending &&
+      !this.successFeedbackVisible &&
+      !this.singlePreviewDone &&
+      !isMobile
+    ) {
+      const briefingBackdrop = document.createElement('div');
+      briefingBackdrop.className = `briefing-backdrop ${splitClass}`.trim();
+      briefingBackdrop.setAttribute('aria-hidden', 'true');
+      briefingBackdrop.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        card.classList.remove('shake');
+        void card.offsetWidth;
+        card.classList.add('shake');
+        card.querySelector<HTMLButtonElement>('#utest-start-briefing')?.focus();
+      });
+      this.shadow.appendChild(briefingBackdrop);
     }
     this.shadow.appendChild(wrap);
     syncWrapPositionAfterMount('card');

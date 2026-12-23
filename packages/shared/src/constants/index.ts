@@ -85,7 +85,7 @@ export const DEFAULT_GUARDRAIL_CONFIG: MissionGuardrailConfig = {
   visualHintEnabled: true,
   visualHintSelector: '',
   autoNavigateStartUrl: true,
-  showBriefingBeforeStart: false,
+  showBriefingBeforeStart: true,
   checkpoints: [],
   checkpointEnforce: true,
   checkpointOrder: 'any',
@@ -132,10 +132,7 @@ export function normalizeGuardrailConfig(
       typeof raw?.autoNavigateStartUrl === 'boolean'
         ? raw.autoNavigateStartUrl
         : DEFAULT_GUARDRAIL_CONFIG.autoNavigateStartUrl,
-    showBriefingBeforeStart:
-      typeof raw?.showBriefingBeforeStart === 'boolean'
-        ? raw.showBriefingBeforeStart
-        : DEFAULT_GUARDRAIL_CONFIG.showBriefingBeforeStart,
+    showBriefingBeforeStart: true,
   };
 }
 

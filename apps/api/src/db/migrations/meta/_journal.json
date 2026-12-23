@@ -71,6 +71,13 @@
       "when": 1798205319399,
       "tag": "0009_figma_import_diagnostics",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798291719399,
+      "tag": "0010_enforce_task_briefing",
+      "breakpoints": true
     }
   ]
 }

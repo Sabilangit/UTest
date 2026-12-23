@@ -146,11 +146,13 @@ async function fetchWithRetry(
       try {
         const parsed = JSON.parse(raw) as Partial<PersistedMissionState>;
         const startMs = typeof parsed.startMs === 'number' ? parsed.startMs : Date.now();
+        const briefingStarted = Boolean(parsed.briefingStarted);
         return {
           startMs,
-          accumulatedMs: typeof parsed.accumulatedMs === 'number' ? parsed.accumulatedMs : 0,
-          resumedAtMs:
-            typeof parsed.resumedAtMs === 'number'
+          accumulatedMs: briefingStarted && typeof parsed.accumulatedMs === 'number' ? parsed.accumulatedMs : 0,
+          resumedAtMs: !briefingStarted
+            ? 0
+            : typeof parsed.resumedAtMs === 'number'
               ? parsed.resumedAtMs
               : document.visibilityState === 'hidden'
                 ? 0
@@ -166,18 +168,17 @@ async function fetchWithRetry(
           completedCheckpoints: Array.isArray(parsed.completedCheckpoints)
             ? parsed.completedCheckpoints
             : [],
-          briefingStarted: Boolean(parsed.briefingStarted),
+          briefingStarted,
         };
       } catch {
         // fallback below
       }
     }
-    const cfg = normalizeGuardrailConfig(mission.guardrailConfig);
     const now = Date.now();
     return {
       startMs: now,
       accumulatedMs: 0,
-      resumedAtMs: !cfg.showBriefingBeforeStart && document.visibilityState !== 'hidden' ? now : 0,
+      resumedAtMs: 0,
       clickCount: 0,
       wrongClickCount: 0,
       offPathCount: 0,
@@ -187,7 +188,7 @@ async function fetchWithRetry(
       hintSource: config.hintSource || 'none',
       hintUsedAtMs: null,
       completedCheckpoints: [],
-      briefingStarted: !cfg.showBriefingBeforeStart,
+      briefingStarted: false,
     };
   };
 
@@ -1128,6 +1129,7 @@ async function fetchWithRetry(
     guardrail,
     {
       getActiveMissionId: () => activeMission.id,
+      isTrackingActive: () => !stateLocked && mState.briefingStarted,
       getRailOffsetPx: () => ui.getRailOffsetPx(),
       getTopOffsetPx: () => ui.getTopOffsetPx(),
       onValidClick: ({ target, isWrong, isRage, isDead }) => {

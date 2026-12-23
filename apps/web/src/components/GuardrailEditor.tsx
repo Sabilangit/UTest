@@ -93,7 +93,7 @@ export function GuardrailEditor({
       allowedUrlPatterns: config.allowedUrlPatterns,
       visualHintSelector: config.visualHintSelector,
       autoNavigateStartUrl: config.autoNavigateStartUrl,
-      showBriefingBeforeStart: config.showBriefingBeforeStart,
+      showBriefingBeforeStart: true,
       checkpoints: config.checkpoints,
       checkpointEnforce: config.checkpointEnforce,
       checkpointOrder: config.checkpointOrder,

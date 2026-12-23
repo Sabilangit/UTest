@@ -107,7 +107,7 @@ export const guardrailConfigSchema = z.object({
   visualHintEnabled: z.boolean().default(false),
   visualHintSelector: z.string().max(255).default(''),
   autoNavigateStartUrl: z.boolean().default(true),
-  showBriefingBeforeStart: z.boolean().default(false),
+  showBriefingBeforeStart: z.boolean().default(true).transform(() => true),
   checkpoints: z.array(missionCheckpointSchema).max(10).default([]),
   checkpointEnforce: z.boolean().default(true),
   checkpointOrder: z.enum(['any', 'strict']).default('any'),
