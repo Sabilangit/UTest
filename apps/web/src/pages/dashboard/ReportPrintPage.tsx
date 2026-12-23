@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -10,8 +10,11 @@ import {
   FileText,
   Loader2,
   Pencil,
+  Presentation,
   Printer,
   RotateCcw,
+  Share2,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
@@ -22,27 +25,31 @@ import {
   computeUsabilityMetrics,
   formatMissionObjective,
   getNielsenSeverityMeta,
+  type PersistedReportMeta,
   type TaskScenarioRow,
   type UsabilityMetricsSummary,
 } from '@utest/shared';
 import { apiFetch, type AuthUser } from '../../api/client.js';
 import { AcademicReportPreview } from '../../components/AcademicReportPreview.js';
+import { ExecutiveReportPreview } from '../../components/ExecutiveReportPreview.js';
 import { formatOffset } from '../../components/ReplayViewer.js';
+import { ReportShareModal, type ReportShareState } from '../../components/ReportShareModal.js';
 import { formatMissionStatusText } from '../../components/StatusBadge.js';
 import { SusRatingRuler } from '../../components/SusRatingRuler.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
 import { useToast } from '../../components/ToastProvider.js';
 import { Button, ErrorState, Input, Textarea, buttonClasses } from '../../components/ui/index.js';
 import {
-  generateAcademicReportPdf,
+  generateStudyReportPdf,
   triggerPdfDownload,
   type AcademicPdfSections,
 } from '../../utils/academicPdf.js';
 import {
-  buildSingleAcademicDocx,
   buildSingleAcademicMarkdown,
+  buildSingleReportDocxWithCharts,
   triggerFileDownload,
 } from '../../utils/academicExport.js';
+import { buildStandaloneSlideDeckHtml } from '../../utils/slideDeckExport.js';
 import {
   HINT_LABEL,
   createDefaultAcademicMeta,
@@ -52,6 +59,8 @@ import {
   type AcademicReportMeta,
   type PrintAnalyticsData,
   type PrintReportData,
+  type ReportFormatMode,
+  type ReportTaskVisual,
 } from '../../utils/academicReportMeta.js';
 
 function susTintSummary(score: number): string {
@@ -65,10 +74,15 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const { toast } = useToast();
 
-  const format: 'academic' | 'summary' =
-    searchParams.get('format') === 'summary' ? 'summary' : 'academic';
+  const rawFormat = searchParams.get('format');
+  const format: ReportFormatMode =
+    rawFormat === 'executive'
+      ? 'executive'
+      : rawFormat === 'summary'
+        ? 'summary'
+        : 'academic';
 
-  const setFormat = (next: 'academic' | 'summary') => {
+  const setFormat = (next: ReportFormatMode) => {
     setSearchParams(
       (prev) => {
         const p = new URLSearchParams(prev);
@@ -93,9 +107,15 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     crossTabs: true,
   });
   const [metaOpen, setMetaOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareState, setShareState] = useState<ReportShareState | null>(null);
   const [meta, setMeta] = useState<AcademicReportMeta>(() => createDefaultAcademicMeta(''));
   const [metaInitializedFor, setMetaInitializedFor] = useState('');
+  const [metaSyncStatus, setMetaSyncStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const skipNextServerSaveRef = useRef(true);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [downloadingDocx, setDownloadingDocx] = useState(false);
+  const [downloadingSlides, setDownloadingSlides] = useState(false);
 
   const viewportParam = searchParams.get('viewport') ?? '';
   const profileFieldParam = searchParams.get('profileField') ?? '';
@@ -123,17 +143,75 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     enabled: Boolean(studyId),
   });
 
-  useEffect(() => {
-    if (data?.study.id && metaInitializedFor !== data.study.id) {
-      setMeta(loadAcademicMeta(data.study.id, data.study.title));
-      setMetaInitializedFor(data.study.id);
-    }
-  }, [data?.study.id, data?.study.title, metaInitializedFor]);
+  const reportSettingsQuery = useQuery({
+    queryKey: ['report-settings', studyId],
+    queryFn: () =>
+      apiFetch<{ reportMeta: PersistedReportMeta | null; share: ReportShareState }>(
+        `/api/studies/${studyId}/report-settings`,
+      ),
+    enabled: Boolean(studyId),
+  });
+
+  const visualsQuery = useQuery({
+    queryKey: ['report-visuals', studyId],
+    queryFn: () =>
+      apiFetch<{ visuals: ReportTaskVisual[] }>(`/api/studies/${studyId}/reports/visuals`),
+    enabled: Boolean(studyId),
+  });
 
   useEffect(() => {
-    if (metaInitializedFor && metaInitializedFor === studyId) {
-      saveAcademicMeta(studyId, meta);
+    if (reportSettingsQuery.data?.share) {
+      setShareState(reportSettingsQuery.data.share);
     }
+  }, [reportSettingsQuery.data?.share]);
+
+  useEffect(() => {
+    if (!data?.study.id) return;
+    if (reportSettingsQuery.isLoading) return;
+    if (metaInitializedFor === data.study.id) return;
+
+    const localMeta = loadAcademicMeta(data.study.id, data.study.title);
+    const serverMeta = reportSettingsQuery.data?.reportMeta;
+    const merged: AcademicReportMeta = serverMeta
+      ? {
+          ...localMeta,
+          ...serverMeta,
+          reportTitle: serverMeta.reportTitle || localMeta.reportTitle,
+          reportDate: serverMeta.reportDate || localMeta.reportDate,
+          taskObjectives:
+            serverMeta.taskObjectives && typeof serverMeta.taskObjectives === 'object'
+              ? serverMeta.taskObjectives
+              : localMeta.taskObjectives,
+        }
+      : localMeta;
+    skipNextServerSaveRef.current = true;
+    setMeta(merged);
+    setMetaInitializedFor(data.study.id);
+  }, [
+    data?.study.id,
+    data?.study.title,
+    metaInitializedFor,
+    reportSettingsQuery.isLoading,
+    reportSettingsQuery.data?.reportMeta,
+  ]);
+
+  useEffect(() => {
+    if (!metaInitializedFor || metaInitializedFor !== studyId) return;
+    saveAcademicMeta(studyId, meta);
+    if (skipNextServerSaveRef.current) {
+      skipNextServerSaveRef.current = false;
+      return;
+    }
+    setMetaSyncStatus('saving');
+    const timer = window.setTimeout(() => {
+      apiFetch(`/api/studies/${studyId}/report-settings`, {
+        method: 'PUT',
+        body: JSON.stringify(meta),
+      })
+        .then(() => setMetaSyncStatus('saved'))
+        .catch(() => setMetaSyncStatus('idle'));
+    }, 900);
+    return () => window.clearTimeout(timer);
   }, [meta, metaInitializedFor, studyId]);
 
   if (isError) {
@@ -282,17 +360,22 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
       .replace(/^-|-$/g, '')
       .slice(0, 48) || 'utest';
 
+  const visuals = visualsQuery.data?.visuals ?? [];
+  const formatSuffix = format === 'executive' ? 'eksekutif' : format === 'summary' ? 'ringkas' : 'akademik';
+
   const handleDownloadPdf = async () => {
     setDownloadingPdf(true);
     try {
-      const blob = await generateAcademicReportPdf({
+      const blob = await generateStudyReportPdf({
+        format,
         data,
         analytics,
         meta,
         sections,
+        visuals,
       });
-      triggerPdfDownload(blob, `laporan-evaluasi-${fileSlug}.pdf`);
-      toast('File PDF akademik berhasil diunduh');
+      triggerPdfDownload(blob, `laporan-${formatSuffix}-${fileSlug}.pdf`);
+      toast(`File PDF (${formatSuffix}) berhasil diunduh`);
     } catch {
       toast('Gagal membuat file PDF', 'error');
     } finally {
@@ -300,25 +383,31 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     }
   };
 
-  const handleDownloadDocx = () => {
+  const handleDownloadDocx = async () => {
+    setDownloadingDocx(true);
     try {
-      const blob = buildSingleAcademicDocx({
+      const blob = await buildSingleReportDocxWithCharts({
+        format,
         data,
         analytics,
         meta,
         sections,
+        visuals,
         activeSegmentLabel: activeSegmentLabel || undefined,
       });
-      triggerFileDownload(blob, `laporan-evaluasi-${fileSlug}.docx`);
-      toast('File Word (.docx) berhasil diunduh');
+      triggerFileDownload(blob, `laporan-${formatSuffix}-${fileSlug}.docx`);
+      toast(`File Word (.docx ${formatSuffix} + grafik) berhasil diunduh`);
     } catch {
       toast('Gagal membuat file Word', 'error');
+    } finally {
+      setDownloadingDocx(false);
     }
   };
 
   const handleDownloadMarkdown = () => {
     try {
       const md = buildSingleAcademicMarkdown({
+        format,
         data,
         analytics,
         meta,
@@ -326,10 +415,29 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
         activeSegmentLabel: activeSegmentLabel || undefined,
       });
       const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-      triggerFileDownload(blob, `laporan-evaluasi-${fileSlug}.md`);
-      toast('File Markdown (.md) berhasil diunduh');
+      triggerFileDownload(blob, `laporan-${formatSuffix}-${fileSlug}.md`);
+      toast(`File Markdown (.md ${formatSuffix}) berhasil diunduh`);
     } catch {
       toast('Gagal membuat file Markdown', 'error');
+    }
+  };
+
+  const handleDownloadSlides = async () => {
+    setDownloadingSlides(true);
+    try {
+      const html = await buildStandaloneSlideDeckHtml({
+        data,
+        analytics,
+        meta,
+        visuals,
+      });
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      triggerFileDownload(blob, `slide-presentasi-${fileSlug}.html`);
+      toast('Deck Slide 16:9 berhasil diunduh (buka di browser untuk presentasi / PDF 16:9)');
+    } catch {
+      toast('Gagal membuat deck presentasi slide', 'error');
+    } finally {
+      setDownloadingSlides(false);
     }
   };
 
@@ -337,19 +445,50 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     <div className="flex flex-wrap items-center gap-1.5">
       <button
         type="button"
+        onClick={() => setShareOpen(true)}
+        className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+      >
+        <span className="relative inline-flex items-center">
+          <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+          {shareState?.enabled && (
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 absolute -top-0.5 -right-0.5" />
+          )}
+        </span>
+        Bagikan
+      </button>
+      <button
+        type="button"
+        disabled={downloadingSlides}
+        onClick={() => void handleDownloadSlides()}
+        className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+      >
+        {downloadingSlides ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+        ) : (
+          <Presentation className="w-3.5 h-3.5" aria-hidden="true" />
+        )}
+        Slide 16:9
+      </button>
+      <button
+        type="button"
         onClick={handleDownloadMarkdown}
         className={buttonClasses({ variant: 'secondary', size: 'sm' })}
       >
         <FileText className="w-3.5 h-3.5" aria-hidden="true" />
-        Markdown (.md)
+        .md
       </button>
       <button
         type="button"
-        onClick={handleDownloadDocx}
+        disabled={downloadingDocx}
+        onClick={() => void handleDownloadDocx()}
         className={buttonClasses({ variant: 'secondary', size: 'sm' })}
       >
-        <FileText className="w-3.5 h-3.5" aria-hidden="true" />
-        Word (.docx)
+        {downloadingDocx ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+        ) : (
+          <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+        )}
+        Word
       </button>
       <button
         type="button"
@@ -367,7 +506,7 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
         onClick={() => void handleDownloadPdf()}
       >
         {!downloadingPdf && <Download className="w-3.5 h-3.5" aria-hidden="true" />}
-        {downloadingPdf ? 'Menyiapkan PDF...' : 'Unduh PDF (.pdf)'}
+        {downloadingPdf ? 'Menyiapkan...' : 'Unduh PDF'}
       </Button>
     </div>
   );
@@ -404,6 +543,19 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
             >
               <button
                 type="button"
+                aria-pressed={format === 'executive'}
+                onClick={() => setFormat('executive')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                  format === 'executive'
+                    ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
+                    : 'text-mz-muted hover:text-mz-ink'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" aria-hidden="true" />
+                Eksekutif
+              </button>
+              <button
+                type="button"
                 aria-pressed={format === 'academic'}
                 onClick={() => setFormat('academic')}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
@@ -436,7 +588,7 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                 onClick={() => setMetaOpen((v) => !v)}
                 className={buttonClasses({ variant: 'secondary', size: 'sm' })}
               >
-                Sampul & Bab
+                Sampul &amp; Bab
                 {metaOpen ? (
                   <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
                 ) : (
@@ -448,10 +600,18 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <span
-              title="Data laporan siap cetak"
-              className="hidden lg:inline-flex items-center justify-center w-7 h-7 text-emerald-600 dark:text-emerald-400"
+              title={
+                metaSyncStatus === 'saving'
+                  ? 'Menyimpan pengaturan laporan ke server...'
+                  : 'Pengaturan laporan tersinkron'
+              }
+              className="hidden lg:inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400"
             >
-              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+              {metaSyncStatus === 'saving' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-mz-muted" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+              )}
             </span>
             <Link
               to={`/studies/${studyId}/edit`}
@@ -508,20 +668,82 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                   {item.label}
                 </label>
               ))}
+              <label className="inline-flex items-center gap-1 cursor-pointer hover:text-mz-ink">
+                <input
+                  type="checkbox"
+                  checked={meta.includeHeatmapThumbnails !== false}
+                  onChange={() =>
+                    setMeta((prev) => ({
+                      ...prev,
+                      includeHeatmapThumbnails: prev.includeHeatmapThumbnails === false,
+                    }))
+                  }
+                />
+                Heatmap Visual
+              </label>
+              {format === 'academic' && (
+                <>
+                  <label className="inline-flex items-center gap-1 cursor-pointer hover:text-mz-ink">
+                    <input
+                      type="checkbox"
+                      checked={meta.includeStatistics !== false}
+                      onChange={() =>
+                        setMeta((prev) => ({
+                          ...prev,
+                          includeStatistics: prev.includeStatistics === false,
+                        }))
+                      }
+                    />
+                    Statistik &amp; 95% CI
+                  </label>
+                  <label className="inline-flex items-center gap-1 cursor-pointer hover:text-mz-ink">
+                    <input
+                      type="checkbox"
+                      checked={meta.includeReferences !== false}
+                      onChange={() =>
+                        setMeta((prev) => ({
+                          ...prev,
+                          includeReferences: prev.includeReferences === false,
+                        }))
+                      }
+                    />
+                    Daftar Pustaka (APA 7th)
+                  </label>
+                </>
+              )}
             </div>
 
             {format === 'academic' && metaOpen && (
               <div className="bg-mz-surface border border-mz-border rounded-xl p-4 space-y-3 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-ios-ink">Pengaturan Sampul & Bab Akademik</span>
-                <button
-                  type="button"
-                  onClick={() => setMeta(createDefaultAcademicMeta(data.study.title))}
-                  className="inline-flex items-center gap-1 text-[11px] text-ios-secondary hover:text-ios-ink cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                  Reset Default
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-ios-ink">Pengaturan Sampul, Margin &amp; Bab Akademik</span>
+                <div className="flex items-center gap-3">
+                  <div className="inline-flex items-center gap-1.5">
+                    <span className="text-[11px] text-ios-secondary">Margin PDF/Word:</span>
+                    <select
+                      aria-label="Preset margin halaman"
+                      value={meta.marginPreset ?? 'standard'}
+                      onChange={(e) =>
+                        setMeta({
+                          ...meta,
+                          marginPreset: e.target.value === 'kampus_4433' ? 'kampus_4433' : 'standard',
+                        })
+                      }
+                      className="px-2 py-1 text-[11px] rounded-md border border-mz-border bg-mz-surface text-mz-ink"
+                    >
+                      <option value="standard">Standar A4 (2 cm)</option>
+                      <option value="kampus_4433">Kampus / Skripsi (4-4-3-3 cm)</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMeta(createDefaultAcademicMeta(data.study.title))}
+                    className="inline-flex items-center gap-1 text-[11px] text-ios-secondary hover:text-ios-ink cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                    Reset Default
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="space-y-1">
@@ -683,13 +905,27 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
 
       {/* Main Document Content */}
       <main id="main-content" className="max-w-4xl mx-auto px-4 print:px-0 my-6 print:my-0">
-        {format === 'academic' ? (
+        {format === 'executive' ? (
+          <article
+            className="utest-print-paper bg-white text-zinc-900 p-6 sm:p-8 print:p-0 border border-zinc-200 rounded-2xl print:rounded-none print:border-none shadow-sm print:shadow-none"
+            style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }}
+          >
+            <ExecutiveReportPreview
+              data={data}
+              metrics={usabilityMetrics}
+              meta={meta}
+              visuals={visuals}
+              printDate={printDate}
+            />
+          </article>
+        ) : format === 'academic' ? (
           <AcademicReportPreview
             data={data}
             meta={meta}
             metrics={usabilityMetrics}
             scenarios={scenarios}
             sections={sections}
+            visuals={visuals}
           />
         ) : (
           <article
@@ -1418,23 +1654,31 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
         )}
 
         {/* Dedicated Bottom Action Bar (Tombol Akhir Cetak / Unduh PDF) */}
-        <div className="print:hidden mt-6 bg-ios-surface border border-ios-sep rounded-2xl shadow-[var(--ios-shadow-card)] p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="print:hidden mt-6 bg-mz-surface border border-mz-border rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5">
-            <div className="text-sm font-semibold text-ios-ink">Laporan Siap Dicetak & Diunduh</div>
-            <div className="text-xs text-ios-secondary">
+            <div className="text-sm font-semibold text-mz-ink">Laporan Siap Dibagikan &amp; Diunduh</div>
+            <div className="text-xs text-mz-muted">
               {downloadingPdf ? (
                 <span className="inline-flex items-center gap-1.5">
                   <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                  Menyusun file PDF A4 dengan nomor halaman otomatis...
+                  Menyusun file PDF A4 sesuai format aktif...
                 </span>
               ) : (
-                'Pilih Cetak untuk pratinjau browser atau Unduh PDF untuk file A4 siap kumpul.'
+                'Semua ekspor (PDF, Word, Markdown) mengikuti format aktif, atau buat Slide 16:9 & tautan publik.'
               )}
             </div>
           </div>
           {actionButtons}
         </div>
       </main>
+
+      <ReportShareModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        studyId={studyId}
+        initialShare={shareState}
+        onUpdated={(next) => setShareState(next)}
+      />
     </div>
   );
 }

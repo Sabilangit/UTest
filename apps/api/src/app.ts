@@ -10,6 +10,7 @@ import { ingestRoutes } from './routes/ingest.js';
 import { analyticsRoutes } from './routes/analytics.js';
 import { combinedExportRoutes } from './routes/combined-export.js';
 import { exportRoutes } from './routes/export.js';
+import { publicReportRoutes, reportSettingsRoutes } from './routes/report-share.js';
 import { apiError } from './utils/api-error.js';
 
 export const app = new Hono();
@@ -34,6 +35,8 @@ app.route('/api/studies', missionRoutes);
 app.route('/api/studies', prototypeRoutes);
 app.route('/api/studies', analyticsRoutes);
 app.route('/api/studies', exportRoutes);
+app.route('/api/studies', reportSettingsRoutes);
+app.route('/api/public/reports', publicReportRoutes);
 app.route('/api/public', publicRunnerRoutes);
 app.route('/api/public/prototype', publicPrototypeRoutes);
 app.route('/api/public/ingest', ingestRoutes);

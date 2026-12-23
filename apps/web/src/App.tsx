@@ -50,6 +50,11 @@ const PrototypePlayerPage = lazy(() =>
     default: m.PrototypePlayerPage,
   })),
 );
+const SharedReportPage = lazy(() =>
+  import('./pages/public/SharedReportPage.js').then((m) => ({
+    default: m.SharedReportPage,
+  })),
+);
 
 function useAuthUser() {
   return useQuery({
@@ -174,6 +179,7 @@ export function App() {
             <Route path="/t/:shortCode/prototype" element={<PrototypePlayerPage />} />
             <Route path="/t/:shortCode/survey" element={<PostSurveyPage />} />
             <Route path="/t/:shortCode/thanks" element={<ThankYouPage />} />
+            <Route path="/r/:shareToken" element={<SharedReportPage />} />
             <Route
               path="/studies"
               element={<ProtectedRoute>{(user) => <StudyListPage user={user} />}</ProtectedRoute>}

@@ -3,13 +3,25 @@ import {
   SUS_LIKERT_SCALE,
   SUS_QUESTIONS_ID,
   buildAcademicDefaultSections,
+  buildExecutiveDigest,
+  computeAdjustedWaldCI,
+  computeSusAdvancedStats,
   computeSusItemDiagnostics,
   getNielsenSeverityMeta,
   getSusInterpretation,
+  selectApaReferences,
   type TaskScenarioRow,
   type UsabilityMetricsSummary,
 } from '@utest/shared';
 import { formatOffset } from './ReplayViewer.js';
+import {
+  HeatmapVisualCard,
+  SusItemDiagnosticChart,
+  SusSubscaleBenchmarkCard,
+  TaskDurationSeqChart,
+  TaskSuccessStackedChart,
+  type TaskChartDatum,
+} from './ReportCharts.js';
 import { formatMissionStatusText } from './StatusBadge.js';
 import { SusRatingRuler } from './SusRatingRuler.js';
 import type { AcademicPdfSections } from '../utils/academicPdf.js';
@@ -19,6 +31,7 @@ import {
   parseAcademicAuthors,
   type AcademicReportMeta,
   type PrintReportData,
+  type ReportTaskVisual,
 } from '../utils/academicReportMeta.js';
 
 interface AcademicReportPreviewProps {
@@ -27,6 +40,7 @@ interface AcademicReportPreviewProps {
   metrics: UsabilityMetricsSummary;
   scenarios: TaskScenarioRow[];
   sections: AcademicPdfSections;
+  visuals?: ReportTaskVisual[];
 }
 
 function susTint(score: number): string {
@@ -41,6 +55,7 @@ export function AcademicReportPreview({
   metrics,
   scenarios,
   sections,
+  visuals = [],
 }: AcademicReportPreviewProps) {
   const issues = data.issues ?? [];
   const defaults = buildAcademicDefaultSections({
@@ -113,14 +128,79 @@ export function AcademicReportPreview({
     return fmtDec(sum / data.sus.rawTable.length, 1);
   });
 
-  const susDiagnostics = computeSusItemDiagnostics(
-    data.sus.calculationTable.map((c) => c.convertedScores),
+  const susConverted = data.sus.calculationTable.map((c) => c.convertedScores);
+  const susDiagnostics = computeSusItemDiagnostics(susConverted);
+  const susAdv = computeSusAdvancedStats(
+    susConverted,
+    data.sus.calculationTable.map((c) => c.totalScore),
   );
+  const compCI = computeAdjustedWaldCI(metrics.totalSuccesses, metrics.totalOpportunities);
+  const digest = buildExecutiveDigest({
+    studyTitle: data.study.title,
+    participantCount: data.profiles.length,
+    metrics,
+    tasks: data.tasks,
+    susConvertedRows: susConverted,
+    avgSusScore: data.sus.avgSusScore,
+    issues,
+  });
+  const taskChartData: TaskChartDatum[] = data.tasks.map((t, idx) => {
+    const stat = digest.taskStats[idx];
+    const unassisted = t.quantitative.filter((q) => q.status === 'success' && !q.usedHint).length;
+    const assisted = t.quantitative.filter((q) => q.status === 'success' && q.usedHint).length;
+    const failed = Math.max(0, t.quantitative.length - unassisted - assisted);
+    return {
+      orderIndex: t.orderIndex,
+      title: t.title,
+      totalAttempts: t.quantitative.length,
+      unassistedSuccess: unassisted,
+      assistedSuccess: assisted,
+      failedCount: failed,
+      avgDurationSec: t.summary.avgDurationSec,
+      medianDurationSec: stat?.durationStats.median,
+      geometricMeanSec: stat?.durationStats.geometricMean ?? null,
+      avgSeqScore: stat?.avgSeq ?? null,
+    };
+  });
+
+  let figNum = 0;
+  const figLabels: { label: string; id: string }[] = [];
+  const registerFigure = (label: string, id: string) => {
+    figNum += 1;
+    const caption = `Gambar ${figNum}. ${label}`;
+    figLabels.push({ label: caption, id });
+    return caption;
+  };
+
+  const susRulerFigCap = sections.sus
+    ? registerFigure('Rating scale SUS scores', 'acad-fig-sus')
+    : '';
+  const showStats = meta.includeStatistics !== false;
+  const taskSuccessFigCap =
+    showStats && taskChartData.length > 0
+      ? registerFigure('Grafik Perbandingan Tingkat Keberhasilan per Task', 'acad-fig-task-success')
+      : '';
+  const taskDurationFigCap =
+    showStats && taskChartData.length > 0
+      ? registerFigure('Grafik Perbandingan Waktu Penyelesaian & Skor SEQ per Task', 'acad-fig-task-dur')
+      : '';
+  const susDiagFigCap =
+    showStats && sections.sus && sections.susDiagnostics && susConverted.length > 0
+      ? registerFigure('Profil Kontribusi Rata-rata per Butir SUS (Q1–Q10)', 'acad-fig-sus-diag')
+      : '';
+  const activeVisuals = meta.includeHeatmapThumbnails !== false ? visuals : [];
+  const heatmapFigCaps = activeVisuals.map((v) =>
+    registerFigure(`Heatmap Task ${v.orderIndex} — ${v.surfaceLabel}`, `acad-fig-hm-${v.missionId}`),
+  );
+  const apaRefs =
+    meta.includeReferences !== false
+      ? selectApaReferences({ includeSus: sections.sus, includeIssues: sections.issues })
+      : [];
 
   const tocItems: { label: string; href: string; level: 0 | 1 | 2 | 3 }[] = [
     { label: 'DAFTAR ISI', href: '#acad-toc', level: 0 },
     { label: 'DAFTAR TABEL', href: '#acad-lot', level: 0 },
-    { label: 'DAFTAR GAMBAR', href: '#acad-lof', level: 0 },
+    ...(figLabels.length > 0 ? [{ label: 'DAFTAR GAMBAR', href: '#acad-lof', level: 0 as const }] : []),
     ...(sections.narrative
       ? [
           { label: 'LATAR BELAKANG', href: '#acad-bg', level: 0 as const },
@@ -151,10 +231,23 @@ export function AcademicReportPreview({
     ...(sections.sus
       ? [{ label: 'C. System Usability Scale (SUS)', href: '#acad-sus', level: 1 as const }]
       : []),
+    ...(showStats
+      ? [{ label: 'D. Statistik Lanjutan & Reliabilitas (ISO 25062)', href: '#acad-stats', level: 1 as const }]
+      : []),
+    ...(activeVisuals.length > 0
+      ? [{ label: 'E. Bukti Visual Heatmap', href: '#acad-heatmaps', level: 1 as const }]
+      : []),
     ...(sections.narrative
       ? [{ label: 'PENUTUP', href: '#acad-close', level: 0 as const }]
       : []),
+    ...(apaRefs.length > 0
+      ? [{ label: 'DAFTAR PUSTAKA', href: '#acad-refs', level: 0 as const }]
+      : []),
   ];
+  const kampusPad =
+    meta.marginPreset === 'kampus_4433'
+      ? 'pl-14 pr-10 pt-14 pb-10 print:pl-12 print:pr-8 print:pt-10 print:pb-8'
+      : 'px-10 py-10 print:px-4 print:py-4';
 
   const thCls = 'border border-zinc-900 px-2 py-1.5 font-bold bg-zinc-100 text-zinc-950 text-center';
   const tdCls = 'border border-zinc-900 px-2 py-1.5 text-zinc-900';
@@ -274,26 +367,31 @@ export function AcademicReportPreview({
       </section>
 
       {/* Page 4: Daftar Gambar */}
-      {sections.sus && (
+      {figLabels.length > 0 && (
         <section
           id="acad-lof"
-          className="utest-academic-page utest-page-break bg-white border border-zinc-200 print:border-none rounded-2xl print:rounded-none shadow-sm print:shadow-none px-10 py-10 print:px-4 print:py-4 space-y-5"
+          className={`utest-academic-page utest-page-break bg-white border border-zinc-200 print:border-none rounded-2xl print:rounded-none shadow-sm print:shadow-none ${kampusPad} space-y-5`}
         >
           <h2 className="text-base font-bold text-center text-zinc-950 tracking-wide">
             DAFTAR GAMBAR
           </h2>
-          <a href="#acad-fig-sus" className="flex items-baseline text-sm text-zinc-900 hover:underline">
-            <span>
-              <strong>Gambar 1.</strong> <em>Rating scale SUS scores</em>
-            </span>
-            <span className="utest-dot-leader" aria-hidden="true" />
-            <span className="text-xs text-zinc-500 print:hidden">Lihat</span>
-          </a>
+          <div className="space-y-2 text-sm text-zinc-900">
+            {figLabels.map((fig) => (
+              <a key={fig.id} href={`#${fig.id}`} className="flex items-baseline hover:underline">
+                <span className="font-semibold">{fig.label}</span>
+                <span className="utest-dot-leader" aria-hidden="true" />
+                <span className="text-xs text-zinc-500 print:hidden">Lihat</span>
+              </a>
+            ))}
+          </div>
+          <p className="text-[11px] text-zinc-500 text-center print:hidden">
+            Halaman pengantar otomatis bernomor Romawi (i, ii, iii) dan isi bernomor Arab (1, 2, 3) pada file PDF.
+          </p>
         </section>
       )}
 
       {/* Body Pages */}
-      <div className="utest-academic-page utest-page-break bg-white border border-zinc-200 print:border-none rounded-2xl print:rounded-none shadow-sm print:shadow-none px-10 py-10 print:px-4 print:py-4 space-y-7 text-[13.5px] leading-relaxed text-zinc-900">
+      <div className={`utest-academic-page utest-page-break bg-white border border-zinc-200 print:border-none rounded-2xl print:rounded-none shadow-sm print:shadow-none ${kampusPad} space-y-7 text-[13.5px] leading-relaxed text-zinc-900`}>
         {sections.narrative && (
           <>
             <section id="acad-bg" className="space-y-3">
@@ -896,7 +994,7 @@ export function AcademicReportPreview({
                   <SusRatingRuler score={data.sus.avgSusScore} variant="monochrome" decimalComma />
                 </div>
                 <p className="text-xs font-bold text-center text-zinc-950">
-                  Gambar 1. <em>Rating scale SUS scores</em>
+                  {susRulerFigCap || 'Gambar 1. Rating scale SUS scores'}
                 </p>
               </div>
 
@@ -1066,6 +1164,161 @@ export function AcademicReportPreview({
             </div>
           )}
 
+          {/* D. Statistik Lanjutan, Grafik Visual & Uji Reliabilitas (ISO 25062 + Sauro-Lewis) */}
+          {showStats && (
+            <div id="acad-stats" className="space-y-5 pt-2">
+              <h3 className="text-sm font-bold text-zinc-950">
+                D. Analisis Statistik Lanjutan &amp; Reliabilitas (ISO/IEC 25062 &amp; Sauro–Lewis)
+              </h3>
+
+              {taskChartData.length > 0 && (
+                <div id="acad-fig-task-success" className="space-y-2 break-inside-avoid">
+                  <div className="border border-zinc-300 p-4 bg-white">
+                    <TaskSuccessStackedChart tasks={taskChartData} variant="academic" />
+                  </div>
+                  <p className="text-xs font-bold text-center text-zinc-950">{taskSuccessFigCap}</p>
+                </div>
+              )}
+
+              {taskChartData.length > 0 && (
+                <div id="acad-fig-task-dur" className="space-y-2 break-inside-avoid">
+                  <div className="border border-zinc-300 p-4 bg-white">
+                    <TaskDurationSeqChart tasks={taskChartData} variant="academic" />
+                  </div>
+                  <p className="text-xs font-bold text-center text-zinc-950">{taskDurationFigCap}</p>
+                </div>
+              )}
+
+              {susConverted.length > 0 && (
+                <div className="break-inside-avoid">
+                  <SusSubscaleBenchmarkCard susStats={susAdv} variant="academic" />
+                </div>
+              )}
+
+              {susDiagFigCap && (
+                <div id="acad-fig-sus-diag" className="space-y-2 break-inside-avoid">
+                  <div className="border border-zinc-300 p-4 bg-white">
+                    <SusItemDiagnosticChart diagnostics={susDiagnostics} variant="academic" />
+                  </div>
+                  <p className="text-xs font-bold text-center text-zinc-950">{susDiagFigCap}</p>
+                </div>
+              )}
+
+              <div className="space-y-2 overflow-x-auto break-inside-avoid">
+                <table className="w-full text-xs border border-zinc-900 border-collapse tabular-nums">
+                  <thead>
+                    <tr>
+                      <th className={thCls}>Indikator Statistik</th>
+                      <th className={thCls}>Nilai</th>
+                      <th className={thCls}>Standar / Interpretasi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td className={tdCls}>Completion Rate (Adjusted-Wald 95% CI)</td>
+                      <td className={`${tdCls} text-center font-semibold`}>{fmtDec(compCI.ratePct, 1)}%</td>
+                      <td className={tdCls}>
+                        95% CI: {fmtDec(compCI.lowPct, 1)}% – {fmtDec(compCI.highPct, 1)}% ({compCI.successes}/{compCI.trials})
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className={tdCls}>SUS Mean ± SD (Student-t 95% CI)</td>
+                      <td className={`${tdCls} text-center font-semibold`}>
+                        {susAdv.descriptive.n > 0
+                          ? `${fmtDec(susAdv.descriptive.mean, 1)} ± ${fmtDec(susAdv.descriptive.sd, 1)}`
+                          : '-'}
+                      </td>
+                      <td className={tdCls}>
+                        {susAdv.ci95ClampedLow !== null && susAdv.ci95ClampedHigh !== null
+                          ? `Median ${fmtDec(susAdv.descriptive.median, 1)} · 95% CI: ${fmtDec(susAdv.ci95ClampedLow, 1)} – ${fmtDec(susAdv.ci95ClampedHigh, 1)}`
+                          : 'Minimal 2 responden untuk SD & CI'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className={tdCls}>Sauro–Lewis CGS &amp; Benchmark Global (68)</td>
+                      <td className={`${tdCls} text-center font-semibold`}>
+                        {susAdv.cgs ? `Grade ${susAdv.cgs.grade} (~P${susAdv.cgs.approxPercentile})` : '-'}
+                      </td>
+                      <td className={tdCls}>
+                        {susAdv.benchmark68Delta !== null
+                          ? `${susAdv.benchmark68Delta >= 0 ? '+' : ''}${fmtDec(susAdv.benchmark68Delta, 1)} poin vs rata-rata global 68`
+                          : '-'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className={tdCls}>Sub-Skala SUS (Usability vs Learnability)</td>
+                      <td className={`${tdCls} text-center font-semibold`}>
+                        {susAdv.usabilitySubscale !== null && susAdv.learnabilitySubscale !== null
+                          ? `${fmtDec(susAdv.usabilitySubscale, 1)} / ${fmtDec(susAdv.learnabilitySubscale, 1)}`
+                          : '-'}
+                      </td>
+                      <td className={tdCls}>Lewis &amp; Sauro (2009): 8 butir Usability vs Q4 &amp; Q10 Learnability</td>
+                    </tr>
+                    <tr>
+                      <td className={tdCls}>Uji Reliabilitas SUS (Cronbach&apos;s α)</td>
+                      <td className={`${tdCls} text-center font-semibold`}>
+                        {susAdv.cronbachAlpha.alpha !== null ? fmtDec(susAdv.cronbachAlpha.alpha, 3) : '-'}
+                      </td>
+                      <td className={tdCls}>
+                        {susAdv.cronbachAlpha.interpretation} — {susAdv.cronbachAlpha.note}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {digest.taskStats.length > 0 && (
+                <div className="space-y-2 overflow-x-auto break-inside-avoid">
+                  <table className="w-full text-xs border border-zinc-900 border-collapse tabular-nums">
+                    <thead>
+                      <tr>
+                        <th className={thCls}>Task</th>
+                        <th className={thCls}>Success (95% CI)</th>
+                        <th className={thCls}>Mean</th>
+                        <th className={thCls}>Median</th>
+                        <th className={thCls}>Geo. Mean</th>
+                        <th className={thCls}>SD</th>
+                        <th className={thCls}>SEQ</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {digest.taskStats.map((ts) => (
+                        <tr key={ts.orderIndex}>
+                          <td className={tdCls}>Task {ts.orderIndex}: {ts.title}</td>
+                          <td className={`${tdCls} text-center`}>
+                            {fmtDec(ts.successCI.ratePct, 1)}% ({fmtDec(ts.successCI.lowPct, 0)}–{fmtDec(ts.successCI.highPct, 0)}%)
+                          </td>
+                          <td className={`${tdCls} text-right`}>{ts.durationStats.n > 0 ? `${fmtDec(ts.durationStats.mean, 1)} dtk` : '-'}</td>
+                          <td className={`${tdCls} text-right`}>{ts.durationStats.n > 0 ? `${fmtDec(ts.durationStats.median, 1)} dtk` : '-'}</td>
+                          <td className={`${tdCls} text-right`}>{ts.durationStats.geometricMean !== null ? `${fmtDec(ts.durationStats.geometricMean, 1)} dtk` : '-'}</td>
+                          <td className={`${tdCls} text-right`}>{ts.durationStats.n >= 2 ? fmtDec(ts.durationStats.sd, 1) : '-'}</td>
+                          <td className={`${tdCls} text-center`}>{ts.avgSeq !== null ? `${fmtDec(ts.avgSeq, 1)}/7` : '-'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* E. Bukti Visual Heatmap */}
+          {activeVisuals.length > 0 && (
+            <div id="acad-heatmaps" className="space-y-4 pt-2">
+              <h3 className="text-sm font-bold text-zinc-950">E. Bukti Visual Heatmap &amp; Pola Klik</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {activeVisuals.map((v, idx) => (
+                  <div key={v.missionId} id={`acad-fig-hm-${v.missionId}`} className="space-y-1.5 break-inside-avoid">
+                    <HeatmapVisualCard visual={v} compact />
+                    <p className="text-xs font-bold text-center text-zinc-950">
+                      {heatmapFigCaps[idx]}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Final 4-Metric Summary Table */}
           <div id="acad-tbl-metrics" className="space-y-2 max-w-lg mx-auto break-inside-avoid pt-2">
             <table className="w-full text-sm border border-zinc-900 border-collapse tabular-nums">
@@ -1116,6 +1369,19 @@ export function AcademicReportPreview({
                   {para}
                 </p>
               ))}
+          </section>
+        )}
+
+        {apaRefs.length > 0 && (
+          <section id="acad-refs" className="space-y-3 pt-4 border-t border-zinc-300 break-inside-avoid">
+            <h2 className="text-base font-bold text-center text-zinc-950">DAFTAR PUSTAKA</h2>
+            <div className="space-y-2 text-xs leading-relaxed text-zinc-900">
+              {apaRefs.map((ref) => (
+                <p key={ref.id} className="pl-6 -indent-6">
+                  {ref.citation}
+                </p>
+              ))}
+            </div>
           </section>
         )}
       </div>

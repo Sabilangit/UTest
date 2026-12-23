@@ -265,5 +265,55 @@ export function ensureResearchUpgradeSchema(): Promise<void> {
       }
     })();
   }
-  return researchUpgradeSchemaReady;
+  return researchUpgradeSchemaReady.then(() => ensureReportUpgradeSchema());
+}
+
+let reportUpgradeSchemaReady: Promise<void> | null = null;
+
+/**
+ * Runtime safeguard ensuring report metadata & shareable report columns exist even before manual db:migrate.
+ */
+export function ensureReportUpgradeSchema(): Promise<void> {
+  if (!reportUpgradeSchemaReady) {
+    reportUpgradeSchemaReady = (async () => {
+      try {
+        const { rows } = await pool.query<{ ready: boolean }>(`
+          SELECT (
+            EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'studies' AND column_name = 'report_meta'
+            )
+            AND EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'studies' AND column_name = 'report_share_token'
+            )
+            AND EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'studies' AND column_name = 'report_share_config'
+            )
+          ) AS ready
+        `);
+        if (Boolean(rows[0]?.ready)) return;
+      } catch {
+        reportUpgradeSchemaReady = null;
+        return;
+      }
+
+      try {
+        await pool.query(`
+          ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "report_meta" jsonb DEFAULT NULL;
+          ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "report_share_token" varchar(64);
+          ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "report_share_enabled" boolean DEFAULT false NOT NULL;
+          ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "report_share_pin_hash" text;
+          ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "report_share_config" jsonb DEFAULT NULL;
+          CREATE UNIQUE INDEX IF NOT EXISTS "studies_report_share_token_uidx"
+            ON "studies" ("report_share_token")
+            WHERE "report_share_token" IS NOT NULL;
+        `);
+      } catch {
+        // Ignore if DB user lacks DDL privilege; migration SQL covers this
+      }
+    })();
+  }
+  return reportUpgradeSchemaReady;
 }

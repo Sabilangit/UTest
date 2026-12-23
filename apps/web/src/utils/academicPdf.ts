@@ -4,15 +4,21 @@ import {
   SUS_LIKERT_SCALE,
   SUS_QUESTIONS_ID,
   buildAcademicDefaultSections,
+  buildExecutiveDigest,
+  computeAdjustedWaldCI,
+  computeSusAdvancedStats,
   computeSusItemDiagnostics,
   computeUsabilityMetrics,
   formatMissionObjective,
   getNielsenSeverityMeta,
   getSusInterpretation,
+  selectApaReferences,
   type MergedReportOutput,
+  type SusItemDiagnostic,
   type TaskScenarioRow,
   type UsabilityMetricsSummary,
 } from '@utest/shared';
+import type { TaskChartDatum } from '../components/ReportCharts.js';
 import {
   HINT_LABEL,
   fmtDec,
@@ -22,7 +28,11 @@ import {
   type AcademicReportMeta,
   type PrintAnalyticsData,
   type PrintReportData,
+  type ReportFormatMode,
+  type ReportMarginPreset,
+  type ReportTaskVisual,
 } from './academicReportMeta.js';
+import { renderHeatmapVisualPng } from './reportChartImages.js';
 
 export interface AcademicPdfSections {
   narrative: boolean;
@@ -62,6 +72,33 @@ interface LayoutSnapshot {
   tocPages: number;
   lotPages: number;
   lofPages: number;
+  bodyStartPage?: number;
+}
+
+function toRomanLower(num: number): string {
+  if (!Number.isFinite(num) || num <= 0) return 'i';
+  const pairs: [number, string][] = [
+    [1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'],
+    [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'],
+    [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i'],
+  ];
+  let n = Math.floor(num);
+  let out = '';
+  for (const [val, sym] of pairs) {
+    while (n >= val) {
+      out += sym;
+      n -= val;
+    }
+  }
+  return out;
+}
+
+function formatPhysicalPageLabel(physicalPage: number, bodyStartPage?: number): string {
+  if (!bodyStartPage || bodyStartPage <= 2) return String(physicalPage);
+  if (physicalPage < bodyStartPage) {
+    return toRomanLower(Math.max(1, physicalPage - 1));
+  }
+  return String(physicalPage - bodyStartPage + 1);
 }
 
 type FontKey = 'F1' | 'F2' | 'F3' | 'F4' | 'F5';
@@ -182,11 +219,41 @@ function stringToLatin1Bytes(str: string): Uint8Array {
 
 class PdfDocBuilder {
   pages: string[] = [''];
-  y = MARGIN_T;
+  y: number;
+  marginL: number;
+  marginR: number;
+  marginT: number;
+  marginB: number;
+  contentW: number;
   logo: PdfImageAsset | null;
+  extraImages: { key: string; asset: PdfImageAsset }[] = [];
 
-  constructor(logo: PdfImageAsset | null = null) {
+  constructor(logo: PdfImageAsset | null = null, marginPreset: ReportMarginPreset = 'standard') {
     this.logo = logo;
+    if (marginPreset === 'kampus_4433') {
+      this.marginL = 113.39; // 4 cm
+      this.marginT = 113.39; // 4 cm
+      this.marginR = 85.04; // 3 cm
+      this.marginB = 85.04; // 3 cm
+    } else {
+      this.marginL = MARGIN_L;
+      this.marginT = MARGIN_T;
+      this.marginR = MARGIN_R;
+      this.marginB = MARGIN_B;
+    }
+    this.contentW = PAGE_W - this.marginL - this.marginR;
+    this.y = this.marginT;
+  }
+
+  registerImage(asset: PdfImageAsset): string {
+    const key = `Im${this.extraImages.length + 2}`;
+    this.extraImages.push({ key, asset });
+    return key;
+  }
+
+  drawRegisteredImage(key: string, x: number, yTop: number, w: number, h: number): void {
+    const pdfY = PAGE_H - yTop - h;
+    this.pushOp(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${pdfY.toFixed(2)} cm /${key} Do Q`);
   }
 
   get pageNumber(): number {
@@ -199,11 +266,11 @@ class PdfDocBuilder {
 
   addPage(): void {
     this.pages.push('');
-    this.y = MARGIN_T;
+    this.y = this.marginT;
   }
 
   ensureSpace(heightNeeded: number): void {
-    if (this.y + heightNeeded > PAGE_H - MARGIN_B && this.y > MARGIN_T + 1) {
+    if (this.y + heightNeeded > PAGE_H - this.marginB && this.y > this.marginT + 1) {
       this.addPage();
     }
   }
@@ -312,15 +379,15 @@ class PdfDocBuilder {
         this.y += lineHeight * 0.45;
         continue;
       }
-      const maxW = CONTENT_W - indent;
+      const maxW = this.contentW - indent;
       const lines = this.wrapParagraphWithFirstIndent(trimmed, maxW, firstIndent, fontSize, font);
       for (let i = 0; i < lines.length; i++) {
         this.ensureSpace(lineHeight);
         const line = lines[i];
-        const xLeft = MARGIN_L + indent + (i === 0 ? firstIndent : 0);
+        const xLeft = this.marginL + indent + (i === 0 ? firstIndent : 0);
         const lineMaxW = maxW - (i === 0 ? firstIndent : 0);
         if (align === 'center') {
-          this.drawText(line, MARGIN_L + CONTENT_W / 2, this.y + fontSize, fontSize, font, 'center');
+          this.drawText(line, this.marginL + this.contentW / 2, this.y + fontSize, fontSize, font, 'center');
         } else if (align === 'justify' && i < lines.length - 1 && line.includes(' ')) {
           const words = line.split(' ');
           const textW = words.reduce((acc, w) => acc + estimateWidth(w, fontSize, font), 0);
@@ -366,13 +433,13 @@ class PdfDocBuilder {
 
   writeBullet(text: string, indent = 16, fontSize = 10): void {
     const lineHeight = fontSize * 1.45;
-    const lines = wrapText(text, CONTENT_W - indent - 12, fontSize, 'F1');
+    const lines = wrapText(text, this.contentW - indent - 12, fontSize, 'F1');
     this.ensureSpace(lineHeight);
     this.setFillRgb(0.08, 0.08, 0.09);
-    this.drawCircle(MARGIN_L + indent + 2.5, this.y + fontSize * 0.62, 1.8, 'f');
+    this.drawCircle(this.marginL + indent + 2.5, this.y + fontSize * 0.62, 1.8, 'f');
     for (const line of lines) {
       this.ensureSpace(lineHeight);
-      this.drawText(line, MARGIN_L + indent + 11, this.y + fontSize, fontSize, 'F1', 'left');
+      this.drawText(line, this.marginL + indent + 11, this.y + fontSize, fontSize, 'F1', 'left');
       this.y += lineHeight;
     }
     this.y += 1.5;
@@ -397,6 +464,9 @@ class PdfDocBuilder {
     const padX = opts.padX ?? 4;
     const padY = 4;
     const headerFont: FontKey = 'F2';
+    const rawSum = opts.colWidths.reduce((s, w) => s + w, 0);
+    const widthScale = rawSum > this.contentW + 0.5 ? this.contentW / rawSum : 1;
+    const scaledColWidths = opts.colWidths.map((w) => w * widthScale);
 
     const drawRowCells = (
       cells: string[],
@@ -407,11 +477,11 @@ class PdfDocBuilder {
       rowIdx: number,
       fillRgb?: [number, number, number],
     ) => {
-      let x = MARGIN_L;
+      let x = this.marginL;
       this.setLineWidth(0.45);
       this.setStrokeRgb(0.12, 0.12, 0.14);
-      for (let c = 0; c < opts.colWidths.length; c++) {
-        const w = opts.colWidths[c];
+      for (let c = 0; c < scaledColWidths.length; c++) {
+        const w = scaledColWidths[c];
         const cellText = cells[c] ?? '';
         const customTint =
           !isHeader && opts.tintedColIndex === c && opts.tintFn
@@ -445,8 +515,8 @@ class PdfDocBuilder {
 
     const measureRowH = (cells: string[], font: FontKey): number => {
       let maxLines = 1;
-      for (let c = 0; c < opts.colWidths.length; c++) {
-        const lines = wrapText(cells[c] ?? '', Math.max(8, opts.colWidths[c] - padX * 2), fontSize, font);
+      for (let c = 0; c < scaledColWidths.length; c++) {
+        const lines = wrapText(cells[c] ?? '', Math.max(8, scaledColWidths[c] - padX * 2), fontSize, font);
         if (lines.length > maxLines) maxLines = lines.length;
       }
       return Math.max(fontSize + padY * 2.2, maxLines * lineH + padY * 2);
@@ -462,7 +532,7 @@ class PdfDocBuilder {
       const isLastBold = Boolean(opts.boldLastRow && r === opts.rows.length - 1);
       const font: FontKey = isLastBold ? 'F2' : 'F1';
       const rowH = measureRowH(opts.rows[r], font);
-      if (this.y + rowH > PAGE_H - MARGIN_B && this.y > MARGIN_T + 1) {
+      if (this.y + rowH > PAGE_H - this.marginB && this.y > this.marginT + 1) {
         this.addPage();
         drawRowCells(opts.headers, this.y, headerH, headerFont, true, -1, [0.95, 0.95, 0.96]);
         this.y += headerH;
@@ -625,11 +695,224 @@ class PdfDocBuilder {
     this.y += 18;
   }
 
-  addPageNumbers(skipFirstPage = true): void {
+  drawTaskSuccessChart(
+    tasks: TaskChartDatum[],
+    caption: string,
+    opts?: { semantic?: boolean; onCaptionPage?: (page: number) => void },
+  ): void {
+    if (tasks.length === 0) return;
+    const rowH = 27;
+    const boxH = 34 + tasks.length * rowH + 14;
+    this.ensureSpace(boxH + 28);
+    const topY = this.y;
+    const x0 = this.marginL;
+    const w = this.contentW;
+
+    this.setFillRgb(1, 1, 1);
+    this.setStrokeRgb(0.75, 0.77, 0.8);
+    this.setLineWidth(0.5);
+    this.drawRect(x0, topY, w, boxH, 'B');
+
+    // Legend
+    const semantic = opts?.semantic === true;
+    const cUn: [number, number, number] = semantic ? [0.02, 0.59, 0.41] : [0.1, 0.1, 0.12];
+    const cAs: [number, number, number] = semantic ? [0.96, 0.62, 0.04] : [0.5, 0.5, 0.54];
+    const cFa: [number, number, number] = semantic ? [0.88, 0.11, 0.28] : [0.86, 0.86, 0.89];
+
+    let lx = x0 + 10;
+    const legendItems: { label: string; col: [number, number, number] }[] = [
+      { label: 'Sukses Murni', col: cUn },
+      { label: 'Sukses + Petunjuk', col: cAs },
+      { label: 'Gagal / Drop-off', col: cFa },
+    ];
+    for (const item of legendItems) {
+      this.setFillRgb(item.col[0], item.col[1], item.col[2]);
+      this.drawRect(lx, topY + 10, 7, 7, 'f');
+      this.setFillRgb(0.25, 0.25, 0.28);
+      this.drawText(item.label, lx + 10, topY + 16, 7.2, 'F1', 'left');
+      lx += estimateWidth(item.label, 7.2, 'F1') + 22;
+    }
+
+    let ry = topY + 28;
+    const barW = w - 20;
+    for (const t of tasks) {
+      const total = Math.max(1, t.totalAttempts);
+      const uPct = t.totalAttempts > 0 ? Math.round((t.unassistedSuccess / total) * 100) : 0;
+      const aPct = t.totalAttempts > 0 ? Math.round((t.assistedSuccess / total) * 100) : 0;
+      const fPct = t.totalAttempts > 0 ? Math.max(0, 100 - uPct - aPct) : 0;
+
+      const labelRaw = sanitizePdfText(`Task ${t.orderIndex}: ${t.title}`);
+      const label = labelRaw.length > 44 ? `${labelRaw.slice(0, 41)}...` : labelRaw;
+      const meta = `Murni ${uPct}% | Hint ${aPct}% | Gagal ${fPct}% (${t.unassistedSuccess + t.assistedSuccess}/${t.totalAttempts})`;
+      this.setFillRgb(0.08, 0.08, 0.1);
+      this.drawText(label, x0 + 10, ry + 7, 7.5, 'F2', 'left');
+      this.setFillRgb(0.32, 0.32, 0.36);
+      this.drawText(meta, x0 + w - 10, ry + 7, 7, 'F1', 'right');
+
+      const by = ry + 11;
+      const bh = 8.5;
+      this.setFillRgb(0.95, 0.95, 0.96);
+      this.drawRect(x0 + 10, by, barW, bh, 'f');
+
+      let cx = x0 + 10;
+      const uW = (t.unassistedSuccess / total) * barW;
+      const aW = (t.assistedSuccess / total) * barW;
+      const fW = (t.failedCount / total) * barW;
+      if (uW > 0) {
+        this.setFillRgb(cUn[0], cUn[1], cUn[2]);
+        this.drawRect(cx, by, uW, bh, 'f');
+        cx += uW;
+      }
+      if (aW > 0) {
+        this.setFillRgb(cAs[0], cAs[1], cAs[2]);
+        this.drawRect(cx, by, aW, bh, 'f');
+        cx += aW;
+      }
+      if (fW > 0) {
+        this.setFillRgb(cFa[0], cFa[1], cFa[2]);
+        this.drawRect(cx, by, fW, bh, 'f');
+      }
+      ry += rowH;
+    }
+
+    this.y = topY + boxH + 6;
+    opts?.onCaptionPage?.(this.pageNumber);
+    this.setFillRgb(0.06, 0.06, 0.07);
+    this.drawText(caption, this.marginL + this.contentW / 2, this.y + 6, 9.5, 'F2', 'center');
+    this.y += 18;
+  }
+
+  drawTaskDurationChart(
+    tasks: TaskChartDatum[],
+    caption: string,
+    opts?: { semantic?: boolean; onCaptionPage?: (page: number) => void },
+  ): void {
+    if (tasks.length === 0) return;
+    const rowH = 28;
+    const boxH = 34 + tasks.length * rowH + 14;
+    this.ensureSpace(boxH + 28);
+    const topY = this.y;
+    const x0 = this.marginL;
+    const w = this.contentW;
+    const maxDur = Math.max(1, ...tasks.map((t) => t.avgDurationSec));
+
+    this.setFillRgb(1, 1, 1);
+    this.setStrokeRgb(0.75, 0.77, 0.8);
+    this.setLineWidth(0.5);
+    this.drawRect(x0, topY, w, boxH, 'B');
+
+    const semantic = opts?.semantic === true;
+    const cMean: [number, number, number] = semantic ? [0.0, 0.41, 1.0] : [0.12, 0.12, 0.14];
+    const cGeo: [number, number, number] = semantic ? [0.58, 0.77, 0.99] : [0.58, 0.58, 0.62];
+
+    this.setFillRgb(cMean[0], cMean[1], cMean[2]);
+    this.drawRect(x0 + 10, topY + 10, 7, 7, 'f');
+    this.setFillRgb(0.25, 0.25, 0.28);
+    this.drawText('Rata-rata (Mean)', x0 + 20, topY + 16, 7.2, 'F1', 'left');
+    this.setFillRgb(cGeo[0], cGeo[1], cGeo[2]);
+    this.drawRect(x0 + 110, topY + 10, 7, 7, 'f');
+    this.setFillRgb(0.25, 0.25, 0.28);
+    this.drawText('Geometric Mean', x0 + 120, topY + 16, 7.2, 'F1', 'left');
+
+    let ry = topY + 28;
+    const barW = w - 20;
+    for (const t of tasks) {
+      const geo = t.geometricMeanSec ?? t.medianDurationSec ?? null;
+      const labelRaw = sanitizePdfText(`Task ${t.orderIndex}: ${t.title}`);
+      const label = labelRaw.length > 42 ? `${labelRaw.slice(0, 39)}...` : labelRaw;
+      const meta = `${fmtDec(t.avgDurationSec, 1)} dtk${geo !== null ? ` | Geo ${fmtDec(geo, 1)} dtk` : ''} | SEQ ${t.avgSeqScore !== null ? `${fmtDec(t.avgSeqScore, 1)}/7` : '-'}`;
+      this.setFillRgb(0.08, 0.08, 0.1);
+      this.drawText(label, x0 + 10, ry + 7, 7.5, 'F2', 'left');
+      this.setFillRgb(0.32, 0.32, 0.36);
+      this.drawText(meta, x0 + w - 10, ry + 7, 7, 'F1', 'right');
+
+      this.setFillRgb(0.95, 0.95, 0.96);
+      this.drawRect(x0 + 10, ry + 11, barW, 5.5, 'f');
+      this.setFillRgb(cMean[0], cMean[1], cMean[2]);
+      this.drawRect(x0 + 10, ry + 11, Math.min(barW, (t.avgDurationSec / maxDur) * barW), 5.5, 'f');
+
+      if (geo !== null) {
+        this.setFillRgb(0.95, 0.95, 0.96);
+        this.drawRect(x0 + 10, ry + 18, barW, 4, 'f');
+        this.setFillRgb(cGeo[0], cGeo[1], cGeo[2]);
+        this.drawRect(x0 + 10, ry + 18, Math.min(barW, (geo / maxDur) * barW), 4, 'f');
+      }
+      ry += rowH;
+    }
+
+    this.y = topY + boxH + 6;
+    opts?.onCaptionPage?.(this.pageNumber);
+    this.setFillRgb(0.06, 0.06, 0.07);
+    this.drawText(caption, this.marginL + this.contentW / 2, this.y + 6, 9.5, 'F2', 'center');
+    this.y += 18;
+  }
+
+  drawSusDiagnosticsChart(
+    diagnostics: SusItemDiagnostic[],
+    caption: string,
+    opts?: { semantic?: boolean; onCaptionPage?: (page: number) => void },
+  ): void {
+    if (diagnostics.length === 0) return;
+    const rowH = 15.5;
+    const boxH = 26 + diagnostics.length * rowH + 10;
+    this.ensureSpace(boxH + 28);
+    const topY = this.y;
+    const x0 = this.marginL;
+    const w = this.contentW;
+
+    this.setFillRgb(1, 1, 1);
+    this.setStrokeRgb(0.75, 0.77, 0.8);
+    this.setLineWidth(0.5);
+    this.drawRect(x0, topY, w, boxH, 'B');
+
+    this.setFillRgb(0.32, 0.32, 0.36);
+    this.drawText('Skala 0,0 - 4,0 (garis putus-putus = ambang 3,0)', x0 + 10, topY + 14, 7.2, 'F1', 'left');
+
+    const barX = x0 + 48;
+    const barW = w - 92;
+    const threshX = barX + barW * 0.75;
+    let ry = topY + 24;
+    const semantic = opts?.semantic === true;
+
+    for (const d of diagnostics) {
+      this.setFillRgb(0.1, 0.1, 0.12);
+      this.drawText(`${d.code}${d.polarity === 'positive' ? '+' : '-'}`, x0 + 10, ry + 8, 7.3, 'F2', 'left');
+      this.setFillRgb(0.95, 0.95, 0.96);
+      this.drawRect(barX, ry, barW, 9.5, 'f');
+
+      if (semantic) {
+        if (d.isWeakest) this.setFillRgb(0.88, 0.11, 0.28);
+        else if (d.avgConverted >= 3.0) this.setFillRgb(0.02, 0.59, 0.41);
+        else this.setFillRgb(0.96, 0.62, 0.04);
+      } else {
+        if (d.isWeakest) this.setFillRgb(0.55, 0.55, 0.6);
+        else this.setFillRgb(0.12, 0.12, 0.15);
+      }
+      this.drawRect(barX, ry, Math.max(0, Math.min(barW, (d.avgConverted / 4) * barW)), 9.5, 'f');
+
+      this.setStrokeRgb(0.25, 0.25, 0.28);
+      this.setLineWidth(0.6);
+      this.drawLine(threshX, ry - 1, threshX, ry + 10.5, '2 2');
+
+      this.setFillRgb(0.1, 0.1, 0.12);
+      this.drawText(fmtDec(d.avgConverted, 2), x0 + w - 10, ry + 8, 7.3, 'F2', 'right');
+      ry += rowH;
+    }
+
+    this.y = topY + boxH + 6;
+    opts?.onCaptionPage?.(this.pageNumber);
+    this.setFillRgb(0.06, 0.06, 0.07);
+    this.drawText(caption, this.marginL + this.contentW / 2, this.y + 6, 9.5, 'F2', 'center');
+    this.y += 18;
+  }
+
+  addPageNumbers(skipFirstPage = true, bodyStartPage?: number): void {
     for (let i = 0; i < this.pages.length; i++) {
       const num = i + 1;
       if (skipFirstPage && num === 1) continue;
-      this.pages[i] += `0.200 0.200 0.220 rg\nBT /F1 9.50 Tf ${(PAGE_W / 2 - estimateWidth(String(num), 9.5, 'F1') / 2).toFixed(2)} 30.00 Td (${num}) Tj ET\n`;
+      const label = formatPhysicalPageLabel(num, bodyStartPage);
+      const centerX = this.marginL + this.contentW / 2;
+      this.pages[i] += `0.200 0.200 0.220 rg\nBT /F1 9.50 Tf ${(centerX - estimateWidth(label, 9.5, 'F1') / 2).toFixed(2)} 30.00 Td (${label}) Tj ET\n`;
     }
   }
 
@@ -668,16 +951,24 @@ class PdfDocBuilder {
     const f4 = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Times-BoldItalic /Encoding /WinAnsiEncoding >>');
     const f5 = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
 
-    let imageObjId: number | null = null;
+    const xObjectEntries: string[] = [];
     if (this.logo) {
-      imageObjId = addStreamObj(
+      const imageObjId = addStreamObj(
         `/Type /XObject /Subtype /Image /Width ${this.logo.width} /Height ${this.logo.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`,
         this.logo.bytes,
       );
+      xObjectEntries.push(`/Im1 ${imageObjId} 0 R`);
+    }
+    for (const extra of this.extraImages) {
+      const exId = addStreamObj(
+        `/Type /XObject /Subtype /Image /Width ${extra.asset.width} /Height ${extra.asset.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`,
+        extra.asset.bytes,
+      );
+      xObjectEntries.push(`/${extra.key} ${exId} 0 R`);
     }
 
     const resources = `<< /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R /F3 ${f3} 0 R /F4 ${f4} 0 R /F5 ${f5} 0 R >>${
-      imageObjId ? ` /XObject << /Im1 ${imageObjId} 0 R >>` : ''
+      xObjectEntries.length > 0 ? ` /XObject << ${xObjectEntries.join(' ')} >>` : ''
     } >>`;
 
     const pageIds: number[] = [];
@@ -756,9 +1047,10 @@ function drawDotLeaderList(
   doc: PdfDocBuilder,
   heading: string,
   entries: { label: string; level?: 0 | 1 | 2 | 3; page: number; bold?: boolean }[],
+  bodyStartPage?: number,
 ): void {
   doc.setFillRgb(0.05, 0.05, 0.06);
-  doc.drawText(heading, PAGE_W / 2, doc.y + 12, 12, 'F2', 'center');
+  doc.drawText(heading, doc.marginL + doc.contentW / 2, doc.y + 12, 12, 'F2', 'center');
   doc.y += 28;
 
   for (const item of entries) {
@@ -768,10 +1060,10 @@ function drawDotLeaderList(
     const lineH = 18.5;
     doc.ensureSpace(lineH);
 
-    const xLeft = MARGIN_L + lvl * 14;
-    const pageStr = String(item.page || 0);
+    const xLeft = doc.marginL + lvl * 14;
+    const pageStr = formatPhysicalPageLabel(item.page || 0, bodyStartPage);
     const pageW = estimateWidth(pageStr, fontSize, font);
-    const maxLabelW = CONTENT_W - lvl * 14 - pageW - 20;
+    const maxLabelW = doc.contentW - lvl * 14 - pageW - 20;
 
     let label = sanitizePdfText(item.label);
     if (estimateWidth(label, fontSize, font) > maxLabelW) {
@@ -785,13 +1077,13 @@ function drawDotLeaderList(
     doc.drawText(label, xLeft, doc.y + fontSize, fontSize, font, 'left');
     const labelW = estimateWidth(label, fontSize, font);
     const dotsStart = xLeft + labelW + 4;
-    const dotsEnd = MARGIN_L + CONTENT_W - pageW - 4;
+    const dotsEnd = doc.marginL + doc.contentW - pageW - 4;
     if (dotsEnd > dotsStart + 4) {
       doc.setStrokeRgb(0.28, 0.28, 0.3);
       doc.setLineWidth(0.5);
       doc.drawLine(dotsStart, doc.y + fontSize - 0.5, dotsEnd, doc.y + fontSize - 0.5, '0.8 2.2');
     }
-    doc.drawText(pageStr, MARGIN_L + CONTENT_W, doc.y + fontSize, fontSize, font, 'right');
+    doc.drawText(pageStr, doc.marginL + doc.contentW, doc.y + fontSize, fontSize, font, 'right');
     doc.y += lineH;
   }
 }
@@ -854,6 +1146,43 @@ function getDerivedScenarios(data: PrintReportData, meta: AcademicReportMeta): T
   }));
 }
 
+function buildTaskChartDataForPdf(
+  data: PrintReportData,
+  digest: ReturnType<typeof buildExecutiveDigest>,
+): TaskChartDatum[] {
+  return data.tasks.map((t, idx) => {
+    const stat = digest.taskStats[idx];
+    const unassisted = t.quantitative.filter((q) => q.status === 'success' && !q.usedHint).length;
+    const assisted = t.quantitative.filter((q) => q.status === 'success' && q.usedHint).length;
+    const failed = Math.max(0, t.quantitative.length - unassisted - assisted);
+    return {
+      orderIndex: t.orderIndex,
+      title: t.title,
+      totalAttempts: t.quantitative.length,
+      unassistedSuccess: unassisted,
+      assistedSuccess: assisted,
+      failedCount: failed,
+      avgDurationSec: t.summary.avgDurationSec,
+      medianDurationSec: stat?.durationStats.median,
+      geometricMeanSec: stat?.durationStats.geometricMean ?? null,
+      avgSeqScore: stat?.avgSeq ?? null,
+    };
+  });
+}
+
+async function prepareHeatmapPdfAssets(
+  visuals: ReportTaskVisual[],
+): Promise<{ visual: ReportTaskVisual; asset: PdfImageAsset }[]> {
+  const out: { visual: ReportTaskVisual; asset: PdfImageAsset }[] = [];
+  for (const v of visuals.slice(0, 6)) {
+    const rendered = await renderHeatmapVisualPng(v);
+    if (!rendered) continue;
+    const jpeg = await prepareLogoAsset(rendered.dataUrl);
+    if (jpeg) out.push({ visual: v, asset: jpeg });
+  }
+  return out;
+}
+
 function renderDocument(
   data: PrintReportData,
   analytics: PrintAnalyticsData['analytics'] | undefined,
@@ -861,8 +1190,9 @@ function renderDocument(
   sections: AcademicPdfSections,
   logo: PdfImageAsset | null,
   prevSnapshot: LayoutSnapshot | null,
+  heatmapAssets: { visual: ReportTaskVisual; asset: PdfImageAsset }[] = [],
 ): { doc: PdfDocBuilder; snapshot: LayoutSnapshot } {
-  const doc = new PdfDocBuilder(logo);
+  const doc = new PdfDocBuilder(logo, meta.marginPreset ?? 'standard');
   const toc: TocEntry[] = [];
   const tables: TableEntry[] = [];
   const figures: TableEntry[] = [];
@@ -977,8 +1307,9 @@ function renderDocument(
   }
 
   // ==========================================================
-  // PAGE 2+: DAFTAR ISI
+  // PAGE 2+: DAFTAR ISI (Roman numerals i, ii, iii...)
   // ==========================================================
+  const prevBodyStart = prevSnapshot?.bodyStartPage;
   doc.addPage();
   const tocStartPage = doc.pageNumber;
   const tocPlaceholder = prevSnapshot?.toc ?? [];
@@ -992,6 +1323,7 @@ function renderDocument(
           { label: 'DAFTAR TABEL', level: 0, page: 3, bold: true },
           { label: 'DAFTAR GAMBAR', level: 0, page: 4, bold: true },
         ],
+    prevBodyStart,
   );
   const tocPages = doc.pageNumber - tocStartPage + 1;
   toc.push({ label: 'DAFTAR ISI', level: 0, page: tocStartPage, bold: true });
@@ -1005,6 +1337,7 @@ function renderDocument(
     doc,
     'DAFTAR TABEL',
     (prevSnapshot?.tables ?? []).map((t) => ({ label: t.caption, page: t.page, bold: true })),
+    prevBodyStart,
   );
   const lotPages = doc.pageNumber - lotStartPage + 1;
   toc.push({ label: 'DAFTAR TABEL', level: 0, page: lotStartPage, bold: true });
@@ -1018,14 +1351,16 @@ function renderDocument(
     doc,
     'DAFTAR GAMBAR',
     (prevSnapshot?.figures ?? []).map((f) => ({ label: f.caption, page: f.page, bold: true })),
+    prevBodyStart,
   );
   const lofPages = doc.pageNumber - lofStartPage + 1;
   toc.push({ label: 'DAFTAR GAMBAR', level: 0, page: lofStartPage, bold: true });
 
   // ==========================================================
-  // BODY: LATAR BELAKANG & PENDAHULUAN
+  // BODY: LATAR BELAKANG & PENDAHULUAN (Arabic numerals 1, 2, 3...)
   // ==========================================================
   doc.addPage();
+  const bodyStartPage = doc.pageNumber;
   if (sections.narrative) {
     toc.push({ label: 'LATAR BELAKANG', level: 0, page: doc.pageNumber, bold: true });
     doc.setFillRgb(0.05, 0.05, 0.06);
@@ -1614,6 +1949,154 @@ function renderDocument(
     }
   }
 
+  // Advanced Statistics, Vector Charts & Reliability (ISO 25062 + Sauro-Lewis + Cronbach Alpha)
+  if (meta.includeStatistics !== false) {
+    const susConverted = data.sus.calculationTable.map((c) => c.convertedScores);
+    const susAdv = computeSusAdvancedStats(
+      susConverted,
+      data.sus.calculationTable.map((c) => c.totalScore),
+    );
+    const compCI = computeAdjustedWaldCI(metrics.totalSuccesses, metrics.totalOpportunities);
+    const digest = buildExecutiveDigest({
+      studyTitle: data.study.title,
+      participantCount: data.profiles.length,
+      metrics,
+      tasks: data.tasks,
+      susConvertedRows: susConverted,
+      avgSusScore: data.sus.avgSusScore,
+      issues,
+    });
+    const taskChartData = buildTaskChartDataForPdf(data, digest);
+
+    doc.ensureSpace(120);
+    const statHeading = 'D. Analisis Statistik Lanjutan & Reliabilitas (ISO 25062)';
+    toc.push({ label: statHeading, level: 1, page: doc.pageNumber });
+    doc.setFillRgb(0.05, 0.05, 0.06);
+    doc.drawText(statHeading, doc.marginL, doc.y + 10.5, 11, 'F2', 'left');
+    doc.y += 18;
+
+    if (taskChartData.length > 0) {
+      const figSuccessCap = nextFigureCaption('Grafik Perbandingan Tingkat Keberhasilan per Task');
+      doc.drawTaskSuccessChart(taskChartData, figSuccessCap, {
+        semantic: false,
+        onCaptionPage: (p) => figures.push({ caption: figSuccessCap, page: p }),
+      });
+
+      const figDurCap = nextFigureCaption('Grafik Perbandingan Waktu Penyelesaian & Skor SEQ per Task');
+      doc.drawTaskDurationChart(taskChartData, figDurCap, {
+        semantic: false,
+        onCaptionPage: (p) => figures.push({ caption: figDurCap, page: p }),
+      });
+    }
+
+    if (sections.sus && sections.susDiagnostics && susConverted.length > 0) {
+      const diag = computeSusItemDiagnostics(susConverted);
+      const figDiagCap = nextFigureCaption('Profil Kontribusi Rata-rata per Butir SUS (Q1-Q10)');
+      doc.drawSusDiagnosticsChart(diag, figDiagCap, {
+        semantic: false,
+        onCaptionPage: (p) => figures.push({ caption: figDiagCap, page: p }),
+      });
+    }
+
+    const statTblCap = nextTableCaption(
+      'Ringkasan Statistik Deskriptif, Interval Kepercayaan 95% & Uji Reliabilitas',
+    );
+    doc.drawTable({
+      headers: ['Indikator Statistik', 'Hasil', 'Standar / Interpretasi'],
+      rows: [
+        [
+          'Completion Rate (Adjusted-Wald 95% CI)',
+          `${fmtDec(compCI.ratePct, 1)}%`,
+          `95% CI: ${fmtDec(compCI.lowPct, 1)}% - ${fmtDec(compCI.highPct, 1)}% (${compCI.successes}/${compCI.trials})`,
+        ],
+        [
+          'SUS Mean +- SD (Student-t 95% CI)',
+          susAdv.descriptive.n > 0
+            ? `${fmtDec(susAdv.descriptive.mean, 1)} +- ${fmtDec(susAdv.descriptive.sd, 1)}`
+            : '-',
+          susAdv.ci95ClampedLow !== null && susAdv.ci95ClampedHigh !== null
+            ? `Median ${fmtDec(susAdv.descriptive.median, 1)} | 95% CI: ${fmtDec(susAdv.ci95ClampedLow, 1)} - ${fmtDec(susAdv.ci95ClampedHigh, 1)}`
+            : 'Minimal 2 responden untuk SD & CI',
+        ],
+        [
+          'Sauro-Lewis CGS & Benchmark Global (68)',
+          susAdv.cgs ? `Grade ${susAdv.cgs.grade} (~Persentil ${susAdv.cgs.approxPercentile}%)` : '-',
+          susAdv.benchmark68Delta !== null
+            ? `${susAdv.benchmark68Delta >= 0 ? '+' : ''}${fmtDec(susAdv.benchmark68Delta, 1)} poin terhadap benchmark global 68`
+            : '-',
+        ],
+        [
+          'Sub-Skala SUS (Lewis & Sauro, 2009)',
+          susAdv.usabilitySubscale !== null && susAdv.learnabilitySubscale !== null
+            ? `Usability ${fmtDec(susAdv.usabilitySubscale, 1)} | Learnability ${fmtDec(susAdv.learnabilitySubscale, 1)}`
+            : '-',
+          '8 butir Usability (Q1-Q3, Q5-Q9) vs 2 butir Learnability (Q4, Q10)',
+        ],
+        [
+          "Reliabilitas SUS (Cronbach's Alpha)",
+          susAdv.cronbachAlpha.alpha !== null ? fmtDec(susAdv.cronbachAlpha.alpha, 3) : '-',
+          `${susAdv.cronbachAlpha.interpretation}. ${susAdv.cronbachAlpha.note}`,
+        ],
+      ],
+      colWidths: [148, 102, 233.28],
+      colAligns: ['left', 'center', 'left'],
+      fontSize: 7.8,
+      caption: statTblCap,
+      onCaptionPage: (p) => tables.push({ caption: statTblCap, page: p }),
+    });
+
+    if (digest.taskStats.length > 0) {
+      const distCap = nextTableCaption('Sebaran Waktu Penyelesaian (Mean, Median, Geo. Mean, SD) & 95% CI per Task');
+      doc.drawTable({
+        headers: ['Task', 'Success (95% CI)', 'Mean', 'Median', 'Geo. Mean', 'SD', 'SEQ'],
+        rows: digest.taskStats.map((ts) => [
+          `Task ${ts.orderIndex}: ${ts.title}`,
+          `${fmtDec(ts.successCI.ratePct, 1)}% (${fmtDec(ts.successCI.lowPct, 0)}-${fmtDec(ts.successCI.highPct, 0)}%)`,
+          ts.durationStats.n > 0 ? `${fmtDec(ts.durationStats.mean, 1)} dtk` : '-',
+          ts.durationStats.n > 0 ? `${fmtDec(ts.durationStats.median, 1)} dtk` : '-',
+          ts.durationStats.geometricMean !== null ? `${fmtDec(ts.durationStats.geometricMean, 1)} dtk` : '-',
+          ts.durationStats.n >= 2 ? `${fmtDec(ts.durationStats.sd, 1)}` : '-',
+          ts.avgSeq !== null ? `${fmtDec(ts.avgSeq, 1)}/7` : '-',
+        ]),
+        colWidths: [145, 92, 54, 54, 58, 40, 40.28],
+        colAligns: ['left', 'center', 'right', 'right', 'right', 'right', 'center'],
+        fontSize: 7.4,
+        caption: distCap,
+        onCaptionPage: (p) => tables.push({ caption: distCap, page: p }),
+      });
+    }
+  }
+
+  // Optional Heatmap Visual Evidence
+  if (meta.includeHeatmapThumbnails !== false && heatmapAssets.length > 0) {
+    doc.ensureSpace(180);
+    const hmHeading = 'E. Bukti Visual Heatmap & Pola Klik';
+    toc.push({ label: hmHeading, level: 1, page: doc.pageNumber });
+    doc.setFillRgb(0.05, 0.05, 0.06);
+    doc.drawText(hmHeading, doc.marginL, doc.y + 10.5, 11, 'F2', 'left');
+    doc.y += 18;
+
+    for (const hm of heatmapAssets) {
+      const imKey = doc.registerImage(hm.asset);
+      const maxW = doc.contentW;
+      const maxH = 260;
+      const ratio = Math.min(maxW / Math.max(1, hm.asset.width), maxH / Math.max(1, hm.asset.height));
+      const dw = hm.asset.width * ratio;
+      const dh = hm.asset.height * ratio;
+      doc.ensureSpace(dh + 32);
+      const ix = doc.marginL + (doc.contentW - dw) / 2;
+      doc.drawRegisteredImage(imKey, ix, doc.y, dw, dh);
+      doc.y += dh + 6;
+      const hmCap = nextFigureCaption(
+        `Heatmap Task ${hm.visual.orderIndex} - ${hm.visual.surfaceLabel} (${hm.visual.totalClicks} klik)`,
+      );
+      figures.push({ caption: hmCap, page: doc.pageNumber });
+      doc.setFillRgb(0.06, 0.06, 0.07);
+      doc.drawText(hmCap, doc.marginL + doc.contentW / 2, doc.y + 6, 8.8, 'F2', 'center');
+      doc.y += 20;
+    }
+  }
+
   // Final Summary Table: Hasil Perhitungan Metrik
   const metricCaption = nextTableCaption('Hasil Perhitungan Metrik');
   doc.drawTable({
@@ -1640,7 +2123,7 @@ function renderDocument(
     doc.y += 10;
     toc.push({ label: 'PENUTUP', level: 0, page: doc.pageNumber, bold: true });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('PENUTUP', PAGE_W / 2, doc.y + 11, 11.5, 'F2', 'center');
+    doc.drawText('PENUTUP', doc.marginL + doc.contentW / 2, doc.y + 11, 11.5, 'F2', 'center');
     doc.y += 22;
     doc.writeParagraph(meta.conclusionText.trim() || defaults.conclusion, {
       fontSize: 10.5,
@@ -1651,11 +2134,34 @@ function renderDocument(
     });
   }
 
-  doc.addPageNumbers(true);
+  // DAFTAR PUSTAKA (APA 7th)
+  if (meta.includeReferences !== false) {
+    const refs = selectApaReferences({
+      includeSus: sections.sus,
+      includeIssues: sections.issues,
+    });
+    doc.addPage();
+    toc.push({ label: 'DAFTAR PUSTAKA', level: 0, page: doc.pageNumber, bold: true });
+    doc.setFillRgb(0.05, 0.05, 0.06);
+    doc.drawText('DAFTAR PUSTAKA', doc.marginL + doc.contentW / 2, doc.y + 11, 11.5, 'F2', 'center');
+    doc.y += 24;
+    for (const ref of refs) {
+      doc.writeParagraph(ref.citation, {
+        fontSize: 9.6,
+        lineHeight: 14.8,
+        indent: 18,
+        firstLineIndent: -18,
+        align: 'left',
+        spaceAfter: 7,
+      });
+    }
+  }
+
+  doc.addPageNumbers(true, bodyStartPage);
 
   return {
     doc,
-    snapshot: { toc, tables, figures, tocPages, lotPages, lofPages },
+    snapshot: { toc, tables, figures, tocPages, lotPages, lofPages, bodyStartPage },
   };
 }
 
@@ -1664,13 +2170,19 @@ export async function generateAcademicReportPdf(input: {
   analytics?: PrintAnalyticsData['analytics'];
   meta: AcademicReportMeta;
   sections: AcademicPdfSections;
+  visuals?: ReportTaskVisual[];
 }): Promise<Blob> {
-  const logo = await prepareLogoAsset(input.meta.logoDataUrl);
+  const [logo, heatmapAssets] = await Promise.all([
+    prepareLogoAsset(input.meta.logoDataUrl),
+    input.meta.includeHeatmapThumbnails !== false && input.visuals?.length
+      ? prepareHeatmapPdfAssets(input.visuals)
+      : Promise.resolve([]),
+  ]);
 
   let snapshot: LayoutSnapshot | null = null;
   let finalDoc: PdfDocBuilder | null = null;
 
-  // Up to 3 passes so TOC/LOT/LOF page counts and dot-leader page numbers converge 100% accurately.
+  // Up to 3 passes so TOC/LOT/LOF page counts and Roman/Arabic dot-leader page numbers converge 100% accurately.
   for (let pass = 0; pass < 3; pass++) {
     const result = renderDocument(
       input.data,
@@ -1679,6 +2191,7 @@ export async function generateAcademicReportPdf(input: {
       input.sections,
       logo,
       snapshot,
+      heatmapAssets,
     );
     const same =
       snapshot !== null &&
@@ -1692,6 +2205,220 @@ export async function generateAcademicReportPdf(input: {
   return new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
     type: 'application/pdf',
   });
+}
+
+export async function generateExecutiveOrSummaryPdf(input: {
+  format: 'executive' | 'summary';
+  data: PrintReportData;
+  analytics?: PrintAnalyticsData['analytics'];
+  meta: AcademicReportMeta;
+  sections: AcademicPdfSections;
+  visuals?: ReportTaskVisual[];
+}): Promise<Blob> {
+  const { format, data, analytics, meta, sections, visuals = [] } = input;
+  const [logo, heatmapAssets] = await Promise.all([
+    prepareLogoAsset(meta.logoDataUrl),
+    meta.includeHeatmapThumbnails !== false && visuals.length > 0
+      ? prepareHeatmapPdfAssets(visuals)
+      : Promise.resolve([]),
+  ]);
+
+  const doc = new PdfDocBuilder(logo, 'standard');
+  const metrics = getDerivedMetrics(data, analytics);
+  const susConverted = data.sus.calculationTable.map((c) => c.convertedScores);
+  const susAdv = computeSusAdvancedStats(
+    susConverted,
+    data.sus.calculationTable.map((c) => c.totalScore),
+  );
+  const digest = buildExecutiveDigest({
+    studyTitle: data.study.title,
+    participantCount: data.profiles.length,
+    metrics,
+    tasks: data.tasks,
+    susConvertedRows: susConverted,
+    avgSusScore: data.sus.avgSusScore,
+    issues: data.issues ?? [],
+  });
+  const taskChartData = buildTaskChartDataForPdf(data, digest);
+
+  // Header Banner
+  doc.setFillRgb(0.0, 0.41, 1.0);
+  doc.drawRect(doc.marginL, doc.y, doc.contentW, 4, 'f');
+  doc.y += 14;
+  doc.setFillRgb(0.35, 0.4, 0.48);
+  doc.drawText(
+    format === 'executive' ? 'UTEST - LAPORAN EKSEKUTIF USABILITY' : 'UTEST - LAPORAN RINGKAS USABILITY',
+    doc.marginL,
+    doc.y + 7,
+    8,
+    'F5',
+    'left',
+  );
+  doc.drawText(meta.reportDate, doc.marginL + doc.contentW, doc.y + 7, 8, 'F1', 'right');
+  doc.y += 14;
+  doc.setFillRgb(0.06, 0.09, 0.15);
+  doc.writeParagraph(data.study.title, { fontSize: 16, font: 'F2', lineHeight: 20, spaceAfter: 4 });
+  doc.writeParagraph(
+    `${data.profiles.length} Responden | ${metrics.taskCount} Task | Verdict: ${digest.verdict.badge}`,
+    { fontSize: 9.5, font: 'F3', color: [0.32, 0.36, 0.44], spaceAfter: 10 },
+  );
+
+  // Verdict box
+  doc.ensureSpace(64);
+  const vBoxY = doc.y;
+  doc.setFillRgb(0.95, 0.97, 1.0);
+  doc.setStrokeRgb(0.0, 0.41, 1.0);
+  doc.setLineWidth(1.2);
+  doc.drawRect(doc.marginL, vBoxY, doc.contentW, 56, 'B');
+  doc.y = vBoxY + 10;
+  doc.writeParagraph(digest.verdict.headline, {
+    fontSize: 10.5,
+    font: 'F2',
+    indent: 10,
+    spaceAfter: 3,
+    color: [0.06, 0.09, 0.15],
+  });
+  doc.writeParagraph(digest.verdict.summary, {
+    fontSize: 8.8,
+    lineHeight: 12.5,
+    indent: 10,
+    spaceAfter: 6,
+    color: [0.22, 0.27, 0.34],
+  });
+  doc.y = Math.max(doc.y, vBoxY + 66);
+
+  // 4-metric KPI table
+  doc.drawTable({
+    headers: ['Learnability (95% CI)', 'Efficiency', 'Error Rate', 'Satisfaction (SUS)'],
+    rows: [
+      [
+        `${fmtDec(metrics.learnabilityPct, 1)}%\n(${fmtDec(digest.completionCI.lowPct, 0)}-${fmtDec(digest.completionCI.highPct, 0)}%)`,
+        `${fmtDec(metrics.efficiencyAvgSec, 1)} dtk\n(${metrics.attemptedTaskCount} task)`,
+        `${fmtDec(metrics.errorRatePct, 1)}%\n(${metrics.totalWrongClicks} salah klik)`,
+        data.sus.avgSusScore !== null
+          ? `${fmtDec(data.sus.avgSusScore, 1)}\n(${susAdv.cgs ? `CGS ${susAdv.cgs.grade}` : '-'})`
+          : '-',
+      ],
+    ],
+    colWidths: [120.82, 120.82, 120.82, 120.82],
+    colAligns: ['center', 'center', 'center', 'center'],
+    fontSize: 8.8,
+  });
+
+  if (digest.topFindings.length > 0) {
+    doc.setFillRgb(0.06, 0.09, 0.15);
+    doc.drawText('TEMUAN TERATAS', doc.marginL, doc.y + 10, 10, 'F2', 'left');
+    doc.y += 16;
+    for (const f of digest.topFindings) {
+      doc.writeBullet(f, 8, 9.2);
+    }
+    doc.y += 6;
+  }
+
+  if (taskChartData.length > 0) {
+    doc.drawTaskSuccessChart(taskChartData, 'Grafik Keberhasilan per Task', { semantic: true });
+    doc.drawTaskDurationChart(taskChartData, 'Grafik Waktu Penyelesaian & Skor SEQ per Task', {
+      semantic: true,
+    });
+  }
+
+  if (digest.actionMatrix.length > 0) {
+    doc.ensureSpace(80);
+    doc.setFillRgb(0.06, 0.09, 0.15);
+    doc.drawText('MATRIKS PRIORITAS PERBAIKAN', doc.marginL, doc.y + 10, 10, 'F2', 'left');
+    doc.y += 16;
+    doc.drawTable({
+      headers: ['Prioritas', 'Temuan & Rekomendasi', 'Task', 'Area / PIC'],
+      rows: digest.actionMatrix.map((a) => [
+        a.severityLabel,
+        `${a.title}\n${a.detail}`,
+        a.taskRef,
+        a.suggestedOwner,
+      ]),
+      colWidths: [78, 250.28, 56, 99],
+      colAligns: ['center', 'left', 'center', 'center'],
+      fontSize: 8,
+    });
+  }
+
+  if (sections.sus && data.sus.avgSusScore !== null) {
+    doc.drawSusRuler(data.sus.avgSusScore, 'Skala Interpretasi SUS (Bangor et al.)');
+    if (sections.susDiagnostics && susConverted.length > 0) {
+      const diag = computeSusItemDiagnostics(susConverted);
+      doc.drawSusDiagnosticsChart(diag, 'Diagnostik Kontribusi per Butir SUS (Q1-Q10)', {
+        semantic: true,
+      });
+    }
+  }
+
+  if (digest.quotes.length > 0) {
+    doc.ensureSpace(70);
+    doc.setFillRgb(0.06, 0.09, 0.15);
+    doc.drawText('KUTIPAN RESPONDEN TERPILIH', doc.marginL, doc.y + 10, 10, 'F2', 'left');
+    doc.y += 16;
+    for (const q of digest.quotes) {
+      doc.writeBullet(
+        `"${q.text}" - ${q.participantCode} (${q.taskLabel}${q.seqScore !== null ? `, SEQ ${q.seqScore}/7` : ''})`,
+        8,
+        8.8,
+      );
+    }
+    doc.y += 6;
+  }
+
+  if (heatmapAssets.length > 0) {
+    doc.ensureSpace(180);
+    doc.setFillRgb(0.06, 0.09, 0.15);
+    doc.drawText('BUKTI VISUAL HEATMAP', doc.marginL, doc.y + 10, 10, 'F2', 'left');
+    doc.y += 18;
+    for (const hm of heatmapAssets) {
+      const imKey = doc.registerImage(hm.asset);
+      const ratio = Math.min(doc.contentW / Math.max(1, hm.asset.width), 240 / Math.max(1, hm.asset.height));
+      const dw = hm.asset.width * ratio;
+      const dh = hm.asset.height * ratio;
+      doc.ensureSpace(dh + 28);
+      doc.drawRegisteredImage(imKey, doc.marginL + (doc.contentW - dw) / 2, doc.y, dw, dh);
+      doc.y += dh + 6;
+      doc.setFillRgb(0.25, 0.25, 0.28);
+      doc.drawText(
+        `Task ${hm.visual.orderIndex}: ${hm.visual.surfaceLabel} (${hm.visual.totalClicks} klik, ${hm.visual.issueClicks} bermasalah)`,
+        doc.marginL + doc.contentW / 2,
+        doc.y + 6,
+        8.2,
+        'F2',
+        'center',
+      );
+      doc.y += 18;
+    }
+  }
+
+  if (format === 'summary' && sections.narrative && data.narrativeSummary) {
+    doc.ensureSpace(70);
+    doc.setFillRgb(0.06, 0.09, 0.15);
+    doc.drawText('RINGKASAN NARASI', doc.marginL, doc.y + 10, 10, 'F2', 'left');
+    doc.y += 16;
+    doc.writeParagraph(data.narrativeSummary, { fontSize: 9.5, lineHeight: 14.5, align: 'justify' });
+  }
+
+  doc.addPageNumbers(false);
+  const bytes = doc.buildBytes();
+  return new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
+    type: 'application/pdf',
+  });
+}
+
+export async function generateStudyReportPdf(input: {
+  format: ReportFormatMode;
+  data: PrintReportData;
+  analytics?: PrintAnalyticsData['analytics'];
+  meta: AcademicReportMeta;
+  sections: AcademicPdfSections;
+  visuals?: ReportTaskVisual[];
+}): Promise<Blob> {
+  if (input.format === 'academic') {
+    return generateAcademicReportPdf(input);
+  }
+  return generateExecutiveOrSummaryPdf({ ...input, format: input.format });
 }
 
 export function triggerPdfDownload(blob: Blob, filename: string): void {

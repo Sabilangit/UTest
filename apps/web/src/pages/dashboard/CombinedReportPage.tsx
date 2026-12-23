@@ -27,6 +27,7 @@ import {
   type TaskAlignmentMode,
 } from '@utest/shared';
 import { apiFetch, type AuthUser, type StudyListItem } from '../../api/client.js';
+import { BeforeAfterComparisonPreview } from '../../components/BeforeAfterComparisonPreview.js';
 import { CombinedAcademicReportPreview } from '../../components/CombinedAcademicReportPreview.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
 import { useToast } from '../../components/ToastProvider.js';
@@ -92,6 +93,11 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
   const [sourcesOpen, setSourcesOpen] = useState(true);
   const [metaOpen, setMetaOpen] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [viewMode, setViewMode] = useState<'merged' | 'compare'>(
+    searchParams.get('mode') === 'compare' ? 'compare' : 'merged',
+  );
+  const [baselineId, setBaselineId] = useState('');
+  const [followupId, setFollowupId] = useState('');
 
   const [sections, setSections] = useState<AcademicPdfSections>({
     narrative: true,
@@ -291,6 +297,38 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
               <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-mz-accent-soft text-mz-accent tabular-nums shrink-0">
                 {selectedIds.length} studi
               </span>
+            )}
+            {selectedIds.length >= 2 && (
+              <div
+                role="group"
+                aria-label="Mode laporan multi-studi"
+                className="inline-flex rounded-lg border border-mz-border bg-mz-tile p-0.5 text-xs"
+              >
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'merged'}
+                  onClick={() => setViewMode('merged')}
+                  className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                    viewMode === 'merged'
+                      ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
+                      : 'text-mz-muted hover:text-mz-ink'
+                  }`}
+                >
+                  Gabungan
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'compare'}
+                  onClick={() => setViewMode('compare')}
+                  className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                    viewMode === 'compare'
+                      ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
+                      : 'text-mz-muted hover:text-mz-ink'
+                  }`}
+                >
+                  Before vs After
+                </button>
+              </div>
             )}
           </div>
 
@@ -677,6 +715,20 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
             title="Gagal memuat laporan gabungan"
             message="Periksa koneksi atau pastikan seluruh studi masih tersedia."
             onRetry={() => void reportsQuery.refetch()}
+          />
+        ) : viewMode === 'compare' && (reportsQuery.data?.bundles.length ?? 0) >= 2 ? (
+          <BeforeAfterComparisonPreview
+            bundles={reportsQuery.data!.bundles}
+            baselineId={baselineId || reportsQuery.data!.bundles[0].study.id}
+            followupId={followupId || reportsQuery.data!.bundles[1].study.id}
+            onSelectBaseline={setBaselineId}
+            onSelectFollowup={setFollowupId}
+            onSwap={() => {
+              const curBase = baselineId || reportsQuery.data!.bundles[0].study.id;
+              const curFollow = followupId || reportsQuery.data!.bundles[1].study.id;
+              setBaselineId(curFollow);
+              setFollowupId(curBase);
+            }}
           />
         ) : merged ? (
           <CombinedAcademicReportPreview merged={merged} meta={meta} sections={sections} />

@@ -612,3 +612,40 @@ export const participantPinNoteSchema = z.object({
 export const excludeSessionSchema = z.object({
   excluded: z.boolean(),
 });
+
+export const reportMarginPresetSchema = z.enum(['standard', 'kampus_4433']);
+export const reportDefaultFormatSchema = z.enum(['executive', 'academic', 'summary']);
+
+export const persistedReportMetaSchema = z.object({
+  reportTitle: z.string().max(400).optional().default(''),
+  groupName: z.string().max(200).optional().default(''),
+  authorsText: z.string().max(2000).optional().default(''),
+  supervisorLabel: z.string().max(120).optional().default('Dosen Pengampu:'),
+  supervisorName: z.string().max(200).optional().default(''),
+  institutionLines: z.string().max(600).optional().default(''),
+  reportDate: z.string().max(120).optional().default(''),
+  logoDataUrl: z.string().max(1_500_000).optional().default(''),
+  backgroundText: z.string().max(8000).optional().default(''),
+  introductionText: z.string().max(8000).optional().default(''),
+  conclusionText: z.string().max(8000).optional().default(''),
+  taskObjectives: z.record(z.string(), z.string().max(600)).optional().default({}),
+  marginPreset: reportMarginPresetSchema.optional().default('standard'),
+  includeReferences: z.boolean().optional().default(true),
+  includeStatistics: z.boolean().optional().default(true),
+  includeHeatmapThumbnails: z.boolean().optional().default(true),
+});
+
+export type PersistedReportMeta = z.infer<typeof persistedReportMetaSchema>;
+
+export const updateReportShareSchema = z.object({
+  enabled: z.boolean(),
+  pin: z.string().trim().min(4).max(24).nullable().optional(),
+  clearPin: z.boolean().optional(),
+  anonymizeParticipants: z.boolean().optional().default(true),
+  defaultFormat: reportDefaultFormatSchema.optional().default('executive'),
+  regenerateToken: z.boolean().optional(),
+});
+
+export const verifyReportSharePinSchema = z.object({
+  pin: z.string().trim().min(1).max(32),
+});

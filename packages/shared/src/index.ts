@@ -14,3 +14,4 @@ export * from './utils/invitations.js';
 export * from './utils/report-merge.js';
 export * from './utils/quality.js';
 export * from './utils/crosstab.js';
+export * from './utils/statistics.js';

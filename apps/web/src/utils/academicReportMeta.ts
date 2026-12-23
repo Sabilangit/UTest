@@ -47,6 +47,30 @@ export interface PrintAnalyticsData {
   };
 }
 
+export type ReportFormatMode = 'executive' | 'academic' | 'summary';
+export type ReportMarginPreset = 'standard' | 'kampus_4433';
+
+export interface ReportHeatmapPoint {
+  xPct: number;
+  yPct: number;
+  isWrongClick: boolean;
+  isRageClick: boolean;
+  isDeadClick: boolean;
+}
+
+export interface ReportTaskVisual {
+  missionId: string;
+  orderIndex: number;
+  title: string;
+  surfaceLabel: string;
+  imageUrl: string;
+  width: number;
+  height: number;
+  totalClicks: number;
+  issueClicks: number;
+  points: ReportHeatmapPoint[];
+}
+
 export interface AcademicAuthor {
   name: string;
   id: string;
@@ -65,6 +89,10 @@ export interface AcademicReportMeta {
   introductionText: string;
   conclusionText: string;
   taskObjectives: Record<string, string>;
+  marginPreset: ReportMarginPreset;
+  includeReferences: boolean;
+  includeStatistics: boolean;
+  includeHeatmapThumbnails: boolean;
 }
 
 export const HINT_LABEL: Record<string, string> = {
@@ -94,6 +122,10 @@ export function createDefaultAcademicMeta(studyTitle: string): AcademicReportMet
     introductionText: '',
     conclusionText: '',
     taskObjectives: {},
+    marginPreset: 'standard',
+    includeReferences: true,
+    includeStatistics: true,
+    includeHeatmapThumbnails: true,
   };
 }
 

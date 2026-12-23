@@ -3,16 +3,21 @@ import {
   SUS_LIKERT_SCALE,
   SUS_QUESTIONS_ID,
   buildAcademicDefaultSections,
+  buildExecutiveDigest,
+  computeAdjustedWaldCI,
+  computeSusAdvancedStats,
   computeSusItemDiagnostics,
   computeUsabilityMetrics,
   formatMissionObjective,
   getNielsenSeverityMeta,
   getSusInterpretation,
+  selectApaReferences,
   type MergedReportOutput,
   type SegmentCrossTabGroup,
   type TaskScenarioRow,
   type UsabilityMetricsSummary,
 } from '@utest/shared';
+import type { TaskChartDatum } from '../components/ReportCharts.js';
 import type { AcademicPdfSections } from './academicPdf.js';
 import {
   HINT_LABEL,
@@ -23,7 +28,18 @@ import {
   type AcademicReportMeta,
   type PrintAnalyticsData,
   type PrintReportData,
+  type ReportFormatMode,
+  type ReportMarginPreset,
+  type ReportTaskVisual,
 } from './academicReportMeta.js';
+import {
+  renderHeatmapVisualPng,
+  renderSusDiagnosticsChartPng,
+  renderSusRulerChartPng,
+  renderTaskDurationChartPng,
+  renderTaskSuccessChartPng,
+  type RenderedChartPng,
+} from './reportChartImages.js';
 
 // =========================================================================
 // Minimal zero-dependency ZIP (STORE method 0) + OOXML Word (.docx) builder
@@ -54,14 +70,15 @@ function encodeUtf8(text: string): Uint8Array {
   return new TextEncoder().encode(text);
 }
 
-function buildZipStore(files: { name: string; content: string }[]): Uint8Array {
+function buildZipStore(files: { name: string; content: string | Uint8Array }[]): Uint8Array {
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];
   let offset = 0;
 
   for (const file of files) {
     const nameBytes = encodeUtf8(file.name);
-    const dataBytes = encodeUtf8(file.content);
+    const dataBytes =
+      typeof file.content === 'string' ? encodeUtf8(file.content) : file.content;
     const sum = crc32(dataBytes);
 
     const local = new Uint8Array(30 + nameBytes.length + dataBytes.length);
@@ -183,11 +200,19 @@ interface DocBlockPageBreak {
   type: 'pageBreak';
 }
 
+interface DocBlockImage {
+  type: 'image';
+  png: RenderedChartPng;
+  caption?: string;
+  alt?: string;
+}
+
 type DocBlock =
   | DocBlockHeading
   | DocBlockParagraph
   | DocBlockBullet
   | DocBlockTable
+  | DocBlockImage
   | DocBlockPageBreak;
 
 function susCellFillHex(cellText: string, isSummary: boolean): string | null {
@@ -211,6 +236,8 @@ function renderBlocksToMarkdown(blocks: DocBlock[]): string {
       lines.push(text, '');
     } else if (b.type === 'bullet') {
       lines.push(`- ${b.text}`);
+    } else if (b.type === 'image') {
+      if (b.caption) lines.push(`*[${b.caption}]*`, '');
     } else if (b.type === 'table') {
       if (b.caption) lines.push(`**${b.caption}**`, '');
       lines.push(`| ${b.headers.map(mdCell).join(' | ')} |`);
@@ -229,8 +256,18 @@ function renderBlocksToMarkdown(blocks: DocBlock[]): string {
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
 }
 
-function renderBlocksToDocxBytes(blocks: DocBlock[]): Uint8Array {
+function renderBlocksToDocxBytes(
+  blocks: DocBlock[],
+  marginPreset: ReportMarginPreset = 'standard',
+): Uint8Array {
   const bodyXml: string[] = [];
+  const mediaFiles: { name: string; content: Uint8Array; rId: string }[] = [];
+  const isKampus = marginPreset === 'kampus_4433';
+  const pgMar = isKampus
+    ? { top: 2268, right: 1701, bottom: 1701, left: 2268 } // 4-4-3-3 cm
+    : { top: 1134, right: 1134, bottom: 1134, left: 1134 }; // 2 cm standard
+  const usableTwips = 11906 - pgMar.left - pgMar.right;
+  const maxImgWidthEmu = Math.round((usableTwips / 1440) * 914400);
 
   const xmlTextRuns = (text: string, opts?: { bold?: boolean; italic?: boolean; sizeHalfPt?: number }) => {
     const rPrParts = [
@@ -253,6 +290,42 @@ function renderBlocksToDocxBytes(blocks: DocBlock[]): Uint8Array {
   for (const b of blocks) {
     if (b.type === 'pageBreak') {
       bodyXml.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
+    } else if (b.type === 'image') {
+      const imgNum = mediaFiles.length + 1;
+      const rId = `rIdImg${imgNum}`;
+      mediaFiles.push({
+        name: `word/media/image${imgNum}.png`,
+        content: b.png.bytes,
+        rId,
+      });
+      const aspect = b.png.height / Math.max(1, b.png.width);
+      const maxH = Math.round(5.2 * 914400);
+      let cx = maxImgWidthEmu;
+      let cy = Math.round(cx * aspect);
+      if (cy > maxH) {
+        cy = maxH;
+        cx = Math.round(cy / Math.max(0.01, aspect));
+      }
+      const descr = escapeXml(b.alt || b.caption || `Gambar ${imgNum}`);
+      bodyXml.push(
+        `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="120" w:after="60"/></w:pPr><w:r><w:drawing>` +
+          `<wp:inline distT="0" distB="0" distL="0" distR="0">` +
+          `<wp:extent cx="${cx}" cy="${cy}"/>` +
+          `<wp:docPr id="${imgNum}" name="Picture ${imgNum}" descr="${descr}"/>` +
+          `<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
+          `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">` +
+          `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+          `<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+          `<pic:nvPicPr><pic:cNvPr id="${imgNum}" name="image${imgNum}.png"/><pic:cNvPicPr/></pic:nvPicPr>` +
+          `<pic:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+          `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+          `</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`,
+      );
+      if (b.caption) {
+        bodyXml.push(
+          `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="160"/></w:pPr>${xmlTextRuns(b.caption, { bold: true, sizeHalfPt: 19 })}</w:p>`,
+        );
+      }
     } else if (b.type === 'heading') {
       const styleId = b.level === 1 ? 'Heading1' : b.level === 2 ? 'Heading2' : 'Heading3';
       const jc = b.center ? '<w:jc w:val="center"/>' : '';
@@ -276,7 +349,7 @@ function renderBlocksToDocxBytes(blocks: DocBlock[]): Uint8Array {
       );
     } else if (b.type === 'table') {
       const colCount = Math.max(1, b.headers.length);
-      const cellW = Math.floor(9638 / colCount); // 11906 - 2*1134 = 9638 twips usable width
+      const cellW = Math.floor(usableTwips / colCount);
       const borders =
         '<w:tblBorders>' +
         '<w:top w:val="single" w:sz="4" w:space="0" w:color="18181B"/>' +
@@ -287,7 +360,7 @@ function renderBlocksToDocxBytes(blocks: DocBlock[]): Uint8Array {
         '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="27272A"/>' +
         '</w:tblBorders>';
       const tblPr =
-        `<w:tblPr><w:tblW w:w="9638" w:type="dxa"/>${borders}` +
+        `<w:tblPr><w:tblW w:w="${usableTwips}" w:type="dxa"/>${borders}` +
         '<w:tblCellMar><w:top w:w="70" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="70" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tblCellMar>' +
         '</w:tblPr>';
 
@@ -331,10 +404,12 @@ function renderBlocksToDocxBytes(blocks: DocBlock[]): Uint8Array {
 
   const documentXml =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ' +
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ' +
+    'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
     '<w:body>' +
     bodyXml.join('') +
-    '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr>' +
+    `<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${pgMar.top}" w:right="${pgMar.right}" w:bottom="${pgMar.bottom}" w:left="${pgMar.left}"/></w:sectPr>` +
     '</w:body></w:document>';
 
   const contentTypesXml =
@@ -342,6 +417,7 @@ function renderBlocksToDocxBytes(blocks: DocBlock[]): Uint8Array {
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
     '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Default Extension="png" ContentType="image/png"/>' +
     '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
     '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' +
     '</Types>';
@@ -352,10 +428,18 @@ function renderBlocksToDocxBytes(blocks: DocBlock[]): Uint8Array {
     '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
     '</Relationships>';
 
+  const mediaRels = mediaFiles
+    .map(
+      (m) =>
+        `<Relationship Id="${m.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${m.name.replace(/^word\//, '')}"/>`,
+    )
+    .join('');
+
   const docRelsXml =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
     '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    mediaRels +
     '</Relationships>';
 
   const stylesXml =
@@ -374,6 +458,7 @@ function renderBlocksToDocxBytes(blocks: DocBlock[]): Uint8Array {
     { name: 'word/_rels/document.xml.rels', content: docRelsXml },
     { name: 'word/styles.xml', content: stylesXml },
     { name: 'word/document.xml', content: documentXml },
+    ...mediaFiles.map((m) => ({ name: m.name, content: m.content })),
   ]);
 }
 
@@ -410,14 +495,83 @@ function buildCrossTabBlocks(
   }
 }
 
+interface PreRenderedReportCharts {
+  taskSuccess?: RenderedChartPng | null;
+  taskDuration?: RenderedChartPng | null;
+  susRuler?: RenderedChartPng | null;
+  susDiagnostics?: RenderedChartPng | null;
+  heatmaps?: { visual: ReportTaskVisual; png: RenderedChartPng }[];
+}
+
+function deriveMetricsForExport(
+  data: PrintReportData,
+  analytics?: PrintAnalyticsData['analytics'],
+): UsabilityMetricsSummary {
+  return (
+    data.usabilityMetrics ??
+    analytics?.usabilityMetrics ??
+    computeUsabilityMetrics(
+      data.tasks.map((t) => ({
+        orderIndex: t.orderIndex,
+        title: t.title,
+        totalAttempts: t.quantitative.length,
+        unassistedSuccessCount: t.issueSummary.unassistedSuccessCount,
+        assistedSuccessCount: t.quantitative.filter((q) => q.status === 'success' && q.usedHint)
+          .length,
+        giveUpCount: t.quantitative.filter((q) => q.status === 'give_up').length,
+        dropOffCount: t.quantitative.filter((q) => q.status === 'drop_off').length,
+        avgDurationSec: t.summary.avgDurationSec,
+        errorAttemptCount: t.quantitative.filter(
+          (q) =>
+            q.status === 'give_up' ||
+            q.status === 'drop_off' ||
+            q.wrongClickCount > 0 ||
+            q.offPathCount > 0 ||
+            q.rageClickCount > 0 ||
+            q.deadClickCount >= 2,
+        ).length,
+        wrongClickTotal: t.summary.wrongClickTotal,
+        offPathTotal: t.summary.offPathTotal,
+        rageClickTotal: t.summary.rageClickTotal,
+        deadClickTotal: t.summary.deadClickTotal,
+      })),
+    )
+  );
+}
+
+function buildTaskChartDataForExport(
+  data: PrintReportData,
+  digest: ReturnType<typeof buildExecutiveDigest>,
+): TaskChartDatum[] {
+  return data.tasks.map((t, idx) => {
+    const stat = digest.taskStats[idx];
+    const unassisted = t.quantitative.filter((q) => q.status === 'success' && !q.usedHint).length;
+    const assisted = t.quantitative.filter((q) => q.status === 'success' && q.usedHint).length;
+    const failed = Math.max(0, t.quantitative.length - unassisted - assisted);
+    return {
+      orderIndex: t.orderIndex,
+      title: t.title,
+      totalAttempts: t.quantitative.length,
+      unassistedSuccess: unassisted,
+      assistedSuccess: assisted,
+      failedCount: failed,
+      avgDurationSec: t.summary.avgDurationSec,
+      medianDurationSec: stat?.durationStats.median,
+      geometricMeanSec: stat?.durationStats.geometricMean ?? null,
+      avgSeqScore: stat?.avgSeq ?? null,
+    };
+  });
+}
+
 function buildSingleStudyBlocks(input: {
   data: PrintReportData;
   analytics?: PrintAnalyticsData['analytics'];
   meta: AcademicReportMeta;
   sections: AcademicPdfSections & { crossTabs?: boolean };
   activeSegmentLabel?: string;
+  charts?: PreRenderedReportCharts;
 }): DocBlock[] {
-  const { data, analytics, meta, sections, activeSegmentLabel } = input;
+  const { data, analytics, meta, sections, activeSegmentLabel, charts } = input;
   const blocks: DocBlock[] = [];
   let tblNum = 0;
   const nextTbl = (label: string) => `Tabel ${++tblNum}. ${label}`;
@@ -708,13 +862,133 @@ function buildSingleStudyBlocks(input: {
       });
     }
 
+    if (charts?.susRuler) {
+      blocks.push({
+        type: 'image',
+        png: charts.susRuler,
+        caption: 'Gambar. Rating Scale SUS Scores (Bangor et al.)',
+      });
+    }
+
     if (sections.susDiagnostics && data.sus.calculationTable.length > 0) {
       const diag = computeSusItemDiagnostics(data.sus.calculationTable.map((c) => c.convertedScores));
+      if (charts?.susDiagnostics) {
+        blocks.push({
+          type: 'image',
+          png: charts.susDiagnostics,
+          caption: 'Gambar. Profil Kontribusi per Butir SUS (Q1–Q10)',
+        });
+      }
       blocks.push({
         type: 'table',
         caption: nextTbl('Diagnostik per Butir SUS (Q1-Q10)'),
         headers: ['Kode', 'Polaritas', 'Pernyataan', 'Rata-rata / 4,0', 'Catatan'],
         rows: diag.map((d) => [d.code, d.polarity === 'positive' ? 'Positif (+)' : 'Negatif (-)', d.text, fmtDec(d.avgConverted, 2), d.isWeakest ? 'Prioritas' : '-']),
+      });
+    }
+  }
+
+  // Advanced Statistics & Reliability (ISO 25062 + Sauro-Lewis + Cronbach Alpha)
+  if (meta.includeStatistics !== false) {
+    const susAdv = computeSusAdvancedStats(
+      data.sus.calculationTable.map((c) => c.convertedScores),
+      data.sus.calculationTable.map((c) => c.totalScore),
+    );
+    const compCI = computeAdjustedWaldCI(metrics.totalSuccesses, metrics.totalOpportunities);
+    const digest = buildExecutiveDigest({
+      studyTitle: data.study.title,
+      participantCount: data.profiles.length,
+      metrics,
+      tasks: data.tasks,
+      susConvertedRows: data.sus.calculationTable.map((c) => c.convertedScores),
+      avgSusScore: data.sus.avgSusScore,
+      issues: data.issues ?? [],
+    });
+
+    blocks.push({
+      type: 'heading',
+      level: 2,
+      text: 'Analisis Statistik Lanjutan & Uji Reliabilitas (ISO 25062 / Sauro-Lewis)',
+    });
+    if (charts?.taskSuccess) {
+      blocks.push({
+        type: 'image',
+        png: charts.taskSuccess,
+        caption: 'Gambar. Grafik Perbandingan Tingkat Keberhasilan per Task',
+      });
+    }
+    if (charts?.taskDuration) {
+      blocks.push({
+        type: 'image',
+        png: charts.taskDuration,
+        caption: 'Gambar. Grafik Perbandingan Waktu Penyelesaian & Skor SEQ per Task',
+      });
+    }
+    blocks.push({
+      type: 'table',
+      caption: nextTbl('Ringkasan Statistik Deskriptif, Interval Kepercayaan 95% & Reliabilitas'),
+      headers: ['Indikator', 'Nilai', 'Interpretasi / Standar'],
+      rows: [
+        [
+          'Completion Rate (Adjusted-Wald 95% CI)',
+          `${fmtDec(compCI.ratePct, 1)}%`,
+          `95% CI: ${fmtDec(compCI.lowPct, 1)}% – ${fmtDec(compCI.highPct, 1)}% (${compCI.successes}/${compCI.trials})`,
+        ],
+        [
+          'SUS Mean ± SD (Student-t 95% CI)',
+          susAdv.descriptive.n > 0
+            ? `${fmtDec(susAdv.descriptive.mean, 1)} ± ${fmtDec(susAdv.descriptive.sd, 1)}`
+            : '-',
+          susAdv.ci95ClampedLow !== null && susAdv.ci95ClampedHigh !== null
+            ? `Median ${fmtDec(susAdv.descriptive.median, 1)} · 95% CI: ${fmtDec(susAdv.ci95ClampedLow, 1)} – ${fmtDec(susAdv.ci95ClampedHigh, 1)}`
+            : 'Sampel < 2 responden',
+        ],
+        [
+          'Sauro-Lewis CGS & Benchmark Global (68)',
+          susAdv.cgs ? `Grade ${susAdv.cgs.grade} (~Persentil ${susAdv.cgs.approxPercentile}%)` : '-',
+          susAdv.benchmark68Delta !== null
+            ? `${susAdv.benchmark68Delta >= 0 ? '+' : ''}${fmtDec(susAdv.benchmark68Delta, 1)} poin terhadap rata-rata global 68`
+            : '-',
+        ],
+        [
+          'Sub-Skala SUS (Usability vs Learnability)',
+          susAdv.usabilitySubscale !== null && susAdv.learnabilitySubscale !== null
+            ? `Usability ${fmtDec(susAdv.usabilitySubscale, 1)} · Learnability ${fmtDec(susAdv.learnabilitySubscale, 1)}`
+            : '-',
+          'Lewis & Sauro (2009): 8 butir Usability vs Q4 & Q10 Learnability',
+        ],
+        [
+          "Reliabilitas SUS (Cronbach's Alpha)",
+          susAdv.cronbachAlpha.alpha !== null ? fmtDec(susAdv.cronbachAlpha.alpha, 3) : '-',
+          `${susAdv.cronbachAlpha.interpretation} (${susAdv.cronbachAlpha.note})`,
+        ],
+      ],
+    });
+    if (digest.taskStats.length > 0) {
+      blocks.push({
+        type: 'table',
+        caption: nextTbl('Statistik Sebaran Waktu & Interval Kepercayaan per Task'),
+        headers: ['Task', 'Success Rate (95% CI)', 'Mean (dtk)', 'Median (dtk)', 'Geo. Mean (dtk)', 'SD (dtk)', 'SEQ'],
+        rows: digest.taskStats.map((ts) => [
+          `Task ${ts.orderIndex}: ${ts.title}`,
+          `${fmtDec(ts.successCI.ratePct, 1)}% (${fmtDec(ts.successCI.lowPct, 0)}–${fmtDec(ts.successCI.highPct, 0)}%)`,
+          ts.durationStats.n > 0 ? fmtDec(ts.durationStats.mean, 2) : '-',
+          ts.durationStats.n > 0 ? fmtDec(ts.durationStats.median, 2) : '-',
+          ts.durationStats.geometricMean !== null ? fmtDec(ts.durationStats.geometricMean, 2) : '-',
+          ts.durationStats.n >= 2 ? fmtDec(ts.durationStats.sd, 2) : '-',
+          ts.avgSeq !== null ? `${fmtDec(ts.avgSeq, 1)}/7` : '-',
+        ]),
+      });
+    }
+  }
+
+  if (charts?.heatmaps && charts.heatmaps.length > 0 && meta.includeHeatmapThumbnails !== false) {
+    blocks.push({ type: 'heading', level: 2, text: 'Bukti Visual Heatmap & Pola Klik Layar' });
+    for (const hm of charts.heatmaps) {
+      blocks.push({
+        type: 'image',
+        png: hm.png,
+        caption: `Gambar. Heatmap Task ${hm.visual.orderIndex} — ${hm.visual.surfaceLabel} (${hm.visual.totalClicks} klik, ${hm.visual.issueClicks} bermasalah)`,
       });
     }
   }
@@ -748,6 +1022,154 @@ function buildSingleStudyBlocks(input: {
   if (sections.narrative) {
     blocks.push({ type: 'heading', level: 1, text: 'PENUTUP', center: true });
     blocks.push({ type: 'paragraph', text: meta.conclusionText.trim() || defaults.conclusion, indent: true });
+  }
+
+  if (meta.includeReferences !== false) {
+    const refs = selectApaReferences({
+      includeSus: sections.sus,
+      includeIssues: sections.issues,
+    });
+    blocks.push({ type: 'pageBreak' });
+    blocks.push({ type: 'heading', level: 1, text: 'DAFTAR PUSTAKA', center: true });
+    for (const ref of refs) {
+      blocks.push({ type: 'paragraph', text: ref.citation });
+    }
+  }
+
+  return blocks;
+}
+
+function buildExecutiveOrSummaryBlocks(input: {
+  format: 'executive' | 'summary';
+  data: PrintReportData;
+  analytics?: PrintAnalyticsData['analytics'];
+  meta: AcademicReportMeta;
+  sections: AcademicPdfSections & { crossTabs?: boolean };
+  activeSegmentLabel?: string;
+  charts?: PreRenderedReportCharts;
+}): DocBlock[] {
+  const { format, data, analytics, meta, sections, activeSegmentLabel, charts } = input;
+  const metrics = deriveMetricsForExport(data, analytics);
+  const susConverted = data.sus.calculationTable.map((c) => c.convertedScores);
+  const susAdv = computeSusAdvancedStats(
+    susConverted,
+    data.sus.calculationTable.map((c) => c.totalScore),
+  );
+  const digest = buildExecutiveDigest({
+    studyTitle: data.study.title,
+    participantCount: data.profiles.length,
+    metrics,
+    tasks: data.tasks,
+    susConvertedRows: susConverted,
+    avgSusScore: data.sus.avgSusScore,
+    issues: data.issues ?? [],
+  });
+
+  const blocks: DocBlock[] = [];
+  blocks.push({
+    type: 'heading',
+    level: 1,
+    text:
+      format === 'executive'
+        ? `Laporan Eksekutif Usability: ${data.study.title}`
+        : `Laporan Ringkas Usability: ${data.study.title}`,
+  });
+  blocks.push({
+    type: 'paragraph',
+    text: `Tanggal: ${meta.reportDate} · Responden: ${data.profiles.length} · Task: ${metrics.taskCount}${
+      activeSegmentLabel ? ` · Segmen: ${activeSegmentLabel}` : ''
+    }`,
+    italic: true,
+  });
+
+  blocks.push({
+    type: 'heading',
+    level: 2,
+    text: `Kesimpulan Utama (${digest.verdict.badge})`,
+  });
+  blocks.push({ type: 'paragraph', text: digest.verdict.headline, bold: true });
+  blocks.push({ type: 'paragraph', text: digest.verdict.summary });
+
+  blocks.push({
+    type: 'table',
+    headers: ['Metrik Inti', 'Hasil', 'Keterangan / 95% CI'],
+    rows: [
+      [
+        'Learnability (Keberhasilan)',
+        `${fmtDec(metrics.learnabilityPct, 1)}%`,
+        `95% CI: ${fmtDec(digest.completionCI.lowPct, 1)}% – ${fmtDec(digest.completionCI.highPct, 1)}%`,
+      ],
+      ['Efficiency (Rata-rata Waktu)', `${fmtDec(metrics.efficiencyAvgSec, 2)} detik`, `${metrics.attemptedTaskCount} task diuji`],
+      ['Error Rate', `${fmtDec(metrics.errorRatePct, 1)}%`, `${metrics.totalWrongClicks} salah klik · ${metrics.totalRageClicks} rage click`],
+      [
+        'Satisfaction (SUS)',
+        data.sus.avgSusScore !== null ? fmtDec(data.sus.avgSusScore, 1) : '-',
+        susAdv.cgs
+          ? `CGS ${susAdv.cgs.grade} (~Persentil ${susAdv.cgs.approxPercentile}%)${
+              susAdv.cronbachAlpha.alpha !== null ? ` · Cronbach α=${fmtDec(susAdv.cronbachAlpha.alpha, 2)}` : ''
+            }`
+          : '-',
+      ],
+    ],
+  });
+
+  if (digest.topFindings.length > 0) {
+    blocks.push({ type: 'heading', level: 2, text: 'Temuan Teratas' });
+    for (const f of digest.topFindings) blocks.push({ type: 'bullet', text: f });
+  }
+
+  if (charts?.taskSuccess) {
+    blocks.push({ type: 'image', png: charts.taskSuccess, caption: 'Grafik Tingkat Keberhasilan per Task' });
+  }
+  if (charts?.taskDuration) {
+    blocks.push({ type: 'image', png: charts.taskDuration, caption: 'Grafik Waktu Penyelesaian & SEQ per Task' });
+  }
+
+  if (digest.actionMatrix.length > 0) {
+    blocks.push({ type: 'heading', level: 2, text: 'Matriks Prioritas Perbaikan' });
+    blocks.push({
+      type: 'table',
+      headers: ['Prioritas', 'Temuan & Rekomendasi', 'Task', 'Area / PIC'],
+      rows: digest.actionMatrix.map((a) => [
+        a.severityLabel,
+        `${a.title} — ${a.detail}`,
+        a.taskRef,
+        a.suggestedOwner,
+      ]),
+    });
+  }
+
+  if (digest.quotes.length > 0) {
+    blocks.push({ type: 'heading', level: 2, text: 'Kutipan Responden Terpilih' });
+    for (const q of digest.quotes) {
+      blocks.push({
+        type: 'bullet',
+        text: `"${q.text}" — ${q.participantCode} (${q.taskLabel}${q.seqScore !== null ? `, SEQ ${q.seqScore}/7` : ''})`,
+      });
+    }
+  }
+
+  if (charts?.susRuler) {
+    blocks.push({ type: 'image', png: charts.susRuler, caption: 'Skala Interpretasi SUS (Bangor et al.)' });
+  }
+  if (charts?.susDiagnostics) {
+    blocks.push({ type: 'image', png: charts.susDiagnostics, caption: 'Diagnostik Butir SUS (Q1–Q10)' });
+  }
+
+  if (charts?.heatmaps && charts.heatmaps.length > 0 && meta.includeHeatmapThumbnails !== false) {
+    blocks.push({ type: 'heading', level: 2, text: 'Bukti Visual Heatmap' });
+    for (const hm of charts.heatmaps) {
+      blocks.push({
+        type: 'image',
+        png: hm.png,
+        caption: `Task ${hm.visual.orderIndex}: ${hm.visual.surfaceLabel} (${hm.visual.totalClicks} klik, ${hm.visual.issueClicks} bermasalah)`,
+      });
+    }
+  }
+
+  if (format === 'summary' && sections.narrative && data.narrativeSummary) {
+    blocks.push({ type: 'heading', level: 2, text: 'Ringkasan Narasi' });
+    blocks.push({ type: 'paragraph', text: data.narrativeSummary });
   }
 
   return blocks;
@@ -968,8 +1390,14 @@ export function buildSingleAcademicMarkdown(input: {
   meta: AcademicReportMeta;
   sections: AcademicPdfSections & { crossTabs?: boolean };
   activeSegmentLabel?: string;
+  format?: ReportFormatMode;
 }): string {
-  return renderBlocksToMarkdown(buildSingleStudyBlocks(input));
+  const mode = input.format ?? 'academic';
+  const blocks =
+    mode === 'academic'
+      ? buildSingleStudyBlocks(input)
+      : buildExecutiveOrSummaryBlocks({ ...input, format: mode });
+  return renderBlocksToMarkdown(blocks);
 }
 
 export function buildSingleAcademicDocxBytes(input: {
@@ -978,8 +1406,18 @@ export function buildSingleAcademicDocxBytes(input: {
   meta: AcademicReportMeta;
   sections: AcademicPdfSections & { crossTabs?: boolean };
   activeSegmentLabel?: string;
+  format?: ReportFormatMode;
+  charts?: PreRenderedReportCharts;
 }): Uint8Array {
-  return renderBlocksToDocxBytes(buildSingleStudyBlocks(input));
+  const mode = input.format ?? 'academic';
+  const blocks =
+    mode === 'academic'
+      ? buildSingleStudyBlocks(input)
+      : buildExecutiveOrSummaryBlocks({ ...input, format: mode });
+  return renderBlocksToDocxBytes(
+    blocks,
+    mode === 'academic' ? input.meta.marginPreset : 'standard',
+  );
 }
 
 export function buildSingleAcademicDocx(input: {
@@ -988,8 +1426,61 @@ export function buildSingleAcademicDocx(input: {
   meta: AcademicReportMeta;
   sections: AcademicPdfSections & { crossTabs?: boolean };
   activeSegmentLabel?: string;
+  format?: ReportFormatMode;
 }): Blob {
   const bytes = buildSingleAcademicDocxBytes(input);
+  return new Blob(
+    [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+    { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+  );
+}
+
+export async function buildSingleReportDocxWithCharts(input: {
+  data: PrintReportData;
+  analytics?: PrintAnalyticsData['analytics'];
+  meta: AcademicReportMeta;
+  sections: AcademicPdfSections & { crossTabs?: boolean };
+  activeSegmentLabel?: string;
+  format?: ReportFormatMode;
+  visuals?: ReportTaskVisual[];
+}): Promise<Blob> {
+  const metrics = deriveMetricsForExport(input.data, input.analytics);
+  const susConverted = input.data.sus.calculationTable.map((c) => c.convertedScores);
+  const digest = buildExecutiveDigest({
+    studyTitle: input.data.study.title,
+    participantCount: input.data.profiles.length,
+    metrics,
+    tasks: input.data.tasks,
+    susConvertedRows: susConverted,
+    avgSusScore: input.data.sus.avgSusScore,
+    issues: input.data.issues ?? [],
+  });
+  const taskChartData = buildTaskChartDataForExport(input.data, digest);
+  const susDiag = computeSusItemDiagnostics(susConverted);
+
+  const heatmaps: { visual: ReportTaskVisual; png: RenderedChartPng }[] = [];
+  if (input.meta.includeHeatmapThumbnails !== false && input.visuals && input.visuals.length > 0) {
+    for (const v of input.visuals.slice(0, 6)) {
+      const png = await renderHeatmapVisualPng(v);
+      if (png) heatmaps.push({ visual: v, png });
+    }
+  }
+
+  const charts: PreRenderedReportCharts = {
+    taskSuccess: renderTaskSuccessChartPng(taskChartData),
+    taskDuration: renderTaskDurationChartPng(taskChartData),
+    susRuler:
+      input.sections.sus && input.data.sus.avgSusScore !== null
+        ? renderSusRulerChartPng(input.data.sus.avgSusScore)
+        : null,
+    susDiagnostics:
+      input.sections.sus && input.sections.susDiagnostics && susConverted.length > 0
+        ? renderSusDiagnosticsChartPng(susDiag)
+        : null,
+    heatmaps,
+  };
+
+  const bytes = buildSingleAcademicDocxBytes({ ...input, charts });
   return new Blob(
     [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
     { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },

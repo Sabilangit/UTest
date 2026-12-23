@@ -1,5 +1,10 @@
 import ExcelJS from 'exceljs';
-import { getNielsenSeverityMeta } from '@utest/shared';
+import {
+  computeAdjustedWaldCI,
+  computeDescriptiveStats,
+  computeSusAdvancedStats,
+  getNielsenSeverityMeta,
+} from '@utest/shared';
 import { formatOffsetClock } from './issue-synthesis.js';
 import type { getStudyAnalyticsAndTables } from './report-tables.js';
 
@@ -204,6 +209,36 @@ export async function buildXlsxExport(data: ReportBundle): Promise<Buffer> {
       { formula: `AVERAGE(K2:K${lastDataRow})` },
     ]);
     avgRow.font = { bold: true };
+    const medRow = quantSheet.addRow([
+      'Median',
+      '',
+      { formula: `MEDIAN(C2:C${lastDataRow})` },
+      { formula: `MEDIAN(D2:D${lastDataRow})` },
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+    ]);
+    medRow.font = { italic: true };
+    if (quantCount >= 2) {
+      const sdRow = quantSheet.addRow([
+        'Standar Deviasi (SD)',
+        '',
+        { formula: `STDEV.S(C2:C${lastDataRow})` },
+        { formula: `STDEV.S(D2:D${lastDataRow})` },
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+      ]);
+      sdRow.font = { italic: true };
+    }
   }
   autoFitColumns(quantSheet);
 
@@ -321,8 +356,143 @@ export async function buildXlsxExport(data: ReportBundle): Promise<Buffer> {
       '',
     ]);
     avgRow.font = { bold: true };
+    const medRow = calcSheet.addRow([
+      'Median',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      { formula: `MEDIAN(L2:L${lastRow})` },
+      { formula: `MEDIAN(M2:M${lastRow})` },
+      '',
+      '',
+    ]);
+    medRow.font = { italic: true };
+    if (data.tables.sus.calculationTable.length >= 2) {
+      const sdRow = calcSheet.addRow([
+        'Standar Deviasi (SD)',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        { formula: `STDEV.S(L2:L${lastRow})` },
+        { formula: `STDEV.S(M2:M${lastRow})` },
+        '',
+        '',
+      ]);
+      sdRow.font = { italic: true };
+    }
   }
   autoFitColumns(calcSheet);
+
+  // 6b. Statistik & Reliabilitas (ISO 25062 + Sauro-Lewis + Cronbach Alpha)
+  const statSheet = wb.addWorksheet('Statistik & Reliabilitas');
+  const susAdv = computeSusAdvancedStats(
+    data.tables.sus.calculationTable.map((c) => c.convertedScores),
+    data.tables.sus.calculationTable.map((c) => c.totalScore),
+  );
+  const overallCI = computeAdjustedWaldCI(
+    data.tables.usabilityMetrics.totalSuccesses,
+    data.tables.usabilityMetrics.totalOpportunities,
+  );
+  const susCount = data.tables.sus.calculationTable.length;
+  const susLastRow = 1 + susCount;
+
+  const statHead = statSheet.addRow(['Indikator Statistik', 'Nilai', 'Catatan / Standar']);
+  styleHeaderRow(statHead);
+  statSheet.addRow([
+    'Task Completion Rate (Overall)',
+    `${overallCI.ratePct}%`,
+    `Adjusted-Wald 95% CI: ${overallCI.lowPct}% – ${overallCI.highPct}% (${overallCI.successes}/${overallCI.trials})`,
+  ]);
+  statSheet.addRow([
+    'SUS Mean (Formula)',
+    susCount > 0 ? { formula: `AVERAGE('Perhitungan SUS'!M2:M${susLastRow})` } : '—',
+    susAdv.cgs
+      ? `Sauro-Lewis CGS Grade ${susAdv.cgs.grade} (~Persentil ke-${susAdv.cgs.approxPercentile})`
+      : 'Belum ada responden SUS',
+  ]);
+  statSheet.addRow([
+    'SUS Median (Formula)',
+    susCount > 0 ? { formula: `MEDIAN('Perhitungan SUS'!M2:M${susLastRow})` } : '—',
+    susCount > 0 ? `Min ${susAdv.descriptive.min} – Max ${susAdv.descriptive.max}` : '—',
+  ]);
+  statSheet.addRow([
+    'SUS Standar Deviasi (Formula)',
+    susCount >= 2 ? { formula: `STDEV.S('Perhitungan SUS'!M2:M${susLastRow})` } : '—',
+    susAdv.ci95ClampedLow !== null && susAdv.ci95ClampedHigh !== null
+      ? `Student-t 95% CI: ${susAdv.ci95ClampedLow} – ${susAdv.ci95ClampedHigh}`
+      : 'Minimal 2 responden untuk SD & CI',
+  ]);
+  statSheet.addRow([
+    'Selisih terhadap Benchmark Global (68)',
+    susAdv.benchmark68Delta !== null
+      ? `${susAdv.benchmark68Delta >= 0 ? '+' : ''}${susAdv.benchmark68Delta}`
+      : '—',
+    susAdv.aboveBenchmark68 ? 'Di atas rata-rata global (68)' : 'Di bawah rata-rata global (68)',
+  ]);
+  statSheet.addRow([
+    'Sub-Skala SUS: Usability (8 butir)',
+    susAdv.usabilitySubscale ?? '—',
+    'Lewis & Sauro (2009): Q1, Q2, Q3, Q5, Q6, Q7, Q8, Q9',
+  ]);
+  statSheet.addRow([
+    'Sub-Skala SUS: Learnability (2 butir)',
+    susAdv.learnabilitySubscale ?? '—',
+    'Lewis & Sauro (2009): Q4 & Q10',
+  ]);
+  statSheet.addRow([
+    'Reliabilitas SUS — Cronbach Alpha',
+    susAdv.cronbachAlpha.alpha ?? '—',
+    `${susAdv.cronbachAlpha.interpretation} — ${susAdv.cronbachAlpha.note}`,
+  ]);
+
+  statSheet.addRow([]);
+  const taskStatHead = statSheet.addRow([
+    'Task',
+    'n',
+    'Success Rate (%)',
+    '95% CI (Adjusted-Wald)',
+    'Mean Waktu (dtk)',
+    'Median (dtk)',
+    'Geometric Mean (dtk)',
+    'SD (dtk)',
+    'Min–Max (dtk)',
+  ]);
+  styleHeaderRow(taskStatHead);
+  for (const t of data.tables.tasks) {
+    const successes = t.quantitative.filter((q) => q.status === 'success').length;
+    const ci = computeAdjustedWaldCI(successes, t.quantitative.length);
+    const durations = t.quantitative
+      .filter((q) => q.status === 'success' && q.durationSec > 0)
+      .map((q) => q.durationSec);
+    const fallbackDurations = t.quantitative.filter((q) => q.durationSec > 0).map((q) => q.durationSec);
+    const dStat = computeDescriptiveStats(durations.length > 0 ? durations : fallbackDurations, 2);
+    statSheet.addRow([
+      `Task ${t.orderIndex} — ${t.title}`,
+      t.quantitative.length,
+      ci.ratePct,
+      `${ci.lowPct}% – ${ci.highPct}%`,
+      dStat.n > 0 ? dStat.mean : '—',
+      dStat.n > 0 ? dStat.median : '—',
+      dStat.geometricMean ?? '—',
+      dStat.n >= 2 ? dStat.sd : '—',
+      dStat.n > 0 ? `${dStat.min} – ${dStat.max}` : '—',
+    ]);
+  }
+  autoFitColumns(statSheet);
 
   // 7. Sintesis Isu UX
   const issueSheet = wb.addWorksheet('Sintesis Isu UX');

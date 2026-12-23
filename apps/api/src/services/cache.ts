@@ -1,5 +1,5 @@
 import { asc, eq } from 'drizzle-orm';
-import { db } from '../db/index.js';
+import { db, ensureReportUpgradeSchema } from '../db/index.js';
 import {
   missions,
   prototypeHotspots,
@@ -110,6 +110,7 @@ export async function getCachedStudyById(studyId: string): Promise<StudyRow | nu
   const cached = studyByIdCache.get(studyId);
   if (cached) return cached;
 
+  await ensureReportUpgradeSchema();
   const [study] = await db.select().from(studies).where(eq(studies.id, studyId));
   if (!study) return null;
 
@@ -125,6 +126,7 @@ export async function getCachedStudyByShortCode(shortCode: string): Promise<Stud
     if (cached && cached.shortCode === shortCode) return cached;
   }
 
+  await ensureReportUpgradeSchema();
   const [study] = await db.select().from(studies).where(eq(studies.shortCode, shortCode));
   if (!study) return null;
 

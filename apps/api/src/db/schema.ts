@@ -28,6 +28,7 @@ import {
   type SegmentQuota,
   type ProfileFieldDef,
   type PrototypeConfig,
+  type PersistedReportMeta,
 } from '@utest/shared';
 
 export const bytea = customType<{ data: Buffer; driverData: Buffer }>({
@@ -173,11 +174,23 @@ export const studies = pgTable(
     verifiedAt: timestamp('verified_at', { withTimezone: true }),
     previewRunAt: timestamp('preview_run_at', { withTimezone: true }),
 
+    reportMeta: jsonb('report_meta').$type<PersistedReportMeta | null>().default(null),
+    reportShareToken: varchar('report_share_token', { length: 64 }),
+    reportShareEnabled: boolean('report_share_enabled').default(false).notNull(),
+    reportSharePinHash: text('report_share_pin_hash'),
+    reportShareConfig: jsonb('report_share_config')
+      .$type<{
+        anonymizeParticipants: boolean;
+        defaultFormat: 'executive' | 'academic' | 'summary';
+      } | null>()
+      .default(null),
+
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     uniqueIndex('studies_short_code_uidx').on(table.shortCode),
+    uniqueIndex('studies_report_share_token_uidx').on(table.reportShareToken),
     index('studies_user_id_idx').on(table.userId),
     index('studies_user_updated_idx').on(table.userId, table.updatedAt.desc()),
     index('studies_target_origin_idx').on(table.targetOrigin),
