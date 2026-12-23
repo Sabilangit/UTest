@@ -34,6 +34,7 @@ export interface AcademicPdfSections {
   susDiagnostics: boolean;
   customSurvey: boolean;
   profiles: boolean;
+  crossTabs?: boolean;
 }
 
 interface PdfImageAsset {
@@ -1577,6 +1578,40 @@ function renderDocument(
       caption: profCaption,
       onCaptionPage: (p) => tables.push({ caption: profCaption, page: p }),
     });
+  }
+
+  // Optional Segment Cross-Tab Tables
+  if (sections.crossTabs !== false && data.crossTabs && data.crossTabs.length > 0) {
+    doc.ensureSpace(100);
+    toc.push({ label: 'D. Perbandingan Segmen (Cross-Tab)', level: 1, page: doc.pageNumber });
+    doc.setFillRgb(0.05, 0.05, 0.06);
+    doc.drawText('D. Perbandingan Segmen (Cross-Tab)', MARGIN_L, doc.y + 10.5, 11, 'F2', 'left');
+    doc.y += 18;
+
+    for (const grp of data.crossTabs) {
+      const ctCaption = nextTableCaption(`Perbandingan Metrik per Segmen (${grp.dimensionLabel})`);
+      doc.drawTable({
+        headers: ['Segmen', 'Resp.', 'Learnability', 'Efficiency', 'Error Rate', 'SUS', 'Grade', 'Kategori'],
+        rows: grp.rows.map((r) => [
+          r.segmentLabel,
+          String(r.respondentCount),
+          `${fmtDec(r.learnabilityPct, 2)}%`,
+          `${fmtDec(r.efficiencyAvgSec, 2)} dtk`,
+          `${fmtDec(r.errorRatePct, 2)}%`,
+          r.avgSusScore !== null ? fmtDec(r.avgSusScore, 1) : '-',
+          r.susGrade,
+          r.susAcceptability,
+        ]),
+        colWidths: [96, 40, 66, 66, 62, 42, 34, 77.28],
+        colAligns: ['left', 'center', 'center', 'center', 'center', 'center', 'center', 'center'],
+        fontSize: 7.8,
+        boldLastRow: true,
+        tintedColIndex: 5,
+        tintFn: (text, rowIdx) => getCombinedSusTint(text, rowIdx === grp.rows.length - 1),
+        caption: ctCaption,
+        onCaptionPage: (p) => tables.push({ caption: ctCaption, page: p }),
+      });
+    }
   }
 
   // Final Summary Table: Hasil Perhitungan Metrik

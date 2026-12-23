@@ -37,6 +37,11 @@ import {
   type AcademicPdfSections,
 } from '../../utils/academicPdf.js';
 import {
+  buildSingleAcademicDocx,
+  buildSingleAcademicMarkdown,
+  triggerFileDownload,
+} from '../../utils/academicExport.js';
+import {
   HINT_LABEL,
   createDefaultAcademicMeta,
   fmtDec,
@@ -72,7 +77,7 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     );
   };
 
-  const [sections, setSections] = useState<AcademicPdfSections & { funnel: boolean }>({
+  const [sections, setSections] = useState<AcademicPdfSections & { funnel: boolean; crossTabs: boolean }>({
     narrative: true,
     scenarios: true,
     funnel: true,
@@ -83,21 +88,36 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     susDiagnostics: true,
     customSurvey: true,
     profiles: true,
+    crossTabs: true,
   });
   const [metaOpen, setMetaOpen] = useState(false);
   const [meta, setMeta] = useState<AcademicReportMeta>(() => createDefaultAcademicMeta(''));
   const [metaInitializedFor, setMetaInitializedFor] = useState('');
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
+  const viewportParam = searchParams.get('viewport') ?? '';
+  const profileFieldParam = searchParams.get('profileField') ?? '';
+  const profileValueParam = searchParams.get('profileValue') ?? '';
+  const segParams = new URLSearchParams();
+  if (viewportParam === 'desktop' || viewportParam === 'mobile' || viewportParam === 'tablet') {
+    segParams.set('viewport', viewportParam);
+  }
+  if (profileFieldParam && profileValueParam) {
+    segParams.set('profileField', profileFieldParam);
+    segParams.set('profileValue', profileValueParam);
+  }
+  const segQuery = segParams.toString() ? `?${segParams.toString()}` : '';
+  const hasSegFilter = Boolean(segQuery);
+
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ['report-tables', studyId],
-    queryFn: () => apiFetch<PrintReportData>(`/api/studies/${studyId}/reports/tables`),
+    queryKey: ['report-tables', studyId, segQuery],
+    queryFn: () => apiFetch<PrintReportData>(`/api/studies/${studyId}/reports/tables${segQuery}`),
     enabled: Boolean(studyId),
   });
 
   const analyticsQuery = useQuery({
-    queryKey: ['analytics', studyId],
-    queryFn: () => apiFetch<PrintAnalyticsData>(`/api/studies/${studyId}/analytics`),
+    queryKey: ['analytics', studyId, segQuery],
+    queryFn: () => apiFetch<PrintAnalyticsData>(`/api/studies/${studyId}/analytics${segQuery}`),
     enabled: Boolean(studyId),
   });
 
@@ -231,6 +251,35 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     reader.readAsDataURL(file);
   };
 
+  const activeSegmentParts: string[] = [];
+  if (viewportParam) activeSegmentParts.push(`Perangkat: ${viewportParam}`);
+  if (profileFieldParam && profileValueParam) {
+    const pfLabel =
+      data.study.profileFields.find((f) => f.id === profileFieldParam)?.label ?? profileFieldParam;
+    activeSegmentParts.push(`${pfLabel}: ${profileValueParam}`);
+  }
+  const activeSegmentLabel = activeSegmentParts.join(' · ');
+
+  const clearSegmentFilter = () => {
+    setSearchParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        p.delete('viewport');
+        p.delete('profileField');
+        p.delete('profileValue');
+        return p;
+      },
+      { replace: true },
+    );
+  };
+
+  const fileSlug =
+    data.study.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 48) || 'utest';
+
   const handleDownloadPdf = async () => {
     setDownloadingPdf(true);
     try {
@@ -240,12 +289,7 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
         meta,
         sections,
       });
-      const slug = data.study.title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '')
-        .slice(0, 48);
-      triggerPdfDownload(blob, `laporan-evaluasi-${slug || 'utest'}.pdf`);
+      triggerPdfDownload(blob, `laporan-evaluasi-${fileSlug}.pdf`);
       toast('File PDF akademik berhasil diunduh');
     } catch {
       toast('Gagal membuat file PDF', 'error');
@@ -254,15 +298,64 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     }
   };
 
+  const handleDownloadDocx = () => {
+    try {
+      const blob = buildSingleAcademicDocx({
+        data,
+        analytics,
+        meta,
+        sections,
+        activeSegmentLabel: activeSegmentLabel || undefined,
+      });
+      triggerFileDownload(blob, `laporan-evaluasi-${fileSlug}.docx`);
+      toast('File Word (.docx) berhasil diunduh');
+    } catch {
+      toast('Gagal membuat file Word', 'error');
+    }
+  };
+
+  const handleDownloadMarkdown = () => {
+    try {
+      const md = buildSingleAcademicMarkdown({
+        data,
+        analytics,
+        meta,
+        sections,
+        activeSegmentLabel: activeSegmentLabel || undefined,
+      });
+      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+      triggerFileDownload(blob, `laporan-evaluasi-${fileSlug}.md`);
+      toast('File Markdown (.md) berhasil diunduh');
+    } catch {
+      toast('Gagal membuat file Markdown', 'error');
+    }
+  };
+
   const actionButtons = (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-1.5">
+      <button
+        type="button"
+        onClick={handleDownloadMarkdown}
+        className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+      >
+        <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+        Markdown (.md)
+      </button>
+      <button
+        type="button"
+        onClick={handleDownloadDocx}
+        className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+      >
+        <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+        Word (.docx)
+      </button>
       <button
         type="button"
         onClick={() => window.print()}
         className={buttonClasses({ variant: 'secondary', size: 'sm' })}
       >
         <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-        Cetak / Simpan PDF
+        Cetak
       </button>
       <Button
         variant="primary"
@@ -348,6 +441,18 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-ios-secondary">
+            {hasSegFilter && (
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-zinc-900 text-white font-medium">
+                <span>Segmen: {activeSegmentLabel}</span>
+                <button
+                  type="button"
+                  onClick={clearSegmentFilter}
+                  className="underline hover:opacity-80 cursor-pointer"
+                >
+                  Reset
+                </button>
+              </span>
+            )}
             {(
               [
                 { key: 'narrative', label: 'Narasi' },
@@ -360,6 +465,9 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                 { key: 'susDiagnostics', label: 'Diagnostik Q1–Q10' },
                 { key: 'customSurvey', label: 'Survei' },
                 { key: 'profiles', label: 'Profil' },
+                ...((data.crossTabs?.length ?? 0) > 0
+                  ? [{ key: 'crossTabs' as const, label: 'Cross-Tab Segmen' }]
+                  : []),
               ] as const
             ).map((item) => (
               <label key={item.key} className="inline-flex items-center gap-1 cursor-pointer">

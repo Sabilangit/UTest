@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Film, Play, Search, Trash2 } from 'lucide-react';
+import { AlertTriangle, Eye, EyeOff, Film, Play, Search, Trash2 } from 'lucide-react';
+import type { SessionQualityFlag } from '@utest/shared';
 import { EmptyState } from '../EmptyState.js';
 import { TableSkeleton } from '../Skeletons.js';
 import { SessionStatusBadge, ViewportBadge } from '../StatusBadge.js';
@@ -15,6 +16,9 @@ export interface ReplaySessionItem {
   susScore: number | null;
   startedAt: string;
   hasReplay: boolean;
+  excludedFromStats?: boolean;
+  qualityFlags?: SessionQualityFlag[];
+  avgTaskDurationSec?: number | null;
   issueCount?: number;
   failedTaskCount?: number;
 }
@@ -33,6 +37,7 @@ interface SessionsReplayTabProps {
   selectedSessionIds: string[];
   onChangeSelectedSessionIds: (next: string[] | ((prev: string[]) => string[])) => void;
   onRequestDelete: (req: ReplayDeleteRequest) => void;
+  onToggleExclude?: (sessionId: string, excluded: boolean) => void;
 }
 
 export function SessionsReplayTab({
@@ -44,12 +49,16 @@ export function SessionsReplayTab({
   selectedSessionIds,
   onChangeSelectedSessionIds,
   onRequestDelete,
+  onToggleExclude,
 }: SessionsReplayTabProps) {
   const [sessionSearch, setSessionSearch] = useState('');
   const [sessionQuickFilter, setSessionQuickFilter] = useState<
-    'all' | 'issues' | 'low_sus' | 'mobile' | 'desktop'
+    'all' | 'issues' | 'quality' | 'excluded' | 'low_sus' | 'mobile' | 'desktop'
   >('all');
   const selectAllRef = useRef<HTMLInputElement | null>(null);
+
+  const flaggedCount = sessions.filter((s) => (s.qualityFlags?.length ?? 0) > 0).length;
+  const excludedCount = sessions.filter((s) => s.excludedFromStats).length;
 
   const filteredSessions = sessions.filter((s) => {
     const q = sessionSearch.trim().toLowerCase();
@@ -63,8 +72,14 @@ export function SessionsReplayTab({
     if (sessionQuickFilter === 'issues') {
       return (s.issueCount ?? 0) > 0 || (s.failedTaskCount ?? 0) > 0;
     }
+    if (sessionQuickFilter === 'quality') {
+      return (s.qualityFlags?.length ?? 0) > 0;
+    }
+    if (sessionQuickFilter === 'excluded') {
+      return Boolean(s.excludedFromStats);
+    }
     if (sessionQuickFilter === 'low_sus') {
-      return s.susScore !== null && s.susScore < 68;
+      return s.susScore !== null && s.susScore <= 70;
     }
     if (sessionQuickFilter === 'mobile') {
       return s.viewportBucket === 'mobile';
@@ -181,7 +196,12 @@ export function SessionsReplayTab({
               [
                 { id: 'all', label: 'Semua' },
                 { id: 'issues', label: 'Bermasalah' },
-                { id: 'low_sus', label: 'SUS < 68' },
+                { id: 'quality', label: flaggedCount > 0 ? `Outlier (${flaggedCount})` : 'Outlier' },
+                {
+                  id: 'excluded',
+                  label: excludedCount > 0 ? `Dikecualikan (${excludedCount})` : 'Dikecualikan',
+                },
+                { id: 'low_sus', label: 'SUS <= 70' },
                 { id: 'mobile', label: 'Mobile' },
                 { id: 'desktop', label: 'Desktop' },
               ] as const
@@ -223,6 +243,7 @@ export function SessionsReplayTab({
               <th className="px-4 py-2.5 font-medium">Perangkat</th>
               <th className="px-4 py-2.5 font-medium">Status</th>
               <th className="px-4 py-2.5 font-medium">Isu</th>
+              <th className="px-4 py-2.5 font-medium">Kualitas</th>
               <th className="px-4 py-2.5 font-medium">Skor SUS</th>
               <th className="px-4 py-2.5 font-medium text-right">Aksi</th>
             </tr>
@@ -230,17 +251,19 @@ export function SessionsReplayTab({
           <tbody className="divide-y divide-ios-sep tabular-nums">
             {filteredSessions.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-6 text-center text-ios-secondary">
+                <td colSpan={9} className="px-4 py-6 text-center text-ios-secondary">
                   Tidak ada sesi responden yang cocok dengan filter.
                 </td>
               </tr>
             ) : (
               filteredSessions.map((s) => {
                 const isSelected = validSelectedIds.includes(s.id);
+                const isExcluded = Boolean(s.excludedFromStats);
+                const qualityFlags = s.qualityFlags ?? [];
                 const susPill =
                   s.susScore === null
                     ? 'text-ios-secondary'
-                    : s.susScore >= 68
+                    : s.susScore > 70
                       ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30 px-2 py-0.5 rounded-full font-medium'
                       : s.susScore >= 50
                         ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 px-2 py-0.5 rounded-full font-medium'
@@ -248,9 +271,9 @@ export function SessionsReplayTab({
                 return (
                   <tr
                     key={s.id}
-                    className={
+                    className={`${
                       isSelected ? 'bg-ios-fill-secondary' : 'hover:bg-ios-fill-secondary'
-                    }
+                    } ${isExcluded ? 'opacity-60' : ''}`}
                   >
                     <td className="w-9 px-3 py-2.5">
                       <input
@@ -261,8 +284,13 @@ export function SessionsReplayTab({
                         className="cursor-pointer align-middle"
                       />
                     </td>
-                    <td className="px-4 py-2.5 font-semibold text-ios-ink">
-                      {s.participantCode}
+                    <td className="px-4 py-2.5 font-semibold text-ios-ink whitespace-nowrap">
+                      <span>{s.participantCode}</span>
+                      {isExcluded && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-zinc-200 text-zinc-700 dark:bg-zinc-700 dark:text-zinc-200">
+                          Dikecualikan
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-2.5 text-ios-ink">{s.participantName}</td>
                     <td className="px-4 py-2.5">
@@ -281,11 +309,53 @@ export function SessionsReplayTab({
                       )}
                     </td>
                     <td className="px-4 py-2.5">
+                      {qualityFlags.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {qualityFlags.map((flag) => (
+                            <span
+                              key={flag.code}
+                              title={flag.detail}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30"
+                            >
+                              <AlertTriangle className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                              {flag.label}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-ios-secondary text-[11px]">Normal</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5">
                       <span className={susPill}>
                         {s.susScore !== null ? s.susScore.toFixed(1) : '-'}
                       </span>
                     </td>
-                    <td className="px-4 py-2.5 text-right space-x-2 whitespace-nowrap">
+                    <td className="px-4 py-2.5 text-right space-x-1.5 whitespace-nowrap">
+                      {onToggleExclude && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleExclude(s.id, !isExcluded)}
+                          title={
+                            isExcluded
+                              ? 'Sertakan kembali ke statistik & laporan'
+                              : 'Kecualikan dari statistik & laporan tanpa menghapus'
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-ios-sep text-ios-ink hover:bg-ios-fill-secondary cursor-pointer"
+                        >
+                          {isExcluded ? (
+                            <>
+                              <Eye className="w-3 h-3" aria-hidden="true" />
+                              Sertakan
+                            </>
+                          ) : (
+                            <>
+                              <EyeOff className="w-3 h-3" aria-hidden="true" />
+                              Kecualikan
+                            </>
+                          )}
+                        </button>
+                      )}
                       <Link
                         to={`/studies/${studyId}/sessions/${s.id}`}
                         className={buttonClasses({ variant: 'primary', size: 'xs' })}

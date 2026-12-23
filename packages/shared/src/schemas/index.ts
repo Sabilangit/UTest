@@ -608,3 +608,7 @@ export const participantPinNoteSchema = z.object({
   pageUrl: z.string().trim().max(512).optional().default(''),
   timestampMs: z.number().int().nonnegative(),
 });
+
+export const excludeSessionSchema = z.object({
+  excluded: z.boolean(),
+});

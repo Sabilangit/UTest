@@ -33,6 +33,10 @@ import {
   DEFAULT_COMBINED_TABLE_OPTIONS,
   createCombinedOptionsFromPreset,
   mergeReportBundles,
+  evaluateSessionQuality,
+  computeNumericMedian,
+  computeSegmentCrossTabs,
+  excludeSessionSchema,
   type MergeableReportBundle,
 } from '../index.js';
 
@@ -837,5 +841,74 @@ describe('mergeReportBundles', () => {
     assert.equal(sep.perStudy[1].profiles[1].participantCode, 'R2');
     assert.equal(sep.comparisonRows.length, 3);
     assert.equal(sep.comparisonRows[2].isCombined, true);
+  });
+});
+
+describe('evaluateSessionQuality & computeSegmentCrossTabs', () => {
+  it('flags straight-lining SUS, absolute/relative speeders, and all-failed sessions accurately', () => {
+    assert.equal(computeNumericMedian([10, 40, 20, 30]), 25);
+    assert.equal(computeNumericMedian([]), null);
+
+    const straightAndFast = evaluateSessionQuality({
+      susAnswers: [4, 4, 4, 4, 4, 4, 4, 4, 4, 4],
+      taskDurationsSec: [1.5, 2.0],
+      taskStatuses: ['give_up', 'drop_off'],
+      studyMedianTaskDurationSec: 30,
+      studySessionCount: 6,
+    });
+    assert.equal(straightAndFast.isFlagged, true);
+    assert.deepEqual(
+      straightAndFast.flags.map((f) => f.code),
+      ['sus_straight_lining', 'speeder', 'all_failed'],
+    );
+
+    const clean = evaluateSessionQuality({
+      susAnswers: [4, 2, 4, 2, 4, 2, 4, 2, 4, 2],
+      taskDurationsSec: [24, 32],
+      taskStatuses: ['success', 'success'],
+      studyMedianTaskDurationSec: 30,
+      studySessionCount: 6,
+    });
+    assert.equal(clean.isFlagged, false);
+    assert.equal(clean.flags.length, 0);
+    assert.equal(clean.avgTaskDurationSec, 28);
+
+    assert.equal(excludeSessionSchema.safeParse({ excluded: true }).success, true);
+    assert.equal(excludeSessionSchema.safeParse({ excluded: 'yes' }).success, false);
+  });
+
+  it('computes viewport and profile cross-tabs with exact metrics per segment', () => {
+    const groups = computeSegmentCrossTabs({
+      profileFields: [
+        { id: 'role', label: 'Peran', fieldType: 'select', required: true },
+        { id: 'only_one', label: 'Konstan', fieldType: 'text', required: false },
+      ],
+      sessions: [
+        { id: 's1', viewportBucket: 'desktop', status: 'completed', participantProfile: { role: 'Mahasiswa', only_one: 'X' }, susScore: 80 },
+        { id: 's2', viewportBucket: 'mobile', status: 'completed', participantProfile: { role: 'Umum', only_one: 'X' }, susScore: 50 },
+        { id: 's3', viewportBucket: 'mobile', status: 'abandoned', participantProfile: { role: 'Umum', only_one: 'X' }, susScore: null },
+      ],
+      attempts: [
+        { sessionId: 's1', missionId: 'm1', status: 'success', durationSec: 20, usedHint: false, wrongClickCount: 0, offPathCount: 0, rageClickCount: 0, deadClickCount: 0 },
+        { sessionId: 's2', missionId: 'm1', status: 'success', durationSec: 40, usedHint: true, wrongClickCount: 1, offPathCount: 0, rageClickCount: 0, deadClickCount: 0 },
+        { sessionId: 's3', missionId: 'm1', status: 'drop_off', durationSec: 60, usedHint: false, wrongClickCount: 0, offPathCount: 0, rageClickCount: 0, deadClickCount: 0 },
+      ],
+    });
+
+    assert.equal(groups.length, 2); // viewport + role (only_one skipped because < 2 distinct values)
+    const vp = groups.find((g) => g.dimensionId === 'viewport')!;
+    const desktopRow = vp.rows.find((r) => r.segmentKey === 'desktop')!;
+    const mobileRow = vp.rows.find((r) => r.segmentKey === 'mobile')!;
+    const totalRow = vp.rows.find((r) => r.isTotal)!;
+
+    assert.equal(desktopRow.learnabilityPct, 100);
+    assert.equal(desktopRow.avgSusScore, 80);
+    assert.equal(desktopRow.susAcceptability, 'Acceptable');
+    assert.equal(mobileRow.learnabilityPct, 50);
+    assert.equal(mobileRow.errorRatePct, 100);
+    assert.equal(mobileRow.avgSusScore, 50);
+    assert.equal(mobileRow.susAcceptability, 'Marginal');
+    assert.equal(totalRow.respondentCount, 3);
+    assert.equal(totalRow.avgSusScore, 65);
   });
 });

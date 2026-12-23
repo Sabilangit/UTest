@@ -1,5 +1,6 @@
 import type {
   ProfileFieldDef,
+  SegmentCrossTabGroup,
   StudyIssueDto,
   TaskScenarioRow,
   UsabilityMetricsSummary,
@@ -24,6 +25,7 @@ export interface PrintReportData {
   sus: SusAndProfileProps['sus'];
   customSurvey?: CustomSurveySummary[];
   issues?: StudyIssueDto[];
+  crossTabs?: SegmentCrossTabGroup[];
 }
 
 export interface PrintAnalyticsData {

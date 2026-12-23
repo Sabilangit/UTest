@@ -260,6 +260,7 @@ export const sessions = pgTable(
       .references(() => studies.id, { onDelete: 'cascade' }),
 
     isPreview: boolean('is_preview').default(false).notNull(),
+    excludedFromStats: boolean('excluded_from_stats').default(false).notNull(),
     previewMissionVersions: jsonb('preview_mission_versions').$type<Record<string, string>>(),
 
     inviteSource: varchar('invite_source', { length: 16 }).$type<InviteSource>(),

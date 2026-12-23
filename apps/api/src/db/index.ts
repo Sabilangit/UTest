@@ -213,6 +213,10 @@ export function ensureResearchUpgradeSchema(): Promise<void> {
               SELECT 1 FROM information_schema.columns
               WHERE table_schema = 'public' AND table_name = 'mission_results' AND column_name = 'feedback_tags'
             )
+            AND EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'sessions' AND column_name = 'excluded_from_stats'
+            )
           ) AS ready
         `);
         if (Boolean(rows[0]?.ready)) return;
@@ -227,6 +231,7 @@ export function ensureResearchUpgradeSchema(): Promise<void> {
           ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "consent_text" text DEFAULT 'Saya menyetujui aktivitas klik, navigasi, dan masukan saya direkam untuk keperluan evaluasi usability. Input sensitif seperti kata sandi disamarkan secara otomatis.' NOT NULL;
           ALTER TABLE "studies" ADD COLUMN IF NOT EXISTS "device_policy" varchar(24) DEFAULT 'any' NOT NULL;
           ALTER TABLE "sessions" ADD COLUMN IF NOT EXISTS "consent_accepted_at" timestamp with time zone;
+          ALTER TABLE "sessions" ADD COLUMN IF NOT EXISTS "excluded_from_stats" boolean DEFAULT false NOT NULL;
           ALTER TABLE "mission_results" ADD COLUMN IF NOT EXISTS "feedback_tags" jsonb DEFAULT '[]'::jsonb NOT NULL;
           CREATE TABLE IF NOT EXISTS "study_issues" (
             "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,

@@ -3,6 +3,7 @@ import {
   INVITE_SOURCES,
   buildAutoIssueFlags,
   calculateSusBreakdown,
+  computeSegmentCrossTabs,
   computeUsabilityMetrics,
   formatMissionObjective,
   generateNarrativeSummary,
@@ -53,7 +54,7 @@ export async function getStudyAnalyticsAndTables(
   await ensureResearchUpgradeSchema();
   await resolveExpiredDropOffs(studyId);
 
-  const [studyRow, studyMissions, allStudySessions, studyQuestions] = await Promise.all([
+  const [studyRow, studyMissions, allStudySessionsRaw, studyQuestions] = await Promise.all([
     preloadedStudy
       ? Promise.resolve(preloadedStudy)
       : db.select().from(studies).where(eq(studies.id, studyId)).then((rows) => rows[0]),
@@ -75,6 +76,9 @@ export async function getStudyAnalyticsAndTables(
   ]);
   const study = studyRow;
   if (!study) return null;
+
+  const excludedCount = allStudySessionsRaw.filter((s) => s.excludedFromStats).length;
+  const allStudySessions = allStudySessionsRaw.filter((s) => !s.excludedFromStats);
 
   const profileFields = (study.profileFields ?? []) as ProfileFieldDef[];
   const viewports = { desktop: 0, tablet: 0, mobile: 0 };
@@ -103,6 +107,7 @@ export async function getStudyAnalyticsAndTables(
 
   const filterOptions = {
     totalUnfilteredSessions: allStudySessions.length,
+    excludedCount,
     viewports,
     profileValues,
   };
@@ -503,6 +508,38 @@ export async function getStudyAnalyticsAndTables(
   });
 
   const isUnfiltered = !filters?.viewport && (!filters?.profileFieldId || !filters?.profileValue);
+  const allIncludedSessionIds = allStudySessions.map((s) => s.id);
+  const crossTabResults = isUnfiltered
+    ? allResults
+    : allIncludedSessionIds.length > 0
+      ? await db
+          .select()
+          .from(missionResults)
+          .where(inArray(missionResults.sessionId, allIncludedSessionIds))
+      : [];
+
+  const crossTabs = computeSegmentCrossTabs({
+    sessions: allStudySessions.map((s) => ({
+      id: s.id,
+      viewportBucket: s.viewportBucket as ViewportBucket,
+      status: s.status,
+      participantProfile: s.participantProfile ?? {},
+      susScore: s.susScore,
+    })),
+    attempts: crossTabResults.map((r) => ({
+      sessionId: r.sessionId,
+      missionId: r.missionId,
+      status: r.status,
+      durationSec: r.durationMs !== null ? Math.round((r.durationMs / 1000) * 100) / 100 : 0,
+      usedHint: r.usedHint,
+      wrongClickCount: r.wrongClickCount,
+      offPathCount: r.offPathCount,
+      rageClickCount: r.rageClickCount,
+      deadClickCount: r.deadClickCount,
+    })),
+    profileFields,
+  });
+
   const { issues: clusteredIssues } = await getStudyIssuesWithEvidence(studyId, {
     missions: studyMissions,
     sessions: allStudySessions,
@@ -537,6 +574,7 @@ export async function getStudyAnalyticsAndTables(
       narrativeSummary,
       usabilityMetrics,
       filterOptions,
+      crossTabs,
       funnel: narrativeTasks.map((t) => ({
         orderIndex: t.orderIndex,
         title: t.title,
@@ -550,6 +588,7 @@ export async function getStudyAnalyticsAndTables(
     tables: {
       narrativeSummary,
       filterOptions,
+      crossTabs,
       profiles,
       taskScenarios,
       usabilityMetrics,

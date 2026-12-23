@@ -37,6 +37,11 @@ import {
   type AcademicPdfSections,
 } from '../../utils/academicPdf.js';
 import {
+  buildCombinedAcademicDocx,
+  buildCombinedAcademicMarkdown,
+  triggerFileDownload,
+} from '../../utils/academicExport.js';
+import {
   createDefaultAcademicMeta,
   loadAcademicMeta,
   saveAcademicMeta,
@@ -227,6 +232,21 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
     } finally {
       setDownloadingPdf(false);
     }
+  };
+
+  const handleDownloadDocx = () => {
+    if (!merged) return;
+    const blob = buildCombinedAcademicDocx({ merged, meta, sections });
+    triggerFileDownload(blob, `utest-laporan-gabungan-${merged.sources.length}-studi.docx`);
+    toast('File Word (.docx) gabungan berhasil diunduh');
+  };
+
+  const handleDownloadMarkdown = () => {
+    if (!merged) return;
+    const md = buildCombinedAcademicMarkdown({ merged, meta, sections });
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    triggerFileDownload(blob, `utest-laporan-gabungan-${merged.sources.length}-studi.md`);
+    toast('File Markdown (.md) gabungan berhasil diunduh');
   };
 
   const allStudies = studiesQuery.data?.studies ?? [];
@@ -664,6 +684,14 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
               {merged.totalOpportunities} percobaan task
             </span>
             <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={handleDownloadMarkdown}>
+                <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                Markdown (.md)
+              </Button>
+              <Button variant="secondary" size="sm" onClick={handleDownloadDocx}>
+                <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                Word (.docx)
+              </Button>
               <a
                 href={csvHref}
                 className={buttonClasses({ variant: 'secondary', size: 'sm' })}

@@ -46,7 +46,7 @@ function susBadgeClasses(score: number | null): string {
   if (score === null) {
     return 'bg-ios-surface text-ios-secondary border-ios-sep';
   }
-  if (score >= 68) {
+  if (score > 70) {
     return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30';
   }
   if (score >= 50) {

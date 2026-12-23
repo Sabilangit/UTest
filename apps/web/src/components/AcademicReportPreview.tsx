@@ -1018,6 +1018,54 @@ export function AcademicReportPreview({
             </div>
           )}
 
+          {/* Optional Segment Cross-Tabs */}
+          {sections.crossTabs !== false && data.crossTabs && data.crossTabs.length > 0 && (
+            <div className="space-y-4 pt-2">
+              <h3 className="text-sm font-bold text-zinc-950">D. Perbandingan Segmen (Cross-Tab)</h3>
+              {data.crossTabs.map((grp) => (
+                <div key={grp.dimensionId} className="space-y-2 overflow-x-auto break-inside-avoid">
+                  <table className="w-full text-xs border border-zinc-900 border-collapse tabular-nums">
+                    <thead>
+                      <tr>
+                        <th className={thCls}>{grp.dimensionLabel}</th>
+                        <th className={thCls}>Resp.</th>
+                        <th className={thCls}>Learnability</th>
+                        <th className={thCls}>Efficiency</th>
+                        <th className={thCls}>Error Rate</th>
+                        <th className={thCls}>SUS</th>
+                        <th className={thCls}>Grade</th>
+                        <th className={thCls}>Kategori</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {grp.rows.map((r) => (
+                        <tr key={r.segmentKey} className={r.isTotal ? 'bg-zinc-100 font-bold' : ''}>
+                          <td className={tdCls}>{r.segmentLabel}</td>
+                          <td className={`${tdCls} text-center`}>{r.respondentCount}</td>
+                          <td className={`${tdCls} text-center`}>{fmtDec(r.learnabilityPct, 2)}%</td>
+                          <td className={`${tdCls} text-center`}>{fmtDec(r.efficiencyAvgSec, 2)} dtk</td>
+                          <td className={`${tdCls} text-center`}>{fmtDec(r.errorRatePct, 2)}%</td>
+                          <td
+                            className={`${tdCls} text-center font-semibold ${
+                              !r.isTotal && r.avgSusScore !== null ? susTint(r.avgSusScore) : ''
+                            }`}
+                          >
+                            {r.avgSusScore !== null ? fmtDec(r.avgSusScore, 1) : '-'}
+                          </td>
+                          <td className={`${tdCls} text-center`}>{r.susGrade}</td>
+                          <td className={`${tdCls} text-center`}>{r.susAcceptability}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="text-xs font-bold text-center text-zinc-950">
+                    Perbandingan Metrik per Segmen ({grp.dimensionLabel})
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Final 4-Metric Summary Table */}
           <div id="acad-tbl-metrics" className="space-y-2 max-w-lg mx-auto break-inside-avoid pt-2">
             <table className="w-full text-sm border border-zinc-900 border-collapse tabular-nums">

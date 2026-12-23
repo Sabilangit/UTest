@@ -12,3 +12,5 @@ export * from './utils/floating-position.js';
 export * from './utils/retest.js';
 export * from './utils/invitations.js';
 export * from './utils/report-merge.js';
+export * from './utils/quality.js';
+export * from './utils/crosstab.js';

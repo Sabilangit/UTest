@@ -14,6 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  SegmentCrossTabGroup,
+  SegmentCrossTabRow,
   StudyIssueDto,
   SusInterpretation,
   UsabilityMetricsSummary,
@@ -43,6 +45,7 @@ import {
 } from '../../components/analytics/AnalyticsKpiGrid.js';
 import { RetestComparison } from '../../components/analytics/RetestComparison.js';
 import { CheckpointTable } from '../../components/analytics/CheckpointTable.js';
+import { CrossTabComparisonCard } from '../../components/analytics/CrossTabComparisonCard.js';
 import { IssueSynthesisTab } from '../../components/analytics/IssueSynthesisTab.js';
 import {
   SessionsReplayTab,
@@ -59,6 +62,7 @@ import {
 
 interface FilterOptionsDto {
   totalUnfilteredSessions: number;
+  excludedCount?: number;
   viewports: { desktop: number; tablet: number; mobile: number };
   profileValues: Record<string, string[]>;
 }
@@ -84,6 +88,7 @@ interface AnalyticsOverviewResponse {
     narrativeSummary: string;
     usabilityMetrics?: UsabilityMetricsSummary;
     filterOptions?: FilterOptionsDto;
+    crossTabs?: SegmentCrossTabGroup[];
     funnel: FunnelItem[];
     segmentQuotas?: { segment: string; limit: number; completed: number; active: number; remaining: number }[] | null;
     inviteSources?: { source: 'direct' | 'whatsapp' | 'qr' | 'unknown'; started: number; completed: number }[];
@@ -268,6 +273,45 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     },
   });
 
+  const excludeSessionMutation = useMutation({
+    mutationFn: ({ sessionId, excluded }: { sessionId: string; excluded: boolean }) =>
+      apiFetch(`/api/studies/${studyId}/sessions/${sessionId}/exclude`, {
+        method: 'PATCH',
+        body: JSON.stringify({ excluded }),
+      }),
+    onMutate: async ({ sessionId, excluded }) => {
+      await queryClient.cancelQueries({ queryKey: ['study-sessions', studyId] });
+      const prevSessions = queryClient.getQueryData<{ sessions: ReplaySessionItem[] }>([
+        'study-sessions',
+        studyId,
+      ]);
+      if (prevSessions) {
+        queryClient.setQueryData<{ sessions: ReplaySessionItem[] }>(['study-sessions', studyId], {
+          sessions: prevSessions.sessions.map((s) =>
+            s.id === sessionId ? { ...s, excludedFromStats: excluded } : s,
+          ),
+        });
+      }
+      return { prevSessions };
+    },
+    onSuccess: (_res, vars) => {
+      toast(
+        vars.excluded
+          ? 'Sesi dikecualikan dari statistik & laporan'
+          : 'Sesi disertakan kembali ke statistik & laporan',
+      );
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prevSessions) {
+        queryClient.setQueryData(['study-sessions', studyId], ctx.prevSessions);
+      }
+      toast('Gagal memperbarui status pengecualian sesi', 'error');
+    },
+    onSettled: () => {
+      invalidateSessionQueries();
+    },
+  });
+
   const requestDeleteSingle = (target: DeleteSessionRequest) => {
     const profileName =
       target.participantName ??
@@ -347,15 +391,15 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               items={[
                 {
                   id: 'print-academic',
-                  label: 'PDF Akademik',
+                  label: 'PDF / Word / MD Akademik',
                   icon: FileText,
-                  to: `/studies/${studyId}/report-print?format=academic`,
+                  to: `/studies/${studyId}/report-print?format=academic${segParams.toString() ? `&${segParams.toString()}` : ''}`,
                 },
                 {
                   id: 'print',
                   label: 'Cetak Ringkas',
                   icon: Printer,
-                  to: `/studies/${studyId}/report-print?format=summary`,
+                  to: `/studies/${studyId}/report-print?format=summary${segParams.toString() ? `&${segParams.toString()}` : ''}`,
                 },
                 {
                   id: 'xlsx',
@@ -531,6 +575,21 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
             );
           })()}
 
+        {analytics.filterOptions && (analytics.filterOptions.excludedCount ?? 0) > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200">
+            <span className="tabular-nums">
+              {analytics.filterOptions.excludedCount} sesi ditandai outlier / dikecualikan dari statistik &amp; laporan.
+            </span>
+            <button
+              type="button"
+              onClick={() => setTab('replay')}
+              className="font-semibold underline hover:opacity-80 cursor-pointer"
+            >
+              Kelola di Sesi &amp; Replay
+            </button>
+          </div>
+        )}
+
         {tab === 'overview' && (
           <div
             id="analytics-panel-overview"
@@ -596,6 +655,30 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               onOpenSusTab={() => setTab('sus')}
               onOpenTaskTab={(fIdx) => setTab('tasks', fIdx)}
             />
+
+            {analytics.crossTabs && analytics.crossTabs.length > 0 && (
+              <CrossTabComparisonCard
+                groups={analytics.crossTabs}
+                activeViewport={viewportFilter}
+                activeProfileField={profileFieldFilter}
+                activeProfileValue={profileValueFilter}
+                onSelectSegment={(filter: SegmentCrossTabRow['filterParam']) => {
+                  if (filter.viewport) {
+                    setViewportFilter(filter.viewport);
+                    setProfileFieldFilter('');
+                    setProfileValueFilter('');
+                  } else if (filter.profileFieldId && filter.profileValue) {
+                    setViewportFilter('all');
+                    setProfileFieldFilter(filter.profileFieldId);
+                    setProfileValueFilter(filter.profileValue);
+                  } else {
+                    setViewportFilter('all');
+                    setProfileFieldFilter('');
+                    setProfileValueFilter('');
+                  }
+                }}
+              />
+            )}
           </div>
         )}
 
@@ -695,6 +778,9 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               selectedSessionIds={selectedSessionIds}
               onChangeSelectedSessionIds={setSelectedSessionIds}
               onRequestDelete={setDeleteDialog}
+              onToggleExclude={(sessionId, excluded) =>
+                excludeSessionMutation.mutate({ sessionId, excluded })
+              }
             />
           </div>
         )}

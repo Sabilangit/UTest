@@ -4,8 +4,11 @@ import { and, asc, desc, eq, gt, inArray, lt, or } from 'drizzle-orm';
 import {
   buildAutoIssueFlags,
   bulkDeleteSessionsSchema,
+  computeNumericMedian,
   createReplayNoteSchema,
   createStudyIssueSchema,
+  evaluateSessionQuality,
+  excludeSessionSchema,
   extractScreenId,
   normalizeUrl,
   screenPageUrl,
@@ -161,7 +164,13 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
       .selectDistinct({ pageUrl: clickEvents.pageUrl })
       .from(clickEvents)
       .innerJoin(sessions, eq(sessions.id, clickEvents.sessionId))
-      .where(and(eq(clickEvents.studyId, studyId), eq(sessions.isPreview, false)))
+      .where(
+        and(
+          eq(clickEvents.studyId, studyId),
+          eq(sessions.isPreview, false),
+          eq(sessions.excludedFromStats, false),
+        ),
+      )
       .orderBy(asc(clickEvents.pageUrl)),
     study.targetType === 'prototype'
       ? db
@@ -215,6 +224,7 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
     eq(clickEvents.pageUrl, activeUrl),
     eq(clickEvents.viewportBucket, viewportBucket),
     eq(sessions.isPreview, false),
+    eq(sessions.excludedFromStats, false),
   ];
   if (missionId) {
     clickFilters.push(eq(clickEvents.missionId, missionId));
@@ -401,6 +411,7 @@ analyticsRoutes.get('/:studyId/snapshots/:snapshotId/asset', async (c) => {
 });
 
 analyticsRoutes.get('/:studyId/sessions', async (c) => {
+  await ensureResearchUpgradeSchema();
   const user = c.get('user');
   const { studyId } = c.req.param();
   const { error } = await getOwnedStudy(c, studyId, user.sub);
@@ -421,9 +432,17 @@ analyticsRoutes.get('/:studyId/sessions', async (c) => {
           .where(inArray(missionResults.sessionId, sessionIds))
       : [];
 
-  const issueBySession = new Map<string, { issueCount: number; failedTaskCount: number }>();
+  const issueBySession = new Map<
+    string,
+    { issueCount: number; failedTaskCount: number; durationsSec: number[]; statuses: string[] }
+  >();
   for (const r of allResults) {
-    const cur = issueBySession.get(r.sessionId) ?? { issueCount: 0, failedTaskCount: 0 };
+    const cur = issueBySession.get(r.sessionId) ?? {
+      issueCount: 0,
+      failedTaskCount: 0,
+      durationsSec: [],
+      statuses: [],
+    };
     const flags = buildAutoIssueFlags({
       status: r.status as MissionResultStatus,
       usedHint: r.usedHint,
@@ -440,12 +459,39 @@ analyticsRoutes.get('/:studyId/sessions', async (c) => {
     if (r.status === 'give_up' || r.status === 'drop_off') {
       cur.failedTaskCount += 1;
     }
+    if (r.durationMs !== null && r.durationMs > 0) {
+      cur.durationsSec.push(Math.round((r.durationMs / 1000) * 100) / 100);
+    }
+    cur.statuses.push(r.status);
     issueBySession.set(r.sessionId, cur);
   }
 
+  const perSessionAvgDurations: number[] = [];
+  for (const s of rows) {
+    const info = issueBySession.get(s.id);
+    if (info && info.durationsSec.length > 0) {
+      perSessionAvgDurations.push(
+        info.durationsSec.reduce((a, b) => a + b, 0) / info.durationsSec.length,
+      );
+    }
+  }
+  const studyMedianTaskDurationSec = computeNumericMedian(perSessionAvgDurations);
+
   return c.json({
     sessions: rows.map((s) => {
-      const counts = issueBySession.get(s.id) ?? { issueCount: 0, failedTaskCount: 0 };
+      const counts = issueBySession.get(s.id) ?? {
+        issueCount: 0,
+        failedTaskCount: 0,
+        durationsSec: [],
+        statuses: [],
+      };
+      const quality = evaluateSessionQuality({
+        susAnswers: s.susAnswers,
+        taskDurationsSec: counts.durationsSec,
+        taskStatuses: counts.statuses,
+        studyMedianTaskDurationSec,
+        studySessionCount: rows.length,
+      });
       return {
         id: s.id,
         participantCode: `R${s.participantSeq ?? '?'}`,
@@ -456,11 +502,43 @@ analyticsRoutes.get('/:studyId/sessions', async (c) => {
         startedAt: s.startedAt,
         completedAt: s.completedAt,
         hasReplay: s.replayBytesTotal > 0,
+        excludedFromStats: s.excludedFromStats,
+        qualityFlags: quality.flags,
+        avgTaskDurationSec: quality.avgTaskDurationSec,
         issueCount: counts.issueCount,
         failedTaskCount: counts.failedTaskCount,
       };
     }),
   });
+});
+
+analyticsRoutes.patch('/:studyId/sessions/:sessionId/exclude', async (c) => {
+  await ensureResearchUpgradeSchema();
+  const user = c.get('user');
+  const { studyId, sessionId } = c.req.param();
+  const { error } = await getOwnedStudy(c, studyId, user.sub);
+  if (error) return error;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = excludeSessionSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Payload pengecualian sesi tidak valid.');
+  }
+
+  const [updated] = await db
+    .update(sessions)
+    .set({ excludedFromStats: parsed.data.excluded })
+    .where(
+      and(
+        eq(sessions.id, sessionId),
+        eq(sessions.studyId, studyId),
+        eq(sessions.isPreview, false),
+      ),
+    )
+    .returning({ id: sessions.id, excludedFromStats: sessions.excludedFromStats });
+
+  if (!updated) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+  return c.json({ session: updated });
 });
 
 analyticsRoutes.post('/:studyId/sessions/bulk-delete', async (c) => {
