@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeftRight, Copy, Download, FileSpreadsheet } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowLeftRight, Copy, Download, FileSpreadsheet, FileText } from 'lucide-react';
 import type { SusInterpretation } from '@utest/shared';
 import { apiFetch, type StudyListItem } from '../api/client.js';
 import { Modal } from './Modal.js';
@@ -41,7 +42,7 @@ interface CombinedSummaryResponse {
 
 function susBadgeClass(score: number | null): string {
   if (score === null) return 'bg-ios-fill-secondary text-ios-secondary border-ios-sep';
-  if (score >= 68) {
+  if (score > 70) {
     return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30';
   }
   if (score >= 50) {
@@ -188,6 +189,9 @@ export function CombinedReportModal({ open, studies, onClose }: CombinedReportMo
     : undefined;
   const csvHref = hasSelection
     ? `/api/studies/combined/export.csv?ids=${encodeURIComponent(idsParam)}&type=sus_calc`
+    : undefined;
+  const pdfReportHref = hasSelection
+    ? `/studies/combined-report?ids=${encodeURIComponent(idsParam)}`
     : undefined;
 
   const studyA = summaryQuery.data?.studies.find((s) => s.studyId === studyAId) ?? null;
@@ -545,7 +549,23 @@ export function CombinedReportModal({ open, studies, onClose }: CombinedReportMo
           Salin Ringkasan
         </Button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to={pdfReportHref ?? '/studies/combined-report'}
+            onClick={(e) => {
+              if (!hasSelection) e.preventDefault();
+              else onClose();
+            }}
+            aria-disabled={!hasSelection}
+            className={buttonClasses({
+              variant: 'secondary',
+              size: 'sm',
+              className: !hasSelection ? 'opacity-45 pointer-events-none' : '',
+            })}
+          >
+            <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+            PDF Akademik Gabungan
+          </Link>
           <a
             href={csvHref}
             onClick={(e) => {

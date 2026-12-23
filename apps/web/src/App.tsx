@@ -23,6 +23,11 @@ const StudyAnalyticsPage = lazy(() =>
 const ReportPrintPage = lazy(() =>
   import('./pages/dashboard/ReportPrintPage.js').then((m) => ({ default: m.ReportPrintPage })),
 );
+const CombinedReportPage = lazy(() =>
+  import('./pages/dashboard/CombinedReportPage.js').then((m) => ({
+    default: m.CombinedReportPage,
+  })),
+);
 const SessionReplayPage = lazy(() =>
   import('./pages/dashboard/SessionReplayPage.js').then((m) => ({ default: m.SessionReplayPage })),
 );
@@ -172,6 +177,12 @@ export function App() {
             <Route
               path="/studies"
               element={<ProtectedRoute>{(user) => <StudyListPage user={user} />}</ProtectedRoute>}
+            />
+            <Route
+              path="/studies/combined-report"
+              element={
+                <ProtectedRoute>{(user) => <CombinedReportPage user={user} />}</ProtectedRoute>
+              }
             />
             <Route
               path="/studies/:id/edit"

@@ -86,6 +86,14 @@ combinedExportRoutes.get('/summary', async (c) => {
   });
 });
 
+combinedExportRoutes.get('/reports', async (c) => {
+  const user = c.get('user');
+  const { error, bundles } = await resolveOwnedBundles(c, user.sub);
+  if (error || !bundles) return error;
+
+  return c.json({ bundles });
+});
+
 combinedExportRoutes.get('/export.xlsx', async (c) => {
   const user = c.get('user');
   const { error, bundles } = await resolveOwnedBundles(c, user.sub);

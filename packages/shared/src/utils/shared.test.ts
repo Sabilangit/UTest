@@ -30,6 +30,10 @@ import {
   createReplayNoteSchema,
   missionStateSchema,
   updateStudySchema,
+  DEFAULT_COMBINED_TABLE_OPTIONS,
+  createCombinedOptionsFromPreset,
+  mergeReportBundles,
+  type MergeableReportBundle,
 } from '../index.js';
 
 describe('SUS Calculator & Interpretation', () => {
@@ -514,5 +518,324 @@ describe('Academic Usability Metrics & SUS Reference Ranges', () => {
     assert.match(sections.conclusion, /71,8/);
     assert.match(sections.conclusion, /Acceptable/);
     assert.match(sections.conclusion, /Tombol tersembunyi/);
+  });
+});
+
+function makeMockBundle(opts: {
+  id: string;
+  title: string;
+  profileFields: { id: string; label: string }[];
+  sessions: { id: string; code: string; name: string; profile: Record<string, string> }[];
+  tasks: {
+    orderIndex: number;
+    title: string;
+    rows: { sessionId: string; code: string; durationSec: number; clicks: number; status: 'success' | 'give_up'; usedHint?: boolean; wrong?: number }[];
+  }[];
+  sus?: { sessionId: string; code: string; answers: number[] }[];
+  issues?: { id: string; title: string; severity: 0 | 1 | 2 | 3 | 4; evidence: { sessionId: string; code: string; offsetMs: number }[] }[];
+}): MergeableReportBundle {
+  const susRaw = opts.sus ?? [];
+  const susCalc = susRaw
+    .filter((r) => r.answers.length === 10 && r.answers.every((n) => n >= 1 && n <= 5))
+    .map((r) => {
+      const bd = calculateSusBreakdown(r.answers);
+      const interp = getSusInterpretation(bd.totalScore);
+      return {
+        sessionId: r.sessionId,
+        participantCode: r.code,
+        convertedScores: bd.convertedScores,
+        rawSum: bd.rawSum,
+        totalScore: bd.totalScore,
+        grade: interp.grade,
+        adjective: interp.adjective,
+        acceptability: interp.acceptability,
+      };
+    });
+  const avgSus =
+    susCalc.length > 0
+      ? Math.round((susCalc.reduce((a, b) => a + b.totalScore, 0) / susCalc.length) * 10) / 10
+      : null;
+
+  return {
+    study: {
+      id: opts.id,
+      title: opts.title,
+      baseUrl: 'https://example.test',
+      targetType: 'web',
+      profileFields: opts.profileFields.map((f) => ({
+        id: f.id,
+        label: f.label,
+        fieldType: 'text',
+        required: false,
+      })),
+    },
+    analytics: {
+      totalSessions: opts.sessions.length,
+      completedCount: opts.sessions.length,
+      overallCompletionRate: 100,
+      avgTaskDurationSec: 0,
+      avgSusScore: avgSus,
+      susInterpretation: avgSus !== null ? getSusInterpretation(avgSus) : null,
+    },
+    tables: {
+      profiles: opts.sessions.map((s) => ({
+        sessionId: s.id,
+        participantCode: s.code,
+        participantName: s.name,
+        viewportBucket: 'desktop',
+        status: 'completed',
+        profile: s.profile,
+      })),
+      tasks: opts.tasks.map((t) => ({
+        missionId: `${opts.id}-m${t.orderIndex}`,
+        orderIndex: t.orderIndex,
+        title: t.title,
+        issueSummary: {
+          unassistedSuccessCount: t.rows.filter((r) => r.status === 'success' && !r.usedHint).length,
+          manualHintCount: 0,
+          autoHintCount: 0,
+          wrongOrOffPathCount: 0,
+          rageOrDeadCount: 0,
+          failedCount: t.rows.filter((r) => r.status !== 'success').length,
+          issueFlaggedCount: 0,
+        },
+        maxDurationSec: Math.max(0, ...t.rows.map((r) => r.durationSec)),
+        quantitative: t.rows.map((r, ri) => ({
+          resultId: `${opts.id}-q-${t.orderIndex}-${ri}`,
+          sessionId: r.sessionId,
+          participantCode: r.code,
+          status: r.status,
+          durationSec: r.durationSec,
+          clickCount: r.clicks,
+          wrongClickCount: r.wrong ?? 0,
+          offPathCount: 0,
+          rageClickCount: 0,
+          deadClickCount: 0,
+          usedHint: Boolean(r.usedHint),
+          hintSource: r.usedHint ? 'manual' : 'none',
+          successRatePct: r.status === 'success' ? 100 : 0,
+        })),
+        summary: {
+          avgDurationSec: 0,
+          avgClicks: 0,
+          wrongClickTotal: 0,
+          offPathTotal: 0,
+          rageClickTotal: 0,
+          deadClickTotal: 0,
+          successRatePct: 0,
+        },
+        qualitative: t.rows.map((r, ri) => ({
+          resultId: `${opts.id}-ql-${t.orderIndex}-${ri}`,
+          sessionId: r.sessionId,
+          participantCode: r.code,
+          status: r.status,
+          usedHint: Boolean(r.usedHint),
+          hintSource: r.usedHint ? 'manual' : 'none',
+          seqScore: 5,
+          feedbackText: 'ok',
+          autoFlags: [],
+          usabilityIssue: '',
+          researcherNote: '',
+        })),
+      })),
+      sus: {
+        rawTable: susRaw.map((r) => ({ sessionId: r.sessionId, participantCode: r.code, answers: r.answers })),
+        calculationTable: susCalc,
+        avgSusScore: avgSus,
+        interpretation: avgSus !== null ? getSusInterpretation(avgSus) : null,
+      },
+      issues: (opts.issues ?? []).map((iss) => ({
+        id: iss.id,
+        studyId: opts.id,
+        missionId: `${opts.id}-m1`,
+        missionOrderIndex: 1,
+        missionTitle: 'Task 1',
+        title: iss.title,
+        description: '',
+        severity: iss.severity,
+        status: 'open',
+        tag: '',
+        evidenceCount: iss.evidence.length,
+        evidence: iss.evidence.map((e, ei) => ({
+          noteId: `${iss.id}-n${ei}`,
+          sessionId: e.sessionId,
+          participantCode: e.code,
+          missionOrderIndex: 1,
+          timestampMs: e.offsetMs,
+          offsetMs: e.offsetMs,
+          note: '',
+          tag: '',
+        })),
+        createdAt: '',
+        updatedAt: '',
+      })),
+    },
+  };
+}
+
+describe('mergeReportBundles', () => {
+  it('uses approved defaults: merged_all, sequential, prefixed', () => {
+    assert.equal(DEFAULT_COMBINED_TABLE_OPTIONS.preset, 'merged_all');
+    assert.equal(DEFAULT_COMBINED_TABLE_OPTIONS.taskAlignment, 'sequential');
+    assert.equal(DEFAULT_COMBINED_TABLE_OPTIONS.participantLabelMode, 'prefixed');
+  });
+
+  it('recalculates weighted averages from raw rows (no mean-of-means bias) and maps prefixed codes consistently', () => {
+    // S1 has 1 row (100s), S2 has 3 rows (20s each). Raw mean MUST be (100+60)/4 = 40s, NOT (100+20)/2 = 60s!
+    const b1 = makeMockBundle({
+      id: 'st1',
+      title: 'Studi Satu',
+      profileFields: [
+        { id: 'r', label: 'Peran' },
+        { id: 'a', label: 'Usia' },
+      ],
+      sessions: [{ id: 's1-1', code: 'R1', name: 'Andi', profile: { r: 'Mhs', a: '20' } }],
+      tasks: [
+        {
+          orderIndex: 1,
+          title: 'Login',
+          rows: [{ sessionId: 's1-1', code: 'R1', durationSec: 100, clicks: 10, status: 'success' }],
+        },
+      ],
+      sus: [{ sessionId: 's1-1', code: 'R1', answers: [3, 3, 3, 3, 3, 3, 3, 3, 3, 3] }], // 50.0
+      issues: [
+        { id: 'i1', title: 'Minor A', severity: 2, evidence: [{ sessionId: 's1-1', code: 'R1', offsetMs: 1000 }] },
+      ],
+    });
+    const b2 = makeMockBundle({
+      id: 'st2',
+      title: 'Studi Dua',
+      profileFields: [
+        { id: 'r', label: ' Peran ' },
+        { id: 'e', label: 'Pengalaman' },
+      ],
+      sessions: [
+        { id: 's2-1', code: 'R1', name: 'Budi', profile: { r: 'Dev', e: 'Baru' } },
+        { id: 's2-2', code: 'R2', name: 'Cici', profile: { r: 'Dev', e: 'Lama' } },
+        { id: 's2-3', code: 'R3', name: 'Dodi', profile: { r: 'PM', e: 'Baru' } },
+      ],
+      tasks: [
+        {
+          orderIndex: 1,
+          title: 'Login',
+          rows: [
+            { sessionId: 's2-1', code: 'R1', durationSec: 20, clicks: 4, status: 'success' },
+            { sessionId: 's2-2', code: 'R2', durationSec: 20, clicks: 4, status: 'success' },
+            { sessionId: 's2-3', code: 'R3', durationSec: 20, clicks: 4, status: 'give_up', wrong: 1 },
+          ],
+        },
+      ],
+      sus: [
+        { sessionId: 's2-1', code: 'R1', answers: [5, 1, 5, 1, 5, 1, 5, 1, 5, 1] }, // 100.0
+      ],
+      issues: [
+        { id: 'i2', title: 'Catastrophic B', severity: 4, evidence: [{ sessionId: 's2-3', code: 'R3', offsetMs: 5000 }] },
+      ],
+    });
+
+    const parallel = mergeReportBundles(
+      [b1, b2],
+      ['S1', 'S2'],
+      createCombinedOptionsFromPreset('merged_all', {
+        taskAlignment: 'parallel',
+        participantLabelMode: 'prefixed',
+      }),
+    );
+
+    assert.equal(parallel.tasksMerged.length, 1);
+    assert.equal(parallel.tasksMerged[0].summary.avgDurationSec, 40);
+    assert.equal(parallel.tasksMerged[0].summary.avgClicks, 5.5);
+    assert.equal(parallel.tasksMerged[0].summary.successRatePct, 75);
+    assert.equal(parallel.tasksMerged[0].quantitative[0].participantCode, 'S1-R1');
+    assert.equal(parallel.tasksMerged[0].quantitative[1].participantCode, 'S2-R1');
+    assert.equal(parallel.susMerged.avgSusScore, 75);
+    assert.deepEqual(parallel.unionProfileLabels, ['Peran', 'Usia', 'Pengalaman']);
+    assert.equal(parallel.issuesMerged[0].title, 'Catastrophic B');
+    assert.equal(parallel.issuesMerged[0].evidence[0].participantCode, 'S2-R3');
+    assert.equal(parallel.issuesMerged[1].evidence[0].participantCode, 'S1-R1');
+  });
+
+  it('supports renumber mode, sequential alignment, differing task counts warning, and study without SUS', () => {
+    const b1 = makeMockBundle({
+      id: 'a',
+      title: 'Alpha',
+      profileFields: [],
+      sessions: [{ id: 'sa1', code: 'R1', name: 'A1', profile: {} }],
+      tasks: [
+        {
+          orderIndex: 1,
+          title: 'T1',
+          rows: [{ sessionId: 'sa1', code: 'R1', durationSec: 10, clicks: 2, status: 'success' }],
+        },
+      ],
+      sus: [], // no SUS data!
+    });
+    const b2 = makeMockBundle({
+      id: 'b',
+      title: 'Beta',
+      profileFields: [],
+      sessions: [
+        { id: 'sb1', code: 'R1', name: 'B1', profile: {} },
+        { id: 'sb2', code: 'R2', name: 'B2', profile: {} },
+      ],
+      tasks: [
+        {
+          orderIndex: 1,
+          title: 'T1',
+          rows: [{ sessionId: 'sb1', code: 'R1', durationSec: 20, clicks: 3, status: 'success' }],
+        },
+        {
+          orderIndex: 2,
+          title: 'T2',
+          rows: [{ sessionId: 'sb2', code: 'R2', durationSec: 30, clicks: 4, status: 'success' }],
+        },
+      ],
+      sus: [{ sessionId: 'sb1', code: 'R1', answers: [4, 2, 4, 2, 4, 2, 4, 2, 4, 2] }], // 75.0
+    });
+
+    const parallelRenumber = mergeReportBundles(
+      [b1, b2],
+      ['S1', 'S2'],
+      createCombinedOptionsFromPreset('merged_all', {
+        taskAlignment: 'parallel',
+        participantLabelMode: 'renumber',
+      }),
+    );
+
+    // Warning for differing task counts + no SUS study
+    assert.ok(parallelRenumber.warnings.some((w) => w.includes('1 vs 2')));
+    assert.ok(parallelRenumber.warnings.some((w) => w.includes('S1')));
+    // Renumber R1..R3 consistently
+    assert.equal(parallelRenumber.profilesMerged.map((p) => p.participantCode).join(','), 'R1,R2,R3');
+    // Study without SUS must NOT drag down average SUS (must remain 75.0)
+    assert.equal(parallelRenumber.susMerged.avgSusScore, 75);
+    // Task 2 only has S2 row (no fake zero row for S1)
+    assert.equal(parallelRenumber.tasksMerged[1].quantitative.length, 1);
+    assert.equal(parallelRenumber.tasksMerged[1].summary.avgDurationSec, 30);
+
+    // Sequential mode produces 3 separate groups: [S1] Task 1, [S2] Task 1, [S2] Task 2
+    const seq = mergeReportBundles(
+      [b1, b2],
+      ['S1', 'S2'],
+      createCombinedOptionsFromPreset('merged_all', {
+        taskAlignment: 'sequential',
+        participantLabelMode: 'prefixed',
+      }),
+    );
+    assert.equal(seq.tasksMerged.length, 3);
+    assert.deepEqual(
+      seq.tasksMerged.map((t) => t.displayLabel),
+      ['[S1] Task 1', '[S2] Task 1', '[S2] Task 2'],
+    );
+    // Separated keeps original R1, R2 codes per study
+    const sep = mergeReportBundles(
+      [b1, b2],
+      ['S1', 'S2'],
+      createCombinedOptionsFromPreset('separated_by_study'),
+    );
+    assert.equal(sep.perStudy[1].profiles[0].participantCode, 'R1');
+    assert.equal(sep.perStudy[1].profiles[1].participantCode, 'R2');
+    assert.equal(sep.comparisonRows.length, 3);
+    assert.equal(sep.comparisonRows[2].isCombined, true);
   });
 });

@@ -11,3 +11,4 @@ export * from './utils/prototype.js';
 export * from './utils/floating-position.js';
 export * from './utils/retest.js';
 export * from './utils/invitations.js';
+export * from './utils/report-merge.js';
