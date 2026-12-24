@@ -4,9 +4,12 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import {
   FigmaDiagnosticAccumulator,
   clipHotspotBounds,
+  figmaRgbaToCss,
+  inferInitialVariablesFromActions,
   isAllowedFigmaImageUrl,
   mapFigmaOverlayPosition,
   mergeFigmaDiagnostics,
+  normalizeFigmaExpression,
   parseFigmaUrl,
   sanitizeFigmaNodeId,
   type FigmaImportDiagnostic,
@@ -15,10 +18,20 @@ import {
   type FigmaPlanFrame,
   type FigmaPlanHotspot,
   type FigmaPlanPage,
+  type PrototypeActionPayload,
+  type PrototypeActionStep,
   type PrototypeActionType,
+  type PrototypeFixedLayerMeta,
+  type PrototypeInteractiveInstanceMeta,
+  type PrototypeNestedScrollLayerMeta,
   type PrototypeOverlayPosition,
+  type PrototypeScreenMeta,
   type PrototypeScrollDirection,
   type PrototypeTransitionType,
+  type PrototypeTriggerConfig,
+  type PrototypeTriggerType,
+  type PrototypeVariableBindingMeta,
+  type PrototypeVariableValue,
 } from '@utest/shared';
 import { db } from '../db/index.js';
 import { prototypeScreens, studies } from '../db/schema.js';
@@ -48,18 +61,55 @@ export interface FigmaBox {
   height: number;
 }
 
+export interface FigmaRgba {
+  r: number;
+  g: number;
+  b: number;
+  a?: number;
+}
+
+export interface FigmaPaint {
+  type?: string;
+  visible?: boolean;
+  opacity?: number;
+  color?: FigmaRgba;
+}
+
+export interface FigmaTrigger {
+  type?: string;
+  timeout?: number;
+  delay?: number;
+  device?: string;
+  keyCodes?: number[];
+  mediaHitTime?: number;
+}
+
+export interface FigmaConditionalBlock {
+  condition?: unknown;
+  actions?: FigmaAction[];
+}
+
 export interface FigmaAction {
   type?: string;
   destinationId?: string | null;
   navigation?: string;
+  url?: string;
+  preserveScrollPosition?: boolean;
+  resetScrollPosition?: boolean;
+  resetInteractiveComponents?: boolean;
+  overlayRelativePosition?: { x: number; y: number } | null;
+  variableId?: string | null;
+  variableValue?: unknown;
+  conditionalBlocks?: FigmaConditionalBlock[];
   transition?: {
     type?: string;
     direction?: string;
+    duration?: number;
   } | null;
 }
 
 export interface FigmaInteraction {
-  trigger?: { type?: string } | null;
+  trigger?: FigmaTrigger | null;
   actions?: FigmaAction[];
 }
 
@@ -68,11 +118,32 @@ export interface FigmaNode {
   name?: string;
   type?: string;
   visible?: boolean;
+  clipsContent?: boolean;
   componentId?: string;
   overlayPositionType?: string;
+  overlayBackgroundInteraction?: string;
+  overlayBackground?: {
+    type?: string;
+    color?: FigmaRgba;
+  } | null;
   absoluteBoundingBox?: FigmaBox | null;
   overflowDirection?: string;
+  scrollBehavior?: string;
+  isFixed?: boolean;
   transitionNodeID?: string | null;
+  transitionDuration?: number;
+  characters?: string;
+  fills?: FigmaPaint[];
+  style?: {
+    fontFamily?: string;
+    fontSize?: number;
+    fontWeight?: number;
+    textAlignHorizontal?: string;
+  };
+  boundVariables?: {
+    characters?: { type?: string; id?: string };
+    visible?: { type?: string; id?: string };
+  };
   children?: FigmaNode[];
   interactions?: FigmaInteraction[];
 }
@@ -80,6 +151,11 @@ export interface FigmaNode {
 export interface FigmaPageNode extends FigmaNode {
   flowStartingPoints?: { nodeId: string; name?: string }[];
   prototypeStartNodeID?: string | null;
+  prototypeDevice?: {
+    type?: string;
+    size?: { width?: number; height?: number };
+    rotation?: string;
+  } | null;
 }
 
 interface FigmaFileResponse {
@@ -95,19 +171,44 @@ interface FigmaNodesResponse {
 }
 
 interface IndexedPageNode {
+  node: FigmaNode;
   name: string;
   type: string;
   visible: boolean;
   isTopLevelScreen: boolean;
+  pageId: string;
+  pageName: string;
+  sectionId?: string;
   overlayPositionType?: string;
+  overlayCloseOutside?: boolean;
+  overlayBackdropColor?: string | null;
+}
+
+interface FileInteractionIndex {
+  nodeById: Map<string, IndexedPageNode>;
+  topLevelFramesById: Map<
+    string,
+    {
+      node: FigmaNode & { absoluteBoundingBox: FigmaBox };
+      pageId: string;
+      pageName: string;
+      sectionId?: string;
+      viewportHeight?: number;
+    }
+  >;
+  sectionToFirstFrameId: Map<string, string>;
+  componentById: Map<string, FigmaNode>;
+  componentSetByComponentId: Map<string, FigmaNode>;
+  masterNodeById: Map<string, { node: FigmaNode; ownerComponentId: string }>;
 }
 
 const LEGACY_FRAME_LIMIT = 40;
-const MAX_SECTION_DEPTH = 5;
-const PAGE_TREE_CACHE_TTL_MS = 90_000;
-const PAGE_TREE_CACHE_MAX = 8;
+const MAX_CONTAINER_DEPTH = 12;
+const TREE_CACHE_TTL_MS = 300_000;
+const TREE_CACHE_MAX = 8;
 
 const pageTreeCache = new Map<string, { expiresAt: number; doc: FigmaPageNode }>();
+const fileTreeCache = new Map<string, { expiresAt: number; file: FigmaFileResponse }>();
 
 function hashTokenForCache(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex').slice(0, 16);
@@ -124,23 +225,129 @@ function getCachedPageTree(key: string): FigmaPageNode | null {
 }
 
 function setCachedPageTree(key: string, doc: FigmaPageNode) {
-  if (pageTreeCache.size >= PAGE_TREE_CACHE_MAX) {
+  if (pageTreeCache.size >= TREE_CACHE_MAX) {
     const oldest = pageTreeCache.keys().next().value;
     if (oldest !== undefined) pageTreeCache.delete(oldest);
   }
-  pageTreeCache.set(key, { expiresAt: Date.now() + PAGE_TREE_CACHE_TTL_MS, doc });
+  pageTreeCache.set(key, { expiresAt: Date.now() + TREE_CACHE_TTL_MS, doc });
+}
+
+function getCachedFileTree(key: string): FigmaFileResponse | null {
+  const entry = fileTreeCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    fileTreeCache.delete(key);
+    return null;
+  }
+  return entry.file;
+}
+
+function setCachedFileTree(key: string, file: FigmaFileResponse) {
+  if (fileTreeCache.size >= TREE_CACHE_MAX) {
+    const oldest = fileTreeCache.keys().next().value;
+    if (oldest !== undefined) fileTreeCache.delete(oldest);
+  }
+  fileTreeCache.set(key, { expiresAt: Date.now() + TREE_CACHE_TTL_MS, file });
 }
 
 function mapTransition(type?: string, direction?: string): PrototypeTransitionType {
   if (!type || type === 'INSTANT') return 'instant';
   if (type === 'DISSOLVE' || type === 'SMART_ANIMATE') return 'dissolve';
-  if (type === 'MOVE_IN' || type === 'PUSH' || type === 'SLIDE_IN') {
+  if (type === 'MOVE_IN' || type === 'PUSH' || type === 'SLIDE_IN' || type === 'MOVE_OUT' || type === 'SLIDE_OUT') {
     if (direction === 'RIGHT') return 'slide_right';
     if (direction === 'TOP') return 'slide_down';
     if (direction === 'BOTTOM') return 'slide_up';
     return 'slide_left';
   }
   return 'dissolve';
+}
+
+function mapScrollDirection(overflowDirection?: string): PrototypeScrollDirection {
+  if (overflowDirection === 'VERTICAL_SCROLLING' || overflowDirection === 'VERTICAL') {
+    return 'vertical';
+  }
+  if (overflowDirection === 'HORIZONTAL_SCROLLING' || overflowDirection === 'HORIZONTAL') {
+    return 'horizontal';
+  }
+  if (
+    overflowDirection === 'HORIZONTAL_AND_VERTICAL_SCROLLING' ||
+    overflowDirection === 'BOTH'
+  ) {
+    return 'both';
+  }
+  return 'none';
+}
+
+function normalizeDurationMs(raw: number | undefined, defaultMs = 0): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return defaultMs;
+  if (raw === 0) return 0;
+  // Figma REST API returns seconds (e.g. 0.3, 0.8, 2.5); values >= 30 are already ms
+  return raw < 30 ? Math.round(raw * 1000) : Math.round(raw);
+}
+
+function normalizeTriggerType(raw?: string): PrototypeTriggerType | null {
+  switch ((raw || 'ON_CLICK').toUpperCase()) {
+    case 'ON_CLICK':
+      return 'on_click';
+    case 'ON_PRESS':
+      return 'on_press';
+    case 'ON_HOVER':
+      return 'on_hover';
+    case 'MOUSE_ENTER':
+      return 'mouse_enter';
+    case 'MOUSE_LEAVE':
+      return 'mouse_leave';
+    case 'MOUSE_DOWN':
+      return 'mouse_down';
+    case 'MOUSE_UP':
+      return 'mouse_up';
+    case 'TOUCH_DOWN':
+      return 'touch_down';
+    case 'TOUCH_UP':
+      return 'touch_up';
+    case 'AFTER_TIMEOUT':
+      return 'after_timeout';
+    case 'ON_DRAG':
+      return 'on_drag';
+    case 'ON_KEY_DOWN':
+      return 'on_key_down';
+    default:
+      return null;
+  }
+}
+
+function inferDragDirectionFromActions(actions: FigmaAction[]): PrototypeTriggerConfig['dragDirection'] {
+  for (const a of actions) {
+    const dir = a.transition?.direction?.toUpperCase();
+    if (dir === 'LEFT') return 'left';
+    if (dir === 'RIGHT') return 'right';
+    if (dir === 'TOP') return 'down';
+    if (dir === 'BOTTOM') return 'up';
+  }
+  return 'any';
+}
+
+function extractOverlayMetaFromNode(node: FigmaNode): {
+  overlayPositionType?: PrototypeOverlayPosition;
+  overlayCloseOutside?: boolean;
+  overlayBackdropColor?: string | null;
+} {
+  const pos = node.overlayPositionType
+    ? mapFigmaOverlayPosition(node.overlayPositionType)
+    : undefined;
+  const closeOutside =
+    node.overlayBackgroundInteraction !== undefined
+      ? node.overlayBackgroundInteraction === 'CLOSE_ON_CLICK_OUTSIDE'
+      : true;
+  let backdropColor: string | null = null;
+  if (node.overlayBackground?.type === 'SOLID_COLOR' && node.overlayBackground.color) {
+    backdropColor = figmaRgbaToCss(node.overlayBackground.color);
+  }
+  return {
+    ...(pos ? { overlayPositionType: pos } : {}),
+    overlayCloseOutside: closeOutside,
+    overlayBackdropColor: backdropColor,
+  };
 }
 
 function hasPositiveBounds(n: FigmaNode): n is FigmaNode & { absoluteBoundingBox: FigmaBox } {
@@ -152,245 +359,666 @@ function hasPositiveBounds(n: FigmaNode): n is FigmaNode & { absoluteBoundingBox
   );
 }
 
+function getDeviceViewportHeight(page: FigmaPageNode): number | undefined {
+  const size = page.prototypeDevice?.size;
+  if (!size || typeof size.height !== 'number' || size.height <= 0) return undefined;
+  const rotated = page.prototypeDevice?.rotation === 'CCW_90';
+  const h = rotated ? (size.width ?? size.height) : size.height;
+  return h > 0 ? Math.round(h) : undefined;
+}
+
 /**
- * Collects screen-level FRAME/COMPONENT nodes directly on a page or inside nested SECTIONs
- * (up to depth 5, matching the Figma plugin). Records skipped GROUP containers holding frames.
+ * Collects screen-level FRAME / COMPONENT / INSTANCE nodes on a page, recursing through
+ * SECTION, GROUP, and extracting top-level COMPONENT_SET variants when used as screens.
  */
 export function collectPageFrames(
   page: FigmaNode,
   diag?: FigmaDiagnosticAccumulator,
   depth = 0,
-): (FigmaNode & { absoluteBoundingBox: FigmaBox })[] {
-  const out: (FigmaNode & { absoluteBoundingBox: FigmaBox })[] = [];
-  if (depth > MAX_SECTION_DEPTH) return out;
+  currentSectionId?: string,
+): (FigmaNode & { absoluteBoundingBox: FigmaBox; __sectionId?: string })[] {
+  const out: (FigmaNode & { absoluteBoundingBox: FigmaBox; __sectionId?: string })[] = [];
+  if (depth > MAX_CONTAINER_DEPTH) return out;
   for (const child of page.children ?? []) {
     if (child.visible === false) continue;
-    if ((child.type === 'FRAME' || child.type === 'COMPONENT') && hasPositiveBounds(child)) {
-      out.push(child);
+    if (
+      (child.type === 'FRAME' || child.type === 'COMPONENT' || child.type === 'INSTANCE') &&
+      hasPositiveBounds(child)
+    ) {
+      out.push(Object.assign(child, currentSectionId ? { __sectionId: currentSectionId } : {}));
     } else if (child.type === 'SECTION') {
-      out.push(...collectPageFrames(child, diag, depth + 1));
+      out.push(...collectPageFrames(child, diag, depth + 1, child.id));
     } else if (child.type === 'GROUP' && Array.isArray(child.children)) {
-      const hasInnerFrames = child.children.some(
-        (c) => c.visible !== false && (c.type === 'FRAME' || c.type === 'COMPONENT'),
-      );
-      if (hasInnerFrames && diag) {
-        diag.add(
-          'nested_container_skipped',
-          'info',
-          'Ada frame di dalam GROUP tingkat halaman yang tidak ikut diimpor. Keluarkan frame dari GROUP (atau pakai SECTION) jika itu adalah screen prototype.',
-          child.name || 'GROUP',
-        );
+      const inner = collectPageFrames(child, diag, depth + 1, currentSectionId);
+      out.push(...inner);
+    } else if (child.type === 'COMPONENT_SET' && Array.isArray(child.children)) {
+      // Only include COMPONENT_SET variants as top-level screens if they look like full screens
+      // (width >= 260 && height >= 400) or have outgoing prototype flow links
+      for (const variant of child.children) {
+        if (variant.visible === false || variant.type !== 'COMPONENT' || !hasPositiveBounds(variant)) {
+          continue;
+        }
+        const b = variant.absoluteBoundingBox;
+        const looksLikeScreen = b.width >= 260 && b.height >= 400;
+        if (looksLikeScreen) {
+          out.push(
+            Object.assign(variant, currentSectionId ? { __sectionId: currentSectionId } : {}),
+          );
+        }
       }
     }
   }
   return out;
 }
 
-function indexPageTree(
+function indexMasterComponentSubtree(
   node: FigmaNode,
-  topLevelIds: Set<string>,
-  nodeIndex: Map<string, IndexedPageNode>,
-  componentInteractions: Map<string, FigmaInteraction[]>,
+  ownerComponentId: string,
+  masterNodeById: Map<string, { node: FigmaNode; ownerComponentId: string }>,
 ) {
-  nodeIndex.set(node.id, {
-    name: node.name || node.type || 'Layer',
-    type: node.type || 'NODE',
-    visible: node.visible !== false,
-    isTopLevelScreen: topLevelIds.has(node.id),
-    overlayPositionType: node.overlayPositionType,
-  });
-  if (node.type === 'COMPONENT' && Array.isArray(node.interactions) && node.interactions.length > 0) {
-    componentInteractions.set(node.id, node.interactions);
-  }
+  masterNodeById.set(node.id, { node, ownerComponentId });
   if (Array.isArray(node.children)) {
     for (const child of node.children) {
-      indexPageTree(child, topLevelIds, nodeIndex, componentInteractions);
+      indexMasterComponentSubtree(child, ownerComponentId, masterNodeById);
     }
   }
 }
 
-interface CandidateAction {
-  priority: number;
-  actionType: PrototypeActionType;
-  targetFigmaNodeId: string | null;
-  transitionType: PrototypeTransitionType;
-  wasSwap: boolean;
-}
+export function buildFileInteractionIndex(pages: FigmaPageNode[]): FileInteractionIndex {
+  const nodeById = new Map<string, IndexedPageNode>();
+  const topLevelFramesById = new Map<
+    string,
+    {
+      node: FigmaNode & { absoluteBoundingBox: FigmaBox };
+      pageId: string;
+      pageName: string;
+      sectionId?: string;
+      viewportHeight?: number;
+    }
+  >();
+  const sectionToFirstFrameId = new Map<string, string>();
+  const componentById = new Map<string, FigmaNode>();
+  const componentSetByComponentId = new Map<string, FigmaNode>();
+  const masterNodeById = new Map<string, { node: FigmaNode; ownerComponentId: string }>();
 
-export function pickBestActionFromInteractions(
-  interactions: FigmaInteraction[],
-  frameLabel: string,
-  nodeLabel: string,
-  diag?: FigmaDiagnosticAccumulator,
-): CandidateAction | null {
-  const candidates: CandidateAction[] = [];
-  let sawUnsupportedTrigger = false;
-  let unsupportedTriggerName = '';
+  for (const page of pages) {
+    const pageName = (page.name || 'Page').slice(0, 160);
+    const viewportHeight = getDeviceViewportHeight(page);
+    const pageFrames = collectPageFrames(page);
+    const topIds = new Set<string>();
 
-  for (const inter of interactions) {
-    const triggerType = inter.trigger?.type;
-    if (triggerType && triggerType !== 'ON_CLICK' && triggerType !== 'ON_PRESS') {
-      sawUnsupportedTrigger = true;
-      unsupportedTriggerName = triggerType;
-      continue;
+    for (const f of pageFrames) {
+      topIds.add(f.id);
+      const sectionId = (f as { __sectionId?: string }).__sectionId;
+      topLevelFramesById.set(f.id, {
+        node: f,
+        pageId: page.id,
+        pageName,
+        sectionId,
+        viewportHeight,
+      });
+      if (sectionId && !sectionToFirstFrameId.has(sectionId)) {
+        sectionToFirstFrameId.set(sectionId, f.id);
+      }
     }
 
-    const actions = Array.isArray(inter.actions) ? inter.actions : [];
-    for (const action of actions) {
-      if (!action) continue;
+    const walk = (node: FigmaNode, activeSectionId?: string, activeComponentSet?: FigmaNode) => {
+      const overlayMeta = extractOverlayMetaFromNode(node);
+      nodeById.set(node.id, {
+        node,
+        name: node.name || node.type || 'Layer',
+        type: node.type || 'NODE',
+        visible: node.visible !== false,
+        isTopLevelScreen: topIds.has(node.id),
+        pageId: page.id,
+        pageName,
+        sectionId: activeSectionId,
+        ...overlayMeta,
+      });
 
-      if (action.type === 'CONDITIONAL') {
-        diag?.add(
-          'conditional_action',
-          'warning',
-          'Beberapa tombol memakai Conditional (Figma Variables) yang tidak dapat dijalankan di UTest. Buat aksi langsung Navigate to / Open overlay atau atur target di Kanvas.',
-          `${frameLabel}: ${nodeLabel}`,
-        );
-        continue;
+      if (node.type === 'COMPONENT') {
+        componentById.set(node.id, node);
+        if (activeComponentSet) {
+          componentSetByComponentId.set(node.id, activeComponentSet);
+        }
+        indexMasterComponentSubtree(node, node.id, masterNodeById);
       }
 
-      if (action.navigation === 'NAVIGATE') {
-        if (!action.destinationId) {
-          diag?.add(
-            'broken_destination_in_figma',
-            'warning',
-            'Ada interaksi Navigate/Overlay di Figma yang tujuannya kosong atau terhapus. Perbaiki link di Figma atau atur ulang lewat Perbaiki Semua.',
-            `${frameLabel}: ${nodeLabel}`,
-          );
-          continue;
+      const nextSection = node.type === 'SECTION' ? node.id : activeSectionId;
+      const nextSet = node.type === 'COMPONENT_SET' ? node : activeComponentSet;
+
+      if (Array.isArray(node.children)) {
+        for (const child of node.children) {
+          walk(child, nextSection, nextSet);
         }
-        candidates.push({
-          priority: 5,
-          actionType: 'navigate',
-          targetFigmaNodeId: action.destinationId,
-          transitionType: mapTransition(action.transition?.type, action.transition?.direction),
-          wasSwap: false,
-        });
-      } else if (action.navigation === 'OVERLAY') {
-        if (!action.destinationId) {
-          diag?.add(
-            'broken_destination_in_figma',
-            'warning',
-            'Ada interaksi Navigate/Overlay di Figma yang tujuannya kosong atau terhapus. Perbaiki link di Figma atau atur ulang lewat Perbaiki Semua.',
-            `${frameLabel}: ${nodeLabel}`,
-          );
-          continue;
+      }
+    };
+
+    walk(page);
+  }
+
+  return {
+    nodeById,
+    topLevelFramesById,
+    sectionToFirstFrameId,
+    componentById,
+    componentSetByComponentId,
+    masterNodeById,
+  };
+}
+
+/**
+ * Resolves effective interactions on any node by merging:
+ * 1) Node's own interactions
+ * 2) Inherited interactions from master COMPONENT (if node is INSTANCE)
+ * 3) Inherited interactions from master child node (if node is inside an INSTANCE, ID format `I1:2;3:4`)
+ */
+function resolveEffectiveInteractions(
+  node: FigmaNode,
+  index?: FileInteractionIndex,
+): { interactions: FigmaInteraction[]; legacyTargetId: string | null } {
+  const own = Array.isArray(node.interactions) ? node.interactions : [];
+  const inherited: FigmaInteraction[] = [];
+  let legacyTargetId: string | null = node.transitionNodeID || null;
+
+  if (index) {
+    // Check nested instance override inside parent master component first (more specific)
+    if (node.id.includes(';')) {
+      const segments = node.id.replace(/^I/, '').split(';');
+      const candidates: string[] = [];
+      if (segments.length >= 3) {
+        candidates.push(`I${segments.slice(1).join(';')}`);
+      }
+      candidates.push(segments[segments.length - 1]);
+      for (const cid of candidates) {
+        const masterEntry = index.masterNodeById.get(cid);
+        if (masterEntry) {
+          if (Array.isArray(masterEntry.node.interactions)) {
+            inherited.push(...masterEntry.node.interactions);
+          }
+          if (!legacyTargetId && masterEntry.node.transitionNodeID) {
+            legacyTargetId = masterEntry.node.transitionNodeID;
+          }
+          break;
         }
-        candidates.push({
-          priority: 4,
-          actionType: 'overlay',
-          targetFigmaNodeId: action.destinationId,
-          transitionType: mapTransition(action.transition?.type, action.transition?.direction),
-          wasSwap: false,
-        });
-      } else if (action.navigation === 'SWAP') {
-        if (!action.destinationId) {
-          diag?.add(
-            'broken_destination_in_figma',
-            'warning',
-            'Ada interaksi Navigate/Overlay di Figma yang tujuannya kosong atau terhapus. Perbaiki link di Figma atau atur ulang lewat Perbaiki Semua.',
-            `${frameLabel}: ${nodeLabel}`,
+      }
+    }
+
+    if (node.type === 'INSTANCE' && node.componentId) {
+      const master = index.componentById.get(node.componentId);
+      if (master) {
+        if (Array.isArray(master.interactions)) {
+          const seenInhTriggers = new Set(
+            inherited.map((i) => (i.trigger?.type || 'ON_CLICK').toUpperCase()),
           );
-          continue;
+          for (const mi of master.interactions) {
+            const trig = (mi.trigger?.type || 'ON_CLICK').toUpperCase();
+            if (!seenInhTriggers.has(trig)) inherited.push(mi);
+          }
         }
-        candidates.push({
-          priority: 3,
-          actionType: 'overlay',
-          targetFigmaNodeId: action.destinationId,
-          transitionType: mapTransition(action.transition?.type, action.transition?.direction),
-          wasSwap: true,
-        });
-      } else if (action.navigation === 'BACK' || action.type === 'BACK') {
-        candidates.push({
-          priority: 2,
-          actionType: 'back',
-          targetFigmaNodeId: null,
-          transitionType: mapTransition(action.transition?.type, action.transition?.direction),
-          wasSwap: false,
-        });
-      } else if (action.navigation === 'CLOSE' || action.type === 'CLOSE') {
-        candidates.push({
-          priority: 1,
-          actionType: 'close_overlay',
-          targetFigmaNodeId: null,
-          transitionType: mapTransition(action.transition?.type, action.transition?.direction),
-          wasSwap: false,
-        });
-      } else if (
-        action.type === 'NODE' &&
-        action.destinationId &&
-        action.navigation !== 'SCROLL_TO' &&
-        action.navigation !== 'CHANGE_TO'
-      ) {
-        candidates.push({
-          priority: 5,
-          actionType: 'navigate',
-          targetFigmaNodeId: action.destinationId,
-          transitionType: mapTransition(action.transition?.type, action.transition?.direction),
-          wasSwap: false,
-        });
-      } else if (
-        action.type === 'URL' ||
-        action.navigation === 'SCROLL_TO' ||
-        action.navigation === 'CHANGE_TO'
-      ) {
-        // Recorded below only if node has no valid navigation action
+        if (!legacyTargetId && master.transitionNodeID) legacyTargetId = master.transitionNodeID;
       }
     }
   }
 
-  if (candidates.length === 0) {
-    if (sawUnsupportedTrigger) {
-      diag?.add(
-        'trigger_unsupported',
-        'warning',
-        `Interaksi non-klik (mis. ${unsupportedTriggerName}) dilewati karena UTest berbasis klik. Ubah trigger ke On click di Figma atau gambar hotspot manual di Kanvas.`,
-        `${frameLabel}: ${nodeLabel}`,
-      );
-    } else {
-      const hasLocalOnly = interactions.some(
-        (inter) =>
-          (!inter.trigger?.type ||
-            inter.trigger.type === 'ON_CLICK' ||
-            inter.trigger.type === 'ON_PRESS') &&
-          (inter.actions ?? []).some(
-            (a) =>
-              a?.type === 'URL' ||
-              a?.navigation === 'SCROLL_TO' ||
-              a?.navigation === 'CHANGE_TO',
-          ),
-      );
-      if (hasLocalOnly) {
-        diag?.add(
-          'action_unsupported',
-          'info',
-          'Aksi lokal (Change to / Scroll to / Open link) tidak dikonversi jadi perpindahan screen.',
-          `${frameLabel}: ${nodeLabel}`,
-        );
+  if (own.length === 0) return { interactions: inherited, legacyTargetId };
+  if (inherited.length === 0) return { interactions: own, legacyTargetId };
+
+  // Merge: keep all own interactions + inherited interactions whose trigger type wasn't overridden
+  const ownTriggers = new Set(own.map((i) => (i.trigger?.type || 'ON_CLICK').toUpperCase()));
+  const merged = [...own];
+  for (const inh of inherited) {
+    const trig = (inh.trigger?.type || 'ON_CLICK').toUpperCase();
+    if (!ownTriggers.has(trig)) {
+      merged.push(inh);
+    }
+  }
+  return { interactions: merged, legacyTargetId };
+}
+
+interface InstanceChainEntry {
+  instanceNodeId: string;
+  componentId: string;
+  box: FigmaBox;
+  zIndex: number;
+}
+
+interface ExtractionContext {
+  frameLabel: string;
+  frameBox: FigmaBox;
+  screenFigmaNodeId: string;
+  diag?: FigmaDiagnosticAccumulator;
+  index?: FileInteractionIndex;
+  activeInstances: InstanceChainEntry[];
+  activeClipRects: FigmaBox[];
+  zCounter: { value: number };
+  discoveredVariants: Map<string, FigmaNode & { absoluteBoundingBox: FigmaBox }>;
+  interactiveInstances: Map<string, PrototypeInteractiveInstanceMeta>;
+  nestedScrollLayers: PrototypeNestedScrollLayerMeta[];
+  fixedLayers: PrototypeFixedLayerMeta[];
+  variableBindings: PrototypeVariableBindingMeta[];
+  auxiliaryLayerNodes: Map<string, FigmaNode & { absoluteBoundingBox: FigmaBox }>;
+  crossPageTargetIds: Set<string>;
+  collectedStepsForVars: PrototypeActionStep[];
+  seedVariables: Record<string, PrototypeVariableValue>;
+  isAuxiliarySubtree?: boolean;
+}
+
+function findEnclosingInstanceForVariant(
+  targetVariantId: string,
+  ctx?: ExtractionContext,
+): InstanceChainEntry | null {
+  if (!ctx || ctx.activeInstances.length === 0) return null;
+  const targetSet = ctx.index?.componentSetByComponentId.get(targetVariantId);
+  if (targetSet) {
+    for (let i = ctx.activeInstances.length - 1; i >= 0; i--) {
+      const entry = ctx.activeInstances[i];
+      const entrySet = ctx.index?.componentSetByComponentId.get(entry.componentId);
+      if (entrySet && entrySet.id === targetSet.id) {
+        return entry;
       }
+    }
+  }
+  return ctx.activeInstances[ctx.activeInstances.length - 1] ?? null;
+}
+
+function convertFigmaActionToStep(
+  action: FigmaAction,
+  sourceBox: FigmaBox,
+  ctx?: ExtractionContext,
+  nodeLabel = 'Hotspot',
+): PrototypeActionStep | null {
+  if (!action) return null;
+  const frameLabel = ctx?.frameLabel || 'Screen';
+  const diag = ctx?.diag;
+  const index = ctx?.index;
+  const transType = mapTransition(action.transition?.type, action.transition?.direction);
+  const transDur = normalizeDurationMs(action.transition?.duration, 0);
+
+  if (action.type === 'BACK' || action.navigation === 'BACK') {
+    return {
+      type: 'back',
+      transitionType: transType,
+      ...(transDur > 0 ? { transitionDurationMs: transDur } : {}),
+    };
+  }
+
+  if (action.type === 'CLOSE' || action.navigation === 'CLOSE') {
+    return {
+      type: 'close_overlay',
+      transitionType: transType,
+      ...(transDur > 0 ? { transitionDurationMs: transDur } : {}),
+    };
+  }
+
+  if (action.type === 'URL') {
+    const rawUrl = typeof action.url === 'string' ? action.url.trim() : '';
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return null;
+    return {
+      type: 'open_url',
+      url: rawUrl.slice(0, 1000),
+    };
+  }
+
+  if (action.type === 'SET_VARIABLE' && action.variableId) {
+    const expr = normalizeFigmaExpression(action.variableValue);
+    return {
+      type: 'set_variable',
+      variableId: action.variableId,
+      variableValue: expr,
+    };
+  }
+
+  if (action.type === 'CONDITIONAL' && Array.isArray(action.conditionalBlocks)) {
+    const blocks: { condition?: ReturnType<typeof normalizeFigmaExpression>; actions: PrototypeActionStep[] }[] = [];
+    for (const blk of action.conditionalBlocks) {
+      const cond = blk.condition ? normalizeFigmaExpression(blk.condition) : null;
+      const subActions: PrototypeActionStep[] = [];
+      for (const sub of blk.actions ?? []) {
+        const converted = convertFigmaActionToStep(sub, sourceBox, ctx, nodeLabel);
+        if (converted) subActions.push(converted);
+      }
+      if (subActions.length > 0) {
+        blocks.push({ condition: cond, actions: subActions });
+      }
+    }
+    if (blocks.length === 0) return null;
+    diag?.add(
+      'variables_approximated',
+      'info',
+      'Logika Conditional & Figma Variables diimpor dan dijalankan secara otomatis di UTest.',
+      `${frameLabel}: ${nodeLabel}`,
+    );
+    return {
+      type: 'conditional',
+      conditionalBlocks: blocks,
+    };
+  }
+
+  if (action.navigation === 'SCROLL_TO' && action.destinationId) {
+    const targetNode = index?.nodeById.get(action.destinationId)?.node;
+    const tBox = targetNode?.absoluteBoundingBox;
+    const fBox = ctx?.frameBox;
+    if (tBox && fBox && fBox.width > 0 && fBox.height > 0) {
+      const scrollToXPct = Math.max(0, Math.min(100, ((tBox.x - fBox.x) / fBox.width) * 100));
+      const scrollToYPct = Math.max(0, Math.min(100, ((tBox.y - fBox.y) / fBox.height) * 100));
+      return {
+        type: 'scroll_to',
+        scrollToXPct: Math.round(scrollToXPct * 100) / 100,
+        scrollToYPct: Math.round(scrollToYPct * 100) / 100,
+        transitionType: transType,
+        ...(transDur > 0 ? { transitionDurationMs: transDur } : {}),
+      };
     }
     return null;
   }
 
-  candidates.sort((a, b) => b.priority - a.priority);
-  const best = candidates[0];
-  if (candidates.length > 1) {
-    diag?.add(
-      'multi_action_prioritized',
-      'info',
-      'Beberapa tombol memiliki lebih dari 1 aksi navigasi (mis. Close + Navigate); UTest memprioritaskan Navigate/Overlay.',
-      `${frameLabel}: ${nodeLabel}`,
-    );
+  if (action.navigation === 'CHANGE_TO') {
+    if (!action.destinationId) return null;
+    const targetComp = index?.componentById.get(action.destinationId);
+    const enclosingInst = findEnclosingInstanceForVariant(action.destinationId, ctx);
+    const safeTargetVar = sanitizeFigmaNodeId(action.destinationId);
+
+    if (targetComp && hasPositiveBounds(targetComp)) {
+      ctx?.discoveredVariants.set(targetComp.id, targetComp);
+    }
+
+    if (enclosingInst && ctx && !ctx.isAuxiliarySubtree) {
+      const safeInstId = sanitizeFigmaNodeId(enclosingInst.instanceNodeId);
+      const instBounds = clipHotspotBounds(enclosingInst.box, ctx.frameBox);
+      if (instBounds && !ctx.interactiveInstances.has(safeInstId)) {
+        const initComp = index?.componentById.get(enclosingInst.componentId);
+        if (initComp && hasPositiveBounds(initComp)) {
+          ctx.discoveredVariants.set(initComp.id, initComp);
+        }
+        const compSet = index?.componentSetByComponentId.get(enclosingInst.componentId);
+        ctx.interactiveInstances.set(safeInstId, {
+          instanceNodeId: safeInstId,
+          ...(compSet ? { componentSetId: sanitizeFigmaNodeId(compSet.id) } : {}),
+          initialVariantFigmaNodeId: sanitizeFigmaNodeId(enclosingInst.componentId),
+          ...instBounds,
+          zIndex: enclosingInst.zIndex,
+        });
+      }
+      diag?.add(
+        'interactive_components_imported',
+        'info',
+        'Komponen interaktif (Change to / Variant) diimpor otomatis agar perubahan state/teks bekerja langsung di UTest.',
+        `${frameLabel}: ${nodeLabel}`,
+      );
+      return {
+        type: 'change_to',
+        instanceNodeId: safeInstId,
+        targetVariantFigmaNodeId: safeTargetVar,
+        transitionType: transType,
+        ...(transDur > 0 ? { transitionDurationMs: transDur } : {}),
+      };
+    }
+
+    // Inside a variant subtree: instanceNodeId will be injected dynamically at runtime by the enclosing slot
+    return {
+      type: 'change_to',
+      targetVariantFigmaNodeId: safeTargetVar,
+      transitionType: transType,
+      ...(transDur > 0 ? { transitionDurationMs: transDur } : {}),
+    };
   }
-  if (best.wasSwap) {
-    diag?.add(
-      'swap_overlay_mapped',
-      'info',
-      'Aksi Swap overlay dipetakan sebagai Overlay agar menimpa layar dasar dengan benar. Verifikasi di tab Uji Live.',
-      `${frameLabel}: ${nodeLabel}`,
-    );
+
+  if (
+    action.navigation === 'NAVIGATE' ||
+    action.navigation === 'OVERLAY' ||
+    action.navigation === 'SWAP' ||
+    (action.type === 'NODE' && action.destinationId)
+  ) {
+    if (!action.destinationId) {
+      diag?.add(
+        'broken_destination_in_figma',
+        'warning',
+        'Ada interaksi Navigate/Overlay di Figma yang tujuannya kosong atau terhapus. Perbaiki link di Figma atau atur ulang lewat Perbaiki Semua.',
+        `${frameLabel}: ${nodeLabel}`,
+      );
+      return null;
+    }
+
+    const rawDestId = action.destinationId;
+    const targetInfo = index?.nodeById.get(rawDestId);
+    let resolvedDestId = rawDestId;
+    let targetSectionFigmaNodeId: string | null = null;
+
+    if (targetInfo?.type === 'SECTION') {
+      const firstFrameId = index?.sectionToFirstFrameId.get(rawDestId);
+      if (firstFrameId) {
+        resolvedDestId = firstFrameId;
+        targetSectionFigmaNodeId = sanitizeFigmaNodeId(rawDestId);
+        diag?.add(
+          'section_target_mapped',
+          'info',
+          'Navigasi menuju SECTION otomatis dipetakan ke screen aktif di dalam Section tersebut.',
+          `${frameLabel}: ${nodeLabel} → ${targetInfo.name}`,
+        );
+      }
+    } else if (targetInfo && !targetInfo.isTopLevelScreen && targetInfo.visible) {
+      // If destination is a non-top-level frame/component (e.g. small modal component inside a COMPONENT_SET),
+      // auto-promote it to an auxiliary screen so the link NEVER breaks!
+      if (
+        (targetInfo.type === 'FRAME' ||
+          targetInfo.type === 'COMPONENT' ||
+          targetInfo.type === 'INSTANCE') &&
+        hasPositiveBounds(targetInfo.node)
+      ) {
+        ctx?.crossPageTargetIds.add(targetInfo.node.id);
+      } else {
+        diag?.add(
+          'target_not_imported',
+          'warning',
+          'Target hotspot bukan frame screen top-level. Jadikan frame di Figma atau atur ulang di Kanvas.',
+          `${frameLabel}: ${nodeLabel} → ${targetInfo.name}`,
+        );
+      }
+    } else if (targetInfo && !targetInfo.visible) {
+      diag?.add(
+        'target_not_imported',
+        'warning',
+        'Target hotspot mengarah ke frame yang disembunyikan (hidden) di Figma.',
+        `${frameLabel}: ${nodeLabel} → ${targetInfo.name}`,
+      );
+    }
+
+    if (targetInfo?.isTopLevelScreen) {
+      ctx?.crossPageTargetIds.add(resolvedDestId);
+    }
+
+    const stepType: PrototypeActionStep['type'] =
+      action.navigation === 'OVERLAY'
+        ? 'overlay'
+        : action.navigation === 'SWAP'
+          ? 'swap_overlay'
+          : 'navigate';
+
+    const overlayPosition: PrototypeOverlayPosition =
+      stepType === 'overlay' || stepType === 'swap_overlay'
+        ? mapFigmaOverlayPosition(targetInfo?.overlayPositionType)
+        : 'center';
+
+    const step: PrototypeActionStep = {
+      type: stepType,
+      targetFigmaNodeId: sanitizeFigmaNodeId(resolvedDestId),
+      ...(targetSectionFigmaNodeId ? { targetSectionFigmaNodeId } : {}),
+      transitionType: transType,
+      ...(transDur > 0 ? { transitionDurationMs: transDur } : {}),
+      ...(stepType === 'overlay' || stepType === 'swap_overlay'
+        ? {
+            overlayPosition,
+            overlayCloseOutside: targetInfo?.overlayCloseOutside ?? true,
+            overlayBackdropColor: targetInfo?.overlayBackdropColor ?? null,
+          }
+        : {}),
+      ...(action.preserveScrollPosition ? { preserveScrollPosition: true } : {}),
+      ...(action.resetScrollPosition ? { resetScrollPosition: true } : {}),
+      ...(action.resetInteractiveComponents ? { resetInteractiveComponents: true } : {}),
+    };
+
+    if (
+      (stepType === 'overlay' || stepType === 'swap_overlay') &&
+      overlayPosition === 'manual' &&
+      action.overlayRelativePosition &&
+      ctx?.frameBox
+    ) {
+      // Figma overlayRelativePosition is an offset (px) from the triggering node's top-left
+      const absX = sourceBox.x + (action.overlayRelativePosition.x ?? 0);
+      const absY = sourceBox.y + (action.overlayRelativePosition.y ?? 0);
+      step.overlayRelativeX =
+        Math.round(((absX - ctx.frameBox.x) / Math.max(1, ctx.frameBox.width)) * 10000) / 100;
+      step.overlayRelativeY =
+        Math.round(((absY - ctx.frameBox.y) / Math.max(1, ctx.frameBox.height)) * 10000) / 100;
+    }
+
+    return step;
   }
-  return best;
+
+  return null;
+}
+
+function summarizeStepIntoHotspotFields(steps: PrototypeActionStep[]): {
+  actionType: PrototypeActionType;
+  targetFigmaNodeId: string | null;
+  transitionType: PrototypeTransitionType;
+  overlayPosition: PrototypeOverlayPosition;
+  actionPayload: PrototypeActionPayload;
+} {
+  if (steps.length === 1) {
+    const s = steps[0];
+    const payload: PrototypeActionPayload = {
+      ...(s.url ? { url: s.url } : {}),
+      ...(s.scrollToXPct !== undefined ? { scrollToXPct: s.scrollToXPct } : {}),
+      ...(s.scrollToYPct !== undefined ? { scrollToYPct: s.scrollToYPct } : {}),
+      ...(s.preserveScrollPosition ? { preserveScrollPosition: true } : {}),
+      ...(s.resetScrollPosition ? { resetScrollPosition: true } : {}),
+      ...(s.resetInteractiveComponents ? { resetInteractiveComponents: true } : {}),
+      ...(s.transitionDurationMs ? { transitionDurationMs: s.transitionDurationMs } : {}),
+      ...(s.overlayRelativeX !== undefined ? { overlayRelativeX: s.overlayRelativeX } : {}),
+      ...(s.overlayRelativeY !== undefined ? { overlayRelativeY: s.overlayRelativeY } : {}),
+      ...(s.overlayCloseOutside !== undefined ? { overlayCloseOutside: s.overlayCloseOutside } : {}),
+      ...(s.overlayBackdropColor !== undefined ? { overlayBackdropColor: s.overlayBackdropColor } : {}),
+      ...(s.targetSectionFigmaNodeId ? { targetSectionFigmaNodeId: s.targetSectionFigmaNodeId } : {}),
+      ...(s.instanceNodeId ? { instanceNodeId: s.instanceNodeId } : {}),
+      ...(s.targetVariantFigmaNodeId ? { targetVariantFigmaNodeId: s.targetVariantFigmaNodeId } : {}),
+      ...(s.variableId ? { variableId: s.variableId } : {}),
+      ...(s.variableValue !== undefined ? { variableValue: s.variableValue } : {}),
+      ...(s.conditionalBlocks ? { conditionalBlocks: s.conditionalBlocks } : {}),
+    };
+    return {
+      actionType: s.type,
+      targetFigmaNodeId: s.targetFigmaNodeId ?? null,
+      transitionType: s.transitionType ?? 'instant',
+      overlayPosition: s.overlayPosition ?? 'center',
+      actionPayload: payload,
+    };
+  }
+
+  // Multi-action chain: expose primary nav/overlay target on top-level column for flow health / path analysis
+  const primaryNav = steps.find(
+    (s) => s.type === 'navigate' || s.type === 'overlay' || s.type === 'swap_overlay',
+  );
+  return {
+    actionType: 'multi_action',
+    targetFigmaNodeId: primaryNav?.targetFigmaNodeId ?? null,
+    transitionType: primaryNav?.transitionType ?? steps[0]?.transitionType ?? 'instant',
+    overlayPosition: primaryNav?.overlayPosition ?? 'center',
+    actionPayload: { actions: steps },
+  };
+}
+
+function getSolidFillCss(fills?: FigmaPaint[]): string | undefined {
+  if (!Array.isArray(fills)) return undefined;
+  const solid = fills.find((f) => f.visible !== false && f.type === 'SOLID' && f.color);
+  if (!solid?.color) return undefined;
+  return figmaRgbaToCss(solid.color, solid.opacity ?? 1) ?? undefined;
+}
+
+function recordVariableBindingIfAny(node: FigmaNode, ctx: ExtractionContext) {
+  const bv = node.boundVariables;
+  if (!bv || !node.absoluteBoundingBox) return;
+  const box = node.absoluteBoundingBox;
+  if (box.width <= 0 || box.height <= 0) return;
+
+  const bounds = clipHotspotBounds(box, ctx.frameBox, ctx.activeClipRects);
+  if (!bounds) return;
+
+  const textColor = getSolidFillCss(node.fills);
+  const alignRaw = node.style?.textAlignHorizontal?.toLowerCase();
+  const textAlign: 'left' | 'center' | 'right' =
+    alignRaw === 'center' ? 'center' : alignRaw === 'right' ? 'right' : 'left';
+
+  if (bv.characters?.id && node.type === 'TEXT') {
+    const varId = bv.characters.id;
+    const defaultText = node.characters ?? '';
+    if (!Object.prototype.hasOwnProperty.call(ctx.seedVariables, varId)) {
+      ctx.seedVariables[varId] = defaultText;
+    }
+    ctx.variableBindings.push({
+      nodeId: sanitizeFigmaNodeId(node.id),
+      variableId: varId,
+      kind: 'text',
+      ...bounds,
+      defaultText,
+      fontSizePx: node.style?.fontSize ?? 14,
+      fontWeight: node.style?.fontWeight ?? 400,
+      color: textColor ?? '#111827',
+      textAlign,
+    });
+  }
+
+  if (bv.visible?.id) {
+    const varId = bv.visible.id;
+    const initialVisible = node.visible !== false;
+    if (!Object.prototype.hasOwnProperty.call(ctx.seedVariables, varId)) {
+      ctx.seedVariables[varId] = initialVisible;
+    }
+    if (node.type === 'TEXT') {
+      ctx.variableBindings.push({
+        nodeId: sanitizeFigmaNodeId(node.id),
+        variableId: varId,
+        kind: 'visible_text',
+        ...bounds,
+        defaultText: node.characters ?? '',
+        initialVisible,
+        fontSizePx: node.style?.fontSize ?? 14,
+        fontWeight: node.style?.fontWeight ?? 400,
+        color: textColor ?? '#111827',
+        textAlign,
+      });
+    } else if (hasPositiveBounds(node)) {
+      const safeLayerId = sanitizeFigmaNodeId(node.id);
+      ctx.auxiliaryLayerNodes.set(node.id, node);
+      ctx.variableBindings.push({
+        nodeId: safeLayerId,
+        variableId: varId,
+        kind: 'visible_layer',
+        ...bounds,
+        initialVisible,
+        layerFigmaNodeId: safeLayerId,
+      });
+    }
+  }
+}
+
+function getChildrenUnionBounds(children: FigmaNode[]): FigmaBox | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const c of children) {
+    if (c.visible === false || !c.absoluteBoundingBox) continue;
+    const b = c.absoluteBoundingBox;
+    if (b.width <= 0 || b.height <= 0) continue;
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + b.width);
+    maxY = Math.max(maxY, b.y + b.height);
+  }
+  if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) return null;
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
 export function collectHotspotsFromNode(
@@ -398,147 +1026,290 @@ export function collectHotspotsFromNode(
   screenFigmaNodeId: string,
   frameBox: FigmaBox,
   out: FigmaPlanHotspot[],
-  ctx?: {
-    frameLabel?: string;
-    diag?: FigmaDiagnosticAccumulator;
-    nodeIndex?: Map<string, IndexedPageNode>;
-    componentInteractions?: Map<string, FigmaInteraction[]>;
-  },
+  ctx?: Partial<ExtractionContext>,
 ) {
+  const fullCtx: ExtractionContext = {
+    frameLabel: ctx?.frameLabel || node.name || 'Screen',
+    frameBox,
+    screenFigmaNodeId,
+    diag: ctx?.diag,
+    index: ctx?.index,
+    activeInstances: ctx?.activeInstances ?? [],
+    activeClipRects: ctx?.activeClipRects ?? [],
+    zCounter: ctx?.zCounter ?? { value: 0 },
+    discoveredVariants: ctx?.discoveredVariants ?? new Map(),
+    interactiveInstances: ctx?.interactiveInstances ?? new Map(),
+    nestedScrollLayers: ctx?.nestedScrollLayers ?? [],
+    fixedLayers: ctx?.fixedLayers ?? [],
+    variableBindings: ctx?.variableBindings ?? [],
+    auxiliaryLayerNodes: ctx?.auxiliaryLayerNodes ?? new Map(),
+    crossPageTargetIds: ctx?.crossPageTargetIds ?? new Set(),
+    collectedStepsForVars: ctx?.collectedStepsForVars ?? [],
+    seedVariables: ctx?.seedVariables ?? {},
+    isAuxiliarySubtree: ctx?.isAuxiliarySubtree ?? false,
+  };
+
+  // Capture variable-bound visibility BEFORE skipping hidden nodes (hidden text/layers shown via SET_VARIABLE!)
+  if (node.boundVariables?.visible?.id || node.boundVariables?.characters?.id) {
+    recordVariableBindingIfAny(node, fullCtx);
+  }
+
   if (node.visible === false) return;
 
-  const frameLabel = ctx?.frameLabel || node.name || 'Screen';
-  const nodeLabel = (node.name || 'Hotspot').slice(0, 160);
-  const diag = ctx?.diag;
-  const nodeIndex = ctx?.nodeIndex;
   const isRoot = node.id === screenFigmaNodeId;
-
-  const ownInteractions = Array.isArray(node.interactions) ? node.interactions : [];
-  const inheritedInteractions =
-    ownInteractions.length === 0 && node.type === 'INSTANCE' && node.componentId
-      ? (ctx?.componentInteractions?.get(node.componentId) ?? [])
-      : [];
-  const effectiveInteractions =
-    ownInteractions.length > 0 ? ownInteractions : inheritedInteractions;
-  const hasModernInteractions = effectiveInteractions.length > 0;
-
   const box = node.absoluteBoundingBox;
-  if (box && box.width > 0 && box.height > 0) {
-    let addedFromInteractions = false;
-    if (hasModernInteractions) {
-      const best = pickBestActionFromInteractions(
-        effectiveInteractions,
-        frameLabel,
-        nodeLabel,
-        diag,
-      );
-      if (best) {
-        const bounds = isRoot
-          ? { xPct: 0, yPct: 0, wPct: 100, hPct: 100 }
-          : clipHotspotBounds(box, frameBox);
-        if (!bounds) {
-          diag?.add(
-            'off_frame_hotspot',
-            'warning',
-            'Ada hotspot yang berada di luar batas frame (mis. carousel horizontal atau layer ter-clip) sehingga dilewati agar impor tidak gagal.',
-            `${frameLabel}: ${nodeLabel}`,
-          );
-        } else {
-          const targetInfo = best.targetFigmaNodeId ? nodeIndex?.get(best.targetFigmaNodeId) : undefined;
-          if (best.targetFigmaNodeId && nodeIndex && targetInfo && !targetInfo.isTopLevelScreen) {
-            diag?.add(
-              'target_not_imported',
-              'warning',
-              targetInfo.visible
-                ? 'Target hotspot bukan frame screen top-level (mis. sub-frame, GROUP, atau varian COMPONENT_SET). Jadikan frame top-level di Figma agar dapat dituju.'
-                : 'Target hotspot mengarah ke frame yang disembunyikan (hidden) di Figma sehingga tidak ikut diimpor.',
-              `${frameLabel}: ${nodeLabel} → ${targetInfo.name}`,
-            );
-          }
+  const nodeLabel = (node.name || 'Hotspot').slice(0, 160);
 
-          const overlayPosition: PrototypeOverlayPosition =
-            best.actionType === 'overlay'
-              ? mapFigmaOverlayPosition(targetInfo?.overlayPositionType)
-              : 'center';
+  // Detect Fixed / Sticky bars on scrollable top-level screens (extract as separate pinned layer)
+  if (
+    !isRoot &&
+    !fullCtx.isAuxiliarySubtree &&
+    box &&
+    box.width > 0 &&
+    box.height > 0 &&
+    (node.scrollBehavior === 'FIXED' || node.scrollBehavior === 'STICKY_SCROLLS' || node.isFixed === true)
+  ) {
+    const rootNode = fullCtx.index?.nodeById.get(screenFigmaNodeId)?.node;
+    const rootScroll = mapScrollDirection(rootNode?.overflowDirection);
+    if (rootScroll === 'vertical' || rootScroll === 'both') {
+      const bounds = clipHotspotBounds(box, frameBox, fullCtx.activeClipRects);
+      if (bounds) {
+        const safeLayerId = sanitizeFigmaNodeId(node.id);
+        const viewportH =
+          fullCtx.index?.topLevelFramesById.get(screenFigmaNodeId)?.viewportHeight ||
+          Math.min(frameBox.height, 844);
+        const relTop = box.y - frameBox.y;
+        const pin: PrototypeFixedLayerMeta['pin'] =
+          relTop <= viewportH * 0.25
+            ? 'top'
+            : relTop >= viewportH * 0.55 || box.y + box.height >= frameBox.y + viewportH * 0.85
+              ? 'bottom'
+              : 'floating';
+        fullCtx.auxiliaryLayerNodes.set(node.id, node as FigmaNode & { absoluteBoundingBox: FigmaBox });
+        fullCtx.fixedLayers.push({
+          layerNodeId: safeLayerId,
+          layerFigmaNodeId: safeLayerId,
+          pin,
+          ...bounds,
+          zIndex: fullCtx.zCounter.value++,
+        });
+        fullCtx.diag?.add(
+          'fixed_layers_imported',
+          'info',
+          'Elemen Fixed/Sticky (header/bottom bar) diimpor sebagai lapisan menempel saat layar digulir.',
+          `${fullCtx.frameLabel}: ${nodeLabel}`,
+        );
+        // Hotspots inside fixed layer are extracted onto the layer screen itself
+        return;
+      }
+    }
+  }
 
-          out.push({
-            screenFigmaNodeId: sanitizeFigmaNodeId(screenFigmaNodeId),
-            figmaNodeId: sanitizeFigmaNodeId(node.id),
-            label: nodeLabel,
-            ...bounds,
-            actionType: best.actionType,
-            targetFigmaNodeId: best.targetFigmaNodeId
-              ? sanitizeFigmaNodeId(best.targetFigmaNodeId)
-              : null,
-            transitionType: best.transitionType,
-            overlayPosition,
+  // Detect Nested Scrollable Child Frames (horizontal carousel / inner vertical scroll panel)
+  if (
+    !isRoot &&
+    !fullCtx.isAuxiliarySubtree &&
+    box &&
+    box.width > 0 &&
+    box.height > 0 &&
+    Array.isArray(node.children) &&
+    node.children.length > 0
+  ) {
+    const childScroll = mapScrollDirection(node.overflowDirection);
+    if (childScroll !== 'none') {
+      const union = getChildrenUnionBounds(node.children);
+      const overflowsX = union ? union.width > box.width + 8 : false;
+      const overflowsY = union ? union.height > box.height + 8 : false;
+      if (union && (overflowsX || overflowsY)) {
+        // Prefer rendering a single inner wrapper child (Figma Auto-Layout carousel/list pattern)
+        // because Figma /v1/images clips a parent frame with clipsContent=true
+        const visibleChildren = node.children.filter(
+          (c) => c.visible !== false && hasPositiveBounds(c),
+        ) as (FigmaNode & { absoluteBoundingBox: FigmaBox })[];
+        const contentNode =
+          visibleChildren.length === 1 &&
+          (visibleChildren[0].absoluteBoundingBox.width > box.width + 8 ||
+            visibleChildren[0].absoluteBoundingBox.height > box.height + 8)
+            ? visibleChildren[0]
+            : null;
+        const viewportBounds = clipHotspotBounds(box, frameBox, fullCtx.activeClipRects);
+        if (contentNode && viewportBounds) {
+          const safeLayerId = sanitizeFigmaNodeId(contentNode.id);
+          fullCtx.auxiliaryLayerNodes.set(contentNode.id, contentNode);
+          fullCtx.nestedScrollLayers.push({
+            layerNodeId: sanitizeFigmaNodeId(node.id),
+            layerFigmaNodeId: safeLayerId,
+            ...viewportBounds,
+            contentWidth: Math.round(contentNode.absoluteBoundingBox.width),
+            contentHeight: Math.round(contentNode.absoluteBoundingBox.height),
+            scrollDirection: childScroll,
+            zIndex: fullCtx.zCounter.value++,
           });
-          addedFromInteractions = true;
-
-          if (isRoot) {
-            diag?.add(
-              'root_frame_hotspot',
-              'info',
-              'Interaksi klik pada root frame (mis. splash/intro tap-anywhere) diimpor sebagai hotspot layar penuh di belakang tombol anak.',
-              frameLabel,
-            );
-          }
+          fullCtx.diag?.add(
+            'nested_scroll_imported',
+            'info',
+            'Container scroll/carousel di dalam frame diimpor sebagai area scroll independen lengkap dengan hotspot-nya.',
+            `${fullCtx.frameLabel}: ${nodeLabel}`,
+          );
+          return;
         }
       }
     }
+  }
 
-    // Only use legacy transitionNodeID when modern interactions[] is absent; otherwise
-    // CHANGE_TO / SCROLL_TO / non-click nodes get misread as broken navigate hotspots.
-    if (!addedFromInteractions && !hasModernInteractions && node.transitionNodeID) {
+  const nextInstances =
+    node.type === 'INSTANCE' && node.componentId && box && box.width > 0 && box.height > 0
+      ? [
+          ...fullCtx.activeInstances,
+          {
+            instanceNodeId: node.id,
+            componentId: node.componentId,
+            box,
+            zIndex: fullCtx.zCounter.value,
+          },
+        ]
+      : fullCtx.activeInstances;
+
+  const nodeCtx: ExtractionContext = { ...fullCtx, activeInstances: nextInstances };
+
+  const { interactions: effectiveInteractions, legacyTargetId } = resolveEffectiveInteractions(
+    node,
+    fullCtx.index,
+  );
+
+  if (box && box.width > 0 && box.height > 0) {
+    let addedAnyFromModern = false;
+
+    for (const inter of effectiveInteractions) {
+      const trigType = normalizeTriggerType(inter.trigger?.type);
+      if (!trigType) {
+        fullCtx.diag?.add(
+          'trigger_unsupported',
+          'info',
+          `Trigger ${inter.trigger?.type || 'khusus'} (mis. media) tidak didukung dan dilewati.`,
+          `${fullCtx.frameLabel}: ${nodeLabel}`,
+        );
+        continue;
+      }
+
+      const rawActions = Array.isArray(inter.actions) ? inter.actions : [];
+      const steps: PrototypeActionStep[] = [];
+      for (const act of rawActions) {
+        const converted = convertFigmaActionToStep(act, box, nodeCtx, nodeLabel);
+        if (converted) {
+          steps.push(converted);
+          fullCtx.collectedStepsForVars.push(converted);
+        }
+      }
+
+      if (steps.length === 0) continue;
+
       const bounds = isRoot
         ? { xPct: 0, yPct: 0, wPct: 100, hPct: 100 }
-        : clipHotspotBounds(box, frameBox);
+        : clipHotspotBounds(box, frameBox, fullCtx.activeClipRects);
+
       if (!bounds) {
-        diag?.add(
+        fullCtx.diag?.add(
           'off_frame_hotspot',
           'warning',
-          'Ada hotspot yang berada di luar batas frame (mis. carousel horizontal atau layer ter-clip) sehingga dilewati agar impor tidak gagal.',
-          `${frameLabel}: ${nodeLabel}`,
+          'Ada hotspot yang berada di luar batas frame/clip container sehingga dilewati.',
+          `${fullCtx.frameLabel}: ${nodeLabel}`,
         );
-      } else {
+        continue;
+      }
+
+      const triggerConfig: PrototypeTriggerConfig = {};
+      if (trigType === 'after_timeout') {
+        triggerConfig.timeoutMs = normalizeDurationMs(inter.trigger?.timeout, 800);
+      } else if (
+        trigType === 'mouse_enter' ||
+        trigType === 'mouse_leave' ||
+        trigType === 'mouse_down' ||
+        trigType === 'mouse_up' ||
+        trigType === 'touch_down' ||
+        trigType === 'touch_up'
+      ) {
+        const d = normalizeDurationMs(inter.trigger?.delay, 0);
+        if (d > 0) triggerConfig.delayMs = d;
+      } else if (trigType === 'on_key_down' && Array.isArray(inter.trigger?.keyCodes)) {
+        triggerConfig.keyCodes = inter.trigger.keyCodes.filter(
+          (k): k is number => typeof k === 'number' && Number.isFinite(k),
+        );
+      } else if (trigType === 'on_drag') {
+        triggerConfig.dragDirection = inferDragDirectionFromActions(rawActions);
+      }
+
+      const summary = summarizeStepIntoHotspotFields(steps);
+
+      out.push({
+        screenFigmaNodeId: sanitizeFigmaNodeId(screenFigmaNodeId),
+        figmaNodeId: sanitizeFigmaNodeId(node.id),
+        label: nodeLabel,
+        ...bounds,
+        zIndex: fullCtx.zCounter.value++,
+        triggerType: trigType,
+        triggerConfig,
+        actionType: summary.actionType,
+        actionPayload: summary.actionPayload,
+        targetFigmaNodeId: summary.targetFigmaNodeId,
+        transitionType: summary.transitionType,
+        overlayPosition: summary.overlayPosition,
+      });
+      addedAnyFromModern = true;
+
+      if (isRoot && trigType === 'on_click') {
+        fullCtx.diag?.add(
+          'root_frame_hotspot',
+          'info',
+          'Interaksi klik pada root frame (mis. splash/intro tap-anywhere) diimpor sebagai hotspot layar penuh di belakang tombol anak.',
+          fullCtx.frameLabel,
+        );
+      }
+    }
+
+    if (!addedAnyFromModern && effectiveInteractions.length === 0 && legacyTargetId) {
+      const bounds = isRoot
+        ? { xPct: 0, yPct: 0, wPct: 100, hPct: 100 }
+        : clipHotspotBounds(box, frameBox, fullCtx.activeClipRects);
+      if (bounds) {
         out.push({
           screenFigmaNodeId: sanitizeFigmaNodeId(screenFigmaNodeId),
           figmaNodeId: sanitizeFigmaNodeId(node.id),
           label: nodeLabel,
           ...bounds,
+          zIndex: fullCtx.zCounter.value++,
+          triggerType: 'on_click',
+          triggerConfig: {},
           actionType: 'navigate',
-          targetFigmaNodeId: sanitizeFigmaNodeId(node.transitionNodeID),
+          actionPayload: {},
+          targetFigmaNodeId: sanitizeFigmaNodeId(legacyTargetId),
           transitionType: 'instant',
           overlayPosition: 'center',
         });
-        if (isRoot) {
-          diag?.add(
-            'root_frame_hotspot',
-            'info',
-            'Interaksi klik pada root frame (mis. splash/intro tap-anywhere) diimpor sebagai hotspot layar penuh di belakang tombol anak.',
-            frameLabel,
-          );
-        }
       }
     }
   }
 
-  // Always recurse AFTER pushing parent/root hotspot so child buttons render on top
+  // Push ancestor clip rect if this non-root container clips its children
+  const nextClips =
+    !isRoot && node.clipsContent === true && box && box.width > 0 && box.height > 0
+      ? [...fullCtx.activeClipRects, box]
+      : fullCtx.activeClipRects;
+
   if (Array.isArray(node.children)) {
     for (const child of node.children) {
       collectHotspotsFromNode(child, screenFigmaNodeId, frameBox, out, {
-        frameLabel,
-        diag,
-        nodeIndex,
-        componentInteractions: ctx?.componentInteractions,
+        ...nodeCtx,
+        activeClipRects: nextClips,
       });
     }
   }
 }
 
-async function fetchFigmaJson<T>(url: string, token: string, attempt = 0): Promise<T> {
+async function fetchFigmaJson<T>(url: string, token: string, attempt = 0, timeoutMs = 28_000): Promise<T> {
   const res = await fetch(url, {
     headers: { 'X-Figma-Token': token },
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (res.status === 429) {
     const tier = res.headers.get('X-Figma-Plan-Tier') || '';
@@ -551,7 +1322,7 @@ async function fetchFigmaJson<T>(url: string, token: string, attempt = 0): Promi
       retryAfterSec <= 10
     ) {
       await new Promise((resolve) => setTimeout(resolve, retryAfterSec * 1000));
-      return fetchFigmaJson<T>(url, token, 1);
+      return fetchFigmaJson<T>(url, token, 1, timeoutMs);
     }
     throw new FigmaImportError(
       429,
@@ -588,7 +1359,7 @@ function normalizeImageMimeType(contentType: string | null): string {
 
 type ImageFetchResult =
   | { ok: true; buf: Buffer; mimeType: string }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; oversize?: boolean };
 
 async function fetchAllowedFigmaImage(url: string): Promise<ImageFetchResult> {
   let currentUrl = url;
@@ -616,7 +1387,11 @@ async function fetchAllowedFigmaImage(url: string): Promise<ImageFetchResult> {
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length === 0) return { ok: false, reason: 'file kosong' };
     if (buf.length > 4 * 1024 * 1024) {
-      return { ok: false, reason: `ukuran ${(buf.length / (1024 * 1024)).toFixed(1)} MB (> 4 MB)` };
+      return {
+        ok: false,
+        oversize: true,
+        reason: `ukuran ${(buf.length / (1024 * 1024)).toFixed(1)} MB (> 4 MB)`,
+      };
     }
     return {
       ok: true,
@@ -648,6 +1423,50 @@ function sortFrames(
   });
 }
 
+function toPlanFrame(
+  f: FigmaNode & { absoluteBoundingBox: FigmaBox },
+  idx: number,
+  opts?: {
+    screenKind?: 'screen' | 'variant' | 'layer';
+    pageId?: string;
+    pageName?: string;
+    sectionId?: string;
+    viewportHeight?: number;
+    diag?: FigmaDiagnosticAccumulator;
+  },
+): FigmaPlanFrame {
+  const scrollDirection = mapScrollDirection(f.overflowDirection);
+  const rawW = Math.round(f.absoluteBoundingBox.width);
+  const rawH = Math.round(f.absoluteBoundingBox.height);
+  const width = Math.max(1, Math.min(4096, rawW));
+  const height = Math.max(1, Math.min(16000, rawH));
+  if ((width !== rawW || height !== rawH) && opts?.diag) {
+    opts.diag.add(
+      'dimension_clamped',
+      'info',
+      'Dimensi frame melebihi batas (lebar 4096px / tinggi 16000px) dan disesuaikan otomatis.',
+      `${f.name || `Screen ${idx + 1}`} (${rawW}×${rawH})`,
+    );
+  }
+  const overlayMeta = extractOverlayMetaFromNode(f);
+  const screenMeta: PrototypeScreenMeta = {
+    ...(opts?.sectionId ? { sectionFigmaNodeId: sanitizeFigmaNodeId(opts.sectionId) } : {}),
+    ...(opts?.viewportHeight ? { viewportHeight: opts.viewportHeight } : {}),
+    ...overlayMeta,
+  };
+  return {
+    figmaNodeId: sanitizeFigmaNodeId(f.id),
+    name: (f.name || `Screen ${idx + 1}`).slice(0, 200),
+    width,
+    height,
+    scrollDirection,
+    screenKind: opts?.screenKind ?? 'screen',
+    screenMeta,
+    ...(opts?.pageId ? { pageId: opts.pageId } : {}),
+    ...(opts?.pageName ? { pageName: opts.pageName } : {}),
+  };
+}
+
 export function mapPageNodeToFrames(
   pageNode: FigmaPageNode,
   preferredNodeId: string | null,
@@ -666,6 +1485,9 @@ export function mapPageNodeToFrames(
     (pageNode.flowStartingPoints ?? []).map((f) => f.nodeId).filter(Boolean),
   );
   if (pageNode.prototypeStartNodeID) flowStartIds.add(pageNode.prototypeStartNodeID);
+  if (preferredNodeId && rawFrames.some((f) => f.id === preferredNodeId)) {
+    flowStartIds.add(preferredNodeId);
+  }
 
   const primaryStartId =
     (preferredNodeId && rawFrames.some((f) => f.id === preferredNodeId) ? preferredNodeId : null) ||
@@ -673,33 +1495,18 @@ export function mapPageNodeToFrames(
     pageNode.prototypeStartNodeID ||
     rawFrames[0].id;
 
+  const viewportHeight = getDeviceViewportHeight(pageNode);
   const sortedFrames = sortFrames(rawFrames, flowStartIds, primaryStartId);
-  const frames = sortedFrames.map((f, idx) => {
-    const scrollDirection: PrototypeScrollDirection =
-      f.overflowDirection === 'VERTICAL_SCROLLING' ||
-      f.overflowDirection === 'HORIZONTAL_AND_VERTICAL_SCROLLING'
-        ? 'vertical'
-        : 'none';
-    const rawW = Math.round(f.absoluteBoundingBox.width);
-    const rawH = Math.round(f.absoluteBoundingBox.height);
-    const width = Math.max(1, Math.min(4096, rawW));
-    const height = Math.max(1, Math.min(16000, rawH));
-    if (width !== rawW || height !== rawH) {
-      diag.add(
-        'dimension_clamped',
-        'info',
-        'Dimensi frame melebihi batas (lebar 4096px / tinggi 16000px) dan disesuaikan otomatis.',
-        `${f.name || `Screen ${idx + 1}`} (${rawW}×${rawH})`,
-      );
-    }
-    return {
-      figmaNodeId: sanitizeFigmaNodeId(f.id),
-      name: (f.name || `Screen ${idx + 1}`).slice(0, 200),
-      width,
-      height,
-      scrollDirection,
-    };
-  });
+  const frames = sortedFrames.map((f, idx) =>
+    toPlanFrame(f, idx, {
+      screenKind: 'screen',
+      pageId: pageNode.id,
+      pageName: pageNode.name || 'Page',
+      sectionId: (f as { __sectionId?: string }).__sectionId,
+      viewportHeight,
+      diag,
+    }),
+  );
 
   return {
     frames,
@@ -708,10 +1515,6 @@ export function mapPageNodeToFrames(
   };
 }
 
-/**
- * Figma GET /v1/files/:key?ids=X always returns all top-level canvas pages;
- * only the page containing nodeId (and its ancestor chain) has non-empty children.
- */
 export function resolvePageIdFromScopedDoc(
   pages: { id: string }[],
   scopedDoc: { children?: FigmaPageNode[] } | undefined,
@@ -740,13 +1543,16 @@ export async function fetchFigmaPageFrames(params: {
   pageId: string;
   preferredNodeId?: string | null;
 }): Promise<FigmaPageFramesResult> {
-  // depth=6 handles frames inside nested SECTIONs (depth 1 page -> up to depth 5 sections)
-  const res = await fetchFigmaJson<FigmaNodesResponse>(
-    `https://api.figma.com/v1/files/${params.fileKey}/nodes?ids=${encodeURIComponent(params.pageId)}&depth=6`,
-    params.accessToken,
-  );
-  const pageNode =
-    res.nodes?.[params.pageId]?.document ?? Object.values(res.nodes ?? {})[0]?.document;
+  const cacheKey = `${params.fileKey}:${params.pageId}:${hashTokenForCache(params.accessToken)}`;
+  let pageNode = getCachedPageTree(cacheKey);
+  if (!pageNode) {
+    const res = await fetchFigmaJson<FigmaNodesResponse>(
+      `https://api.figma.com/v1/files/${params.fileKey}/nodes?ids=${encodeURIComponent(params.pageId)}&depth=6`,
+      params.accessToken,
+    );
+    pageNode =
+      res.nodes?.[params.pageId]?.document ?? Object.values(res.nodes ?? {})[0]?.document ?? null;
+  }
   if (!pageNode) {
     throw new FigmaImportError(404, 'NOT_FOUND', 'Halaman Figma tidak ditemukan.');
   }
@@ -773,6 +1579,8 @@ export async function buildFigmaImportPlan(params: {
     );
   }
 
+  const preferredNodeId = parsedUrl.startingPointNodeId ?? parsedUrl.nodeId;
+
   // Phase 1: shallow depth=1 file fetch to index pages without downloading the full layer tree
   const fileData = await fetchFigmaJson<FigmaFileResponse>(
     `https://api.figma.com/v1/files/${parsedUrl.fileKey}?depth=1`,
@@ -790,18 +1598,19 @@ export async function buildFigmaImportPlan(params: {
   }));
 
   let defaultPageId = pages[0].id;
-  if (parsedUrl.nodeId) {
-    const directPage = pages.find((p) => p.id === parsedUrl.nodeId);
+  if (parsedUrl.pageId && pages.some((p) => p.id === parsedUrl.pageId)) {
+    defaultPageId = parsedUrl.pageId;
+  } else if (preferredNodeId) {
+    const directPage = pages.find((p) => p.id === preferredNodeId);
     if (directPage) {
       defaultPageId = directPage.id;
     } else {
       try {
-        // Omit depth so the ancestor chain back to the owning canvas stays populated
         const scoped = await fetchFigmaJson<FigmaFileResponse>(
-          `https://api.figma.com/v1/files/${parsedUrl.fileKey}?ids=${encodeURIComponent(parsedUrl.nodeId)}`,
+          `https://api.figma.com/v1/files/${parsedUrl.fileKey}?ids=${encodeURIComponent(preferredNodeId)}`,
           params.accessToken,
         );
-        const ownerPageId = resolvePageIdFromScopedDoc(pages, scoped.document, parsedUrl.nodeId);
+        const ownerPageId = resolvePageIdFromScopedDoc(pages, scoped.document, preferredNodeId);
         if (ownerPageId) defaultPageId = ownerPageId;
       } catch {
         // Fallback to first page if scoped node lookup fails
@@ -809,19 +1618,18 @@ export async function buildFigmaImportPlan(params: {
     }
   }
 
-  // Phase 2: fetch frames for the active page
   const initialRes = await fetchFigmaPageFrames({
     fileKey: parsedUrl.fileKey,
     accessToken: params.accessToken,
     pageId: defaultPageId,
-    preferredNodeId: parsedUrl.nodeId,
+    preferredNodeId,
   });
 
   let initialPageFrames = initialRes.frames;
   let flowStartFigmaNodeIds = initialRes.flowStartFigmaNodeIds ?? [];
   let diagnostics = initialRes.diagnostics ?? [];
 
-  if (initialPageFrames.length === 0 && !parsedUrl.nodeId && pages.length > 1) {
+  if (initialPageFrames.length === 0 && !preferredNodeId && pages.length > 1) {
     const maxScan = Math.min(pages.length, 5);
     for (let i = 1; i < maxScan; i++) {
       const candidateRes = await fetchFigmaPageFrames({
@@ -844,6 +1652,7 @@ export async function buildFigmaImportPlan(params: {
     fileKey: parsedUrl.fileKey,
     fileName: fileData.name ?? null,
     defaultPageId,
+    preferredStartNodeId: preferredNodeId ? sanitizeFigmaNodeId(preferredNodeId) : null,
     pages,
     initialPageFrames,
     flowStartFigmaNodeIds,
@@ -851,106 +1660,383 @@ export async function buildFigmaImportPlan(params: {
   };
 }
 
-function collectSelectedFramesFromTree(
-  node: FigmaNode,
-  wantedIds: Set<string>,
-  out: (FigmaNode & { absoluteBoundingBox: FigmaBox })[],
-  depth = 0,
-) {
-  if (depth > 6 || node.visible === false) return;
-  if (wantedIds.has(sanitizeFigmaNodeId(node.id)) && hasPositiveBounds(node)) {
-    out.push(node);
-    return;
-  }
-  if (Array.isArray(node.children)) {
-    for (const child of node.children) {
-      collectSelectedFramesFromTree(child, wantedIds, out, depth + 1);
-    }
-  }
-}
-
-export async function extractFigmaHotspotsChunk(params: {
+/**
+ * Fetches full file JSON (cached 5 min) so cross-page destinationIds are NEVER nulled
+ * and master COMPONENT / COMPONENT_SET definitions on Design System pages are fully visible.
+ * Falls back gracefully to single-page fetch if the full file exceeds timeout/size.
+ */
+async function loadDocumentPagesForExtraction(params: {
   fileKey: string;
   accessToken: string;
   pageId?: string;
-  nodeIds: string[];
-}): Promise<{
-  hotspots: FigmaPlanHotspot[];
-  overlayTargetIds: string[];
-  flowStartFigmaNodeIds: string[];
-  diagnostics: FigmaImportDiagnostic[];
-}> {
-  const diag = new FigmaDiagnosticAccumulator();
-  const wantedSet = new Set(params.nodeIds.map((id) => sanitizeFigmaNodeId(id)));
-  const hotspots: FigmaPlanHotspot[] = [];
-  let flowStartFigmaNodeIds: string[] = [];
+}): Promise<FigmaPageNode[]> {
+  const tokenHash = hashTokenForCache(params.accessToken);
+  const fileCacheKey = `file:${params.fileKey}:${tokenHash}`;
+  const cachedFile = getCachedFileTree(fileCacheKey);
+  if (cachedFile?.document?.children && cachedFile.document.children.length > 0) {
+    return cachedFile.document.children;
+  }
+
+  try {
+    const fullFile = await fetchFigmaJson<FigmaFileResponse>(
+      `https://api.figma.com/v1/files/${params.fileKey}`,
+      params.accessToken,
+      0,
+      35_000,
+    );
+    const pages = fullFile.document?.children ?? [];
+    if (pages.length > 0) {
+      setCachedFileTree(fileCacheKey, fullFile);
+      for (const p of pages) {
+        setCachedPageTree(`${params.fileKey}:${p.id}:${tokenHash}`, p);
+      }
+      return pages;
+    }
+  } catch (err) {
+    if (err instanceof FigmaImportError && (err.status === 401 || err.status === 404 || err.status === 429)) {
+      throw err;
+    }
+    // Fall back to single-page fetch for gigantic files that time out
+  }
 
   if (params.pageId) {
-    const cacheKey = `${params.fileKey}:${params.pageId}:${hashTokenForCache(params.accessToken)}`;
-    let pageDoc = getCachedPageTree(cacheKey);
+    const pageCacheKey = `${params.fileKey}:${params.pageId}:${tokenHash}`;
+    let pageDoc = getCachedPageTree(pageCacheKey);
     if (!pageDoc) {
-      // Figma REST API nulls out action.destinationId for targets outside the requested
-      // /nodes?ids= subtree. Fetching & caching the full page preserves cross-screen links
-      // without re-downloading the page JSON on every 200-frame chunk.
       const res = await fetchFigmaJson<FigmaNodesResponse>(
         `https://api.figma.com/v1/files/${params.fileKey}/nodes?ids=${encodeURIComponent(params.pageId)}`,
         params.accessToken,
       );
       pageDoc =
         res.nodes?.[params.pageId]?.document ?? Object.values(res.nodes ?? {})[0]?.document ?? null;
-      if (pageDoc) setCachedPageTree(cacheKey, pageDoc);
+      if (pageDoc) setCachedPageTree(pageCacheKey, pageDoc);
     }
+    return pageDoc ? [pageDoc] : [];
+  }
 
-    if (pageDoc) {
-      const flowIds = new Set<string>(
-        (pageDoc.flowStartingPoints ?? []).map((f) => f.nodeId).filter(Boolean),
-      );
-      if (pageDoc.prototypeStartNodeID) flowIds.add(pageDoc.prototypeStartNodeID);
-      flowStartFigmaNodeIds = Array.from(flowIds).map((id) => sanitizeFigmaNodeId(id));
+  return [];
+}
 
-      const topLevelIds = new Set(collectPageFrames(pageDoc).map((f) => f.id));
-      const nodeIndex = new Map<string, IndexedPageNode>();
-      const componentInteractions = new Map<string, FigmaInteraction[]>();
-      indexPageTree(pageDoc, topLevelIds, nodeIndex, componentInteractions);
+/**
+ * Pure extraction engine operating on loaded Figma pages (directly testable in unit tests).
+ */
+export function extractPrototypeDataFromPages(params: {
+  pages: FigmaPageNode[];
+  selectedNodeIds: string[];
+  activePageId?: string;
+}): {
+  hotspots: FigmaPlanHotspot[];
+  overlayTargetIds: string[];
+  flowStartFigmaNodeIds: string[];
+  auxiliaryScreens: FigmaPlanFrame[];
+  screenMetaUpdates: Record<string, PrototypeScreenMeta>;
+  initialVariables: Record<string, PrototypeVariableValue>;
+  diagnostics: FigmaImportDiagnostic[];
+} {
+  const diag = new FigmaDiagnosticAccumulator();
+  const wantedSet = new Set(params.selectedNodeIds.map((id) => sanitizeFigmaNodeId(id)));
+  const index = buildFileInteractionIndex(params.pages);
 
-      const targetFrames: (FigmaNode & { absoluteBoundingBox: FigmaBox })[] = [];
-      collectSelectedFramesFromTree(pageDoc, wantedSet, targetFrames);
-      for (const frame of targetFrames) {
-        collectHotspotsFromNode(frame, frame.id, frame.absoluteBoundingBox, hotspots, {
-          frameLabel: frame.name || 'Screen',
-          diag,
-          nodeIndex,
-          componentInteractions,
+  const flowIds = new Set<string>();
+  for (const p of params.pages) {
+    if (params.activePageId && p.id !== params.activePageId) continue;
+    for (const fs of p.flowStartingPoints ?? []) {
+      if (fs.nodeId) flowIds.add(sanitizeFigmaNodeId(fs.nodeId));
+    }
+    if (p.prototypeStartNodeID) flowIds.add(sanitizeFigmaNodeId(p.prototypeStartNodeID));
+  }
+
+  const hotspots: FigmaPlanHotspot[] = [];
+  const screenMetaUpdates: Record<string, PrototypeScreenMeta> = {};
+  const discoveredVariants = new Map<string, FigmaNode & { absoluteBoundingBox: FigmaBox }>();
+  const auxiliaryLayerNodes = new Map<string, FigmaNode & { absoluteBoundingBox: FigmaBox }>();
+  const crossPageTargetIds = new Set<string>();
+  const collectedStepsForVars: PrototypeActionStep[] = [];
+  const seedVariables: Record<string, PrototypeVariableValue> = {};
+
+  const processedFrameIds = new Set<string>();
+
+  const extractSingleScreen = (
+    frame: FigmaNode & { absoluteBoundingBox: FigmaBox },
+    sectionId?: string,
+    viewportHeight?: number,
+  ) => {
+    if (processedFrameIds.has(frame.id)) return;
+    processedFrameIds.add(frame.id);
+
+    const interactiveInstances = new Map<string, PrototypeInteractiveInstanceMeta>();
+    const nestedScrollLayers: PrototypeNestedScrollLayerMeta[] = [];
+    const fixedLayers: PrototypeFixedLayerMeta[] = [];
+    const variableBindings: PrototypeVariableBindingMeta[] = [];
+
+    collectHotspotsFromNode(frame, frame.id, frame.absoluteBoundingBox, hotspots, {
+      frameLabel: frame.name || 'Screen',
+      diag,
+      index,
+      activeInstances: [],
+      activeClipRects: [],
+      zCounter: { value: 0 },
+      discoveredVariants,
+      interactiveInstances,
+      nestedScrollLayers,
+      fixedLayers,
+      variableBindings,
+      auxiliaryLayerNodes,
+      crossPageTargetIds,
+      collectedStepsForVars,
+      seedVariables,
+    });
+
+    const overlayMeta = extractOverlayMetaFromNode(frame);
+    const safeScreenId = sanitizeFigmaNodeId(frame.id);
+    screenMetaUpdates[safeScreenId] = {
+      ...(sectionId ? { sectionFigmaNodeId: sanitizeFigmaNodeId(sectionId) } : {}),
+      ...(viewportHeight ? { viewportHeight } : {}),
+      ...overlayMeta,
+      ...(interactiveInstances.size > 0
+        ? { interactiveInstances: Array.from(interactiveInstances.values()) }
+        : {}),
+      ...(nestedScrollLayers.length > 0 ? { nestedScrollLayers } : {}),
+      ...(fixedLayers.length > 0 ? { fixedLayers } : {}),
+      ...(variableBindings.length > 0 ? { variableBindings } : {}),
+    };
+  };
+
+  // Pass 1: extract selected frames
+  for (const [, entry] of index.topLevelFramesById) {
+    if (wantedSet.has(sanitizeFigmaNodeId(entry.node.id))) {
+      extractSingleScreen(entry.node, entry.sectionId, entry.viewportHeight);
+    }
+  }
+
+  // Pass 2: auto-pull referenced cross-page / unselected target screens (up to 2 hops, max 40 extra)
+  const auxiliaryScreens: FigmaPlanFrame[] = [];
+  const addedAuxIds = new Set<string>();
+
+  let extraPulled = 0;
+  for (let hop = 0; hop < 2; hop++) {
+    const pendingTargets = Array.from(crossPageTargetIds).filter(
+      (id) => !processedFrameIds.has(id) && !wantedSet.has(sanitizeFigmaNodeId(id)),
+    );
+    if (pendingTargets.length === 0) break;
+    for (const targetId of pendingTargets) {
+      if (extraPulled >= 40) break;
+      const topEntry = index.topLevelFramesById.get(targetId);
+      const fallbackInfo = index.nodeById.get(targetId);
+      const targetNode =
+        topEntry?.node ??
+        (fallbackInfo && hasPositiveBounds(fallbackInfo.node) ? fallbackInfo.node : null);
+      if (!targetNode) continue;
+
+      extraPulled += 1;
+      extractSingleScreen(targetNode, topEntry?.sectionId, topEntry?.viewportHeight);
+      const safeId = sanitizeFigmaNodeId(targetNode.id);
+      if (!addedAuxIds.has(safeId)) {
+        addedAuxIds.add(safeId);
+        const framePlan = toPlanFrame(targetNode, extraPulled, {
+          screenKind: 'screen',
+          pageId: topEntry?.pageId ?? fallbackInfo?.pageId,
+          pageName: topEntry?.pageName ?? fallbackInfo?.pageName,
+          sectionId: topEntry?.sectionId,
+          viewportHeight: topEntry?.viewportHeight,
         });
+        framePlan.screenMeta = screenMetaUpdates[safeId] ?? framePlan.screenMeta;
+        auxiliaryScreens.push(framePlan);
+        diag.add(
+          'cross_page_pulled',
+          'info',
+          'Screen/overlay tujuan di halaman lain atau luar seleksi otomatis ikut ditarik agar semua tombol tetap terhubung.',
+          `${targetNode.name || 'Screen'} (${topEntry?.pageName ?? fallbackInfo?.pageName ?? 'Page'})`,
+        );
       }
     }
-  } else {
-    const idsParam = params.nodeIds.map((id) => encodeURIComponent(id)).join(',');
-    const res = await fetchFigmaJson<FigmaNodesResponse>(
-      `https://api.figma.com/v1/files/${params.fileKey}/nodes?ids=${idsParam}`,
-      params.accessToken,
-    );
-    for (const entry of Object.values(res.nodes ?? {})) {
-      const doc = entry?.document;
-      if (!doc || !hasPositiveBounds(doc)) continue;
-      collectHotspotsFromNode(doc, doc.id, doc.absoluteBoundingBox, hotspots, {
-        frameLabel: doc.name || 'Screen',
-        diag,
-      });
+  }
+
+  // Pass 3: BFS crawl all reachable CHANGE_TO variant components & extract their internal hotspots
+  const processedVariants = new Set<string>();
+  const variantQueue = Array.from(discoveredVariants.keys());
+  let variantCount = 0;
+  while (variantQueue.length > 0 && variantCount < 120) {
+    const vid = variantQueue.shift()!;
+    if (processedVariants.has(vid)) continue;
+    processedVariants.add(vid);
+
+    const compNode = index.componentById.get(vid);
+    if (!compNode || !hasPositiveBounds(compNode)) continue;
+    variantCount += 1;
+
+    const safeVid = sanitizeFigmaNodeId(compNode.id);
+    const beforeSize = discoveredVariants.size;
+
+    collectHotspotsFromNode(compNode, compNode.id, compNode.absoluteBoundingBox, hotspots, {
+      frameLabel: compNode.name || 'Variant',
+      diag,
+      index,
+      activeInstances: [],
+      activeClipRects: [],
+      zCounter: { value: 0 },
+      discoveredVariants,
+      interactiveInstances: new Map(),
+      nestedScrollLayers: [],
+      fixedLayers: [],
+      variableBindings: [],
+      auxiliaryLayerNodes,
+      crossPageTargetIds,
+      collectedStepsForVars,
+      seedVariables,
+      isAuxiliarySubtree: true,
+    });
+
+    if (discoveredVariants.size > beforeSize) {
+      for (const nextVid of discoveredVariants.keys()) {
+        if (!processedVariants.has(nextVid)) variantQueue.push(nextVid);
+      }
+    }
+
+    if (!addedAuxIds.has(safeVid) && !wantedSet.has(safeVid)) {
+      addedAuxIds.add(safeVid);
+      auxiliaryScreens.push(
+        toPlanFrame(compNode, variantCount, {
+          screenKind: 'variant',
+        }),
+      );
+    }
+  }
+
+  // Pass 4: extract hotspots inside auxiliary layers (nested scroll containers & fixed bars)
+  let layerIdx = 0;
+  for (const [, layerNode] of auxiliaryLayerNodes) {
+    if (layerIdx >= 80) break;
+    layerIdx += 1;
+    const safeLid = sanitizeFigmaNodeId(layerNode.id);
+    collectHotspotsFromNode(layerNode, layerNode.id, layerNode.absoluteBoundingBox, hotspots, {
+      frameLabel: layerNode.name || 'Layer',
+      diag,
+      index,
+      activeInstances: [],
+      activeClipRects: [],
+      zCounter: { value: 0 },
+      discoveredVariants,
+      interactiveInstances: new Map(),
+      nestedScrollLayers: [],
+      fixedLayers: [],
+      variableBindings: [],
+      auxiliaryLayerNodes: new Map(),
+      crossPageTargetIds,
+      collectedStepsForVars,
+      seedVariables,
+      isAuxiliarySubtree: true,
+    });
+
+    if (!addedAuxIds.has(safeLid) && !wantedSet.has(safeLid)) {
+      addedAuxIds.add(safeLid);
+      auxiliaryScreens.push(
+        toPlanFrame(layerNode, layerIdx, {
+          screenKind: 'layer',
+        }),
+      );
     }
   }
 
   const overlaySet = new Set<string>();
+  const markOverlaysInSteps = (steps?: PrototypeActionStep[]) => {
+    if (!Array.isArray(steps)) return;
+    for (const s of steps) {
+      if ((s.type === 'overlay' || s.type === 'swap_overlay') && s.targetFigmaNodeId) {
+        overlaySet.add(s.targetFigmaNodeId);
+      }
+      if (s.conditionalBlocks) {
+        for (const blk of s.conditionalBlocks) markOverlaysInSteps(blk.actions);
+      }
+    }
+  };
   for (const h of hotspots) {
-    if (h.actionType === 'overlay' && h.targetFigmaNodeId) {
+    if ((h.actionType === 'overlay' || h.actionType === 'swap_overlay') && h.targetFigmaNodeId) {
       overlaySet.add(h.targetFigmaNodeId);
     }
+    markOverlaysInSteps(h.actionPayload?.actions);
+    if (h.actionPayload?.conditionalBlocks) {
+      for (const blk of h.actionPayload.conditionalBlocks) markOverlaysInSteps(blk.actions);
+    }
   }
+  // Variants & layers always need transparent PNG rendering
+  for (const aux of auxiliaryScreens) {
+    if (aux.screenKind === 'variant' || aux.screenKind === 'layer') {
+      overlaySet.add(aux.figmaNodeId);
+    }
+  }
+
+  const initialVariables = inferInitialVariablesFromActions(collectedStepsForVars, seedVariables);
 
   return {
     hotspots,
     overlayTargetIds: Array.from(overlaySet),
-    flowStartFigmaNodeIds,
+    flowStartFigmaNodeIds: Array.from(flowIds),
+    auxiliaryScreens,
+    screenMetaUpdates,
+    initialVariables,
+    diagnostics: diag.list(),
+  };
+}
+
+export async function extractFigmaHotspotsChunk(params: {
+  fileKey: string;
+  accessToken: string;
+  pageId?: string;
+  allPageIds?: string[];
+  nodeIds: string[];
+}): Promise<{
+  hotspots: FigmaPlanHotspot[];
+  overlayTargetIds: string[];
+  flowStartFigmaNodeIds: string[];
+  auxiliaryScreens: FigmaPlanFrame[];
+  screenMetaUpdates: Record<string, PrototypeScreenMeta>;
+  initialVariables: Record<string, PrototypeVariableValue>;
+  diagnostics: FigmaImportDiagnostic[];
+}> {
+  const pages = await loadDocumentPagesForExtraction({
+    fileKey: params.fileKey,
+    accessToken: params.accessToken,
+    pageId: params.pageId,
+  });
+
+  if (pages.length > 0) {
+    return extractPrototypeDataFromPages({
+      pages,
+      selectedNodeIds: params.nodeIds,
+      activePageId: params.pageId,
+    });
+  }
+
+  // Fallback: direct /nodes?ids= fetch when pageId is absent and file fetch failed
+  const diag = new FigmaDiagnosticAccumulator();
+  const hotspots: FigmaPlanHotspot[] = [];
+  const idsParam = params.nodeIds.map((id) => encodeURIComponent(id)).join(',');
+  const res = await fetchFigmaJson<FigmaNodesResponse>(
+    `https://api.figma.com/v1/files/${params.fileKey}/nodes?ids=${idsParam}`,
+    params.accessToken,
+  );
+  for (const entry of Object.values(res.nodes ?? {})) {
+    const doc = entry?.document;
+    if (!doc || !hasPositiveBounds(doc)) continue;
+    collectHotspotsFromNode(doc, doc.id, doc.absoluteBoundingBox, hotspots, {
+      frameLabel: doc.name || 'Screen',
+      diag,
+    });
+  }
+  const overlaySet = new Set<string>();
+  for (const h of hotspots) {
+    if ((h.actionType === 'overlay' || h.actionType === 'swap_overlay') && h.targetFigmaNodeId) {
+      overlaySet.add(h.targetFigmaNodeId);
+    }
+  }
+  return {
+    hotspots,
+    overlayTargetIds: Array.from(overlaySet),
+    flowStartFigmaNodeIds: [],
+    auxiliaryScreens: [],
+    screenMetaUpdates: {},
+    initialVariables: {},
     diagnostics: diag.list(),
   };
 }
@@ -1009,6 +2095,7 @@ export async function initFigmaImport(params: {
   figmaFileKey: string;
   figmaFileName: string | null;
   flowStartFigmaNodeIds?: string[];
+  initialVariables?: Record<string, PrototypeVariableValue>;
 }) {
   if (params.syncMode !== 'merge' && params.replaceExisting) {
     await db.delete(prototypeScreens).where(eq(prototypeScreens.studyId, params.studyId));
@@ -1032,6 +2119,8 @@ export async function initFigmaImport(params: {
           currentStudy?.prototypeConfig?.flowStartFigmaNodeIds ??
           [],
         lastImportDiagnostics: currentStudy?.prototypeConfig?.lastImportDiagnostics ?? [],
+        initialVariables:
+          params.initialVariables ?? currentStudy?.prototypeConfig?.initialVariables ?? {},
       },
       updatedAt: new Date(),
     })
@@ -1048,11 +2137,16 @@ export async function importFigmaScreenBatch(params: {
     width: number;
     height: number;
     scrollDirection: PrototypeScrollDirection;
+    fixedTopPx?: number;
+    fixedBottomPx?: number;
+    screenKind?: 'screen' | 'variant' | 'layer';
+    screenMeta?: PrototypeScreenMeta | Record<string, unknown>;
     imageUrl: string;
   }[];
 }): Promise<{
   importedCount: number;
   failedNodeIds: string[];
+  oversizeNodeIds: string[];
   failedFrameNames: string[];
   diagnostics: FigmaImportDiagnostic[];
 }> {
@@ -1068,7 +2162,6 @@ export async function importFigmaScreenBatch(params: {
     }),
   );
 
-  // Always deduplicate by figmaNodeId so batch retries never create duplicate screens
   const okNodeIds = downloaded
     .filter((d) => d.result.ok)
     .map((d) => sanitizeFigmaNodeId(d.frame.figmaNodeId));
@@ -1105,8 +2198,15 @@ export async function importFigmaScreenBatch(params: {
   }
 
   const rows: (typeof prototypeScreens.$inferInsert)[] = [];
-  const updates: { id: string; frame: (typeof params.frames)[number]; buf: Buffer; mimeType: string; orderIndex: number }[] = [];
+  const updates: {
+    id: string;
+    frame: (typeof params.frames)[number];
+    buf: Buffer;
+    mimeType: string;
+    orderIndex: number;
+  }[] = [];
   const failedNodeIds: string[] = [];
+  const oversizeNodeIds: string[] = [];
   const failedFrameNames: string[] = [];
   const diag = new FigmaDiagnosticAccumulator();
 
@@ -1114,6 +2214,7 @@ export async function importFigmaScreenBatch(params: {
     const safeNodeId = sanitizeFigmaNodeId(item.frame.figmaNodeId);
     if (!item.result.ok) {
       failedNodeIds.push(safeNodeId);
+      if (item.result.oversize) oversizeNodeIds.push(safeNodeId);
       failedFrameNames.push(item.frame.name);
       diag.add(
         'download_failed',
@@ -1147,6 +2248,10 @@ export async function importFigmaScreenBatch(params: {
       width: Math.max(1, Math.min(4096, item.frame.width)),
       height: Math.max(1, Math.min(16000, item.frame.height)),
       scrollDirection: item.frame.scrollDirection,
+      fixedTopPx: item.frame.fixedTopPx ?? 0,
+      fixedBottomPx: item.frame.fixedBottomPx ?? 0,
+      screenKind: item.frame.screenKind ?? 'screen',
+      screenMeta: (item.frame.screenMeta ?? {}) as PrototypeScreenMeta,
       imageBytes: compressed.buf,
       mimeType: compressed.mimeType,
     });
@@ -1163,6 +2268,10 @@ export async function importFigmaScreenBatch(params: {
             width: Math.max(1, Math.min(4096, u.frame.width)),
             height: Math.max(1, Math.min(16000, u.frame.height)),
             scrollDirection: u.frame.scrollDirection,
+            fixedTopPx: u.frame.fixedTopPx ?? 0,
+            fixedBottomPx: u.frame.fixedBottomPx ?? 0,
+            screenKind: u.frame.screenKind ?? 'screen',
+            screenMeta: (u.frame.screenMeta ?? {}) as PrototypeScreenMeta,
             imageBytes: u.buf,
             mimeType: u.mimeType,
             updatedAt: new Date(),
@@ -1182,6 +2291,7 @@ export async function importFigmaScreenBatch(params: {
   return {
     importedCount: rows.length + updates.length,
     failedNodeIds,
+    oversizeNodeIds,
     failedFrameNames,
     diagnostics: diag.list(),
   };
@@ -1196,8 +2306,14 @@ export async function finalizeFigmaImport(params: {
   hotspots: FigmaPlanHotspot[];
   finish?: boolean;
   flowStartFigmaNodeIds?: string[];
+  initialVariables?: Record<string, PrototypeVariableValue>;
   diagnostics?: FigmaImportDiagnostic[];
-  preloadedScreens?: { id: string; figmaNodeId: string }[];
+  preloadedScreens?: {
+    id: string;
+    figmaNodeId: string;
+    screenKind?: string;
+    screenMeta?: PrototypeScreenMeta | null;
+  }[];
 }): Promise<{
   screenCount: number;
   hotspotCount: number;
@@ -1224,7 +2340,7 @@ export async function finalizeFigmaImport(params: {
         code: 'relinked_hotspots',
         severity: 'info',
         count: relinkedCount,
-        message: `${relinkedCount} hotspot lama otomatis tersambung ulang ke frame yang baru diimpor.`,
+        message: `${relinkedCount} hotspot otomatis tersambung ke screen/varian tujuan.`,
       });
     }
     finalDiagnostics = mergeFigmaDiagnostics(params.diagnostics, unresolvedDiagnostics, extra);
@@ -1234,6 +2350,11 @@ export async function finalizeFigmaImport(params: {
       .select({ prototypeConfig: studies.prototypeConfig })
       .from(studies)
       .where(eq(studies.id, params.studyId));
+
+    const mergedVars: Record<string, PrototypeVariableValue> = {
+      ...(currentStudy?.prototypeConfig?.initialVariables ?? {}),
+      ...(params.initialVariables ?? {}),
+    };
 
     await db
       .update(studies)
@@ -1250,6 +2371,7 @@ export async function finalizeFigmaImport(params: {
             currentStudy?.prototypeConfig?.flowStartFigmaNodeIds ??
             [],
           lastImportDiagnostics: finalDiagnostics.slice(0, 30),
+          initialVariables: mergedVars,
         },
       })
       .where(eq(studies.id, params.studyId));
@@ -1279,16 +2401,22 @@ export async function importFromFigmaRestApi(params: {
     );
   }
 
-  const allHotspots: FigmaPlanHotspot[] = [];
-  const overlaySet = new Set<string>();
   const extracted = await extractFigmaHotspotsChunk({
     fileKey: plan.fileKey,
     accessToken: params.accessToken,
     pageId: plan.defaultPageId,
     nodeIds: frames.map((f) => f.figmaNodeId),
   });
-  allHotspots.push(...extracted.hotspots);
-  for (const id of extracted.overlayTargetIds) overlaySet.add(id);
+
+  const allHotspots = extracted.hotspots;
+  const overlaySet = new Set(extracted.overlayTargetIds);
+  const allFramesToRender: FigmaPlanFrame[] = [
+    ...frames.map((f) => ({
+      ...f,
+      screenMeta: extracted.screenMetaUpdates[f.figmaNodeId] ?? f.screenMeta ?? {},
+    })),
+    ...extracted.auxiliaryScreens,
+  ];
 
   let combinedDiagnostics = mergeFigmaDiagnostics(plan.diagnostics, extracted.diagnostics);
 
@@ -1297,22 +2425,22 @@ export async function importFromFigmaRestApi(params: {
     {
       format: 'png' as const,
       scale: 1,
-      frames: frames.filter((f) => overlaySet.has(f.figmaNodeId) && f.width >= 900),
+      frames: allFramesToRender.filter((f) => overlaySet.has(f.figmaNodeId) && f.width >= 900),
     },
     {
       format: 'png' as const,
       scale: 1.5,
-      frames: frames.filter((f) => overlaySet.has(f.figmaNodeId) && f.width < 900),
+      frames: allFramesToRender.filter((f) => overlaySet.has(f.figmaNodeId) && f.width < 900),
     },
     {
       format: 'jpg' as const,
       scale: 1,
-      frames: frames.filter((f) => !overlaySet.has(f.figmaNodeId) && f.width >= 900),
+      frames: allFramesToRender.filter((f) => !overlaySet.has(f.figmaNodeId) && f.width >= 900),
     },
     {
       format: 'jpg' as const,
       scale: 1.5,
-      frames: frames.filter((f) => !overlaySet.has(f.figmaNodeId) && f.width < 900),
+      frames: allFramesToRender.filter((f) => !overlaySet.has(f.figmaNodeId) && f.width < 900),
     },
   ];
 
@@ -1333,7 +2461,7 @@ export async function importFromFigmaRestApi(params: {
     }
   }
 
-  const renderable = frames
+  const renderable = allFramesToRender
     .map((f, idx) => ({ f, orderIndex: idx + 1, imageUrl: imageUrls.get(f.figmaNodeId) }))
     .filter((item): item is { f: FigmaPlanFrame; orderIndex: number; imageUrl: string } =>
       Boolean(item.imageUrl),
@@ -1353,6 +2481,7 @@ export async function importFromFigmaRestApi(params: {
     figmaFileKey: plan.fileKey,
     figmaFileName: plan.fileName,
     flowStartFigmaNodeIds: extracted.flowStartFigmaNodeIds,
+    initialVariables: extracted.initialVariables,
   });
 
   let importedTotal = 0;
@@ -1366,6 +2495,8 @@ export async function importFromFigmaRestApi(params: {
         width: f.width,
         height: f.height,
         scrollDirection: f.scrollDirection,
+        screenKind: f.screenKind ?? 'screen',
+        screenMeta: f.screenMeta ?? {},
         imageUrl,
       })),
     });
@@ -1382,7 +2513,12 @@ export async function importFromFigmaRestApi(params: {
   }
 
   const preloadedScreens = await db
-    .select({ id: prototypeScreens.id, figmaNodeId: prototypeScreens.figmaNodeId })
+    .select({
+      id: prototypeScreens.id,
+      figmaNodeId: prototypeScreens.figmaNodeId,
+      screenKind: prototypeScreens.screenKind,
+      screenMeta: prototypeScreens.screenMeta,
+    })
     .from(prototypeScreens)
     .where(eq(prototypeScreens.studyId, params.studyId));
 
@@ -1398,6 +2534,7 @@ export async function importFromFigmaRestApi(params: {
       hotspots: slice,
       finish: isLast,
       flowStartFigmaNodeIds: extracted.flowStartFigmaNodeIds,
+      initialVariables: extracted.initialVariables,
       diagnostics: isLast ? combinedDiagnostics : undefined,
       preloadedScreens,
     });

@@ -9,6 +9,7 @@ import {
   prototypeSyncScreenSchema,
   sanitizeFigmaNodeId,
   type FigmaImportDiagnostic,
+  type PrototypeScreenMeta,
 } from '@utest/shared';
 import { env } from '../config/env.js';
 import { compressScreenImage } from '../utils/compress-image.js';
@@ -241,6 +242,10 @@ publicPrototypeRoutes.post('/sync/init', async (c) => {
           study.prototypeConfig?.flowStartFigmaNodeIds ??
           [],
         lastImportDiagnostics: study.prototypeConfig?.lastImportDiagnostics ?? [],
+        initialVariables:
+          parsed.data.initialVariables ??
+          study.prototypeConfig?.initialVariables ??
+          {},
       },
       updatedAt: new Date(),
     })
@@ -314,6 +319,8 @@ publicPrototypeRoutes.post('/sync/screen', async (c) => {
         scrollDirection: parsed.data.scrollDirection,
         fixedTopPx: parsed.data.fixedTopPx,
         fixedBottomPx: parsed.data.fixedBottomPx,
+        screenKind: parsed.data.screenKind,
+        screenMeta: parsed.data.screenMeta as PrototypeScreenMeta,
         imageBytes: compressed.buf,
         mimeType: compressed.mimeType,
         updatedAt: new Date(),
@@ -345,6 +352,8 @@ publicPrototypeRoutes.post('/sync/screen', async (c) => {
       scrollDirection: parsed.data.scrollDirection,
       fixedTopPx: parsed.data.fixedTopPx,
       fixedBottomPx: parsed.data.fixedBottomPx,
+      screenKind: parsed.data.screenKind,
+      screenMeta: parsed.data.screenMeta as PrototypeScreenMeta,
       imageBytes: compressed.buf,
       mimeType: compressed.mimeType,
     })
@@ -415,6 +424,10 @@ publicPrototypeRoutes.post('/sync/hotspots', async (c) => {
             study?.prototypeConfig?.flowStartFigmaNodeIds ??
             [],
           lastImportDiagnostics: finalDiagnostics.slice(0, 30),
+          initialVariables:
+            parsed.data.initialVariables ??
+            study?.prototypeConfig?.initialVariables ??
+            {},
         },
       })
       .where(eq(studies.id, claims.studyId));

@@ -14,6 +14,8 @@ import {
   reorderScreensSchema,
   updateHotspotSchema,
   updateScreenSchema,
+  type PrototypeActionPayload,
+  type PrototypeTriggerConfig,
 } from '@utest/shared';
 import { db, ensurePrototypeSchema } from '../db/index.js';
 import { prototypeHotspots, prototypeScreens, studies } from '../db/schema.js';
@@ -105,6 +107,10 @@ prototypeRoutes.patch('/:studyId/prototype/config', async (c) => {
       parsed.data.lastImportDiagnostics !== undefined
         ? parsed.data.lastImportDiagnostics
         : (study.prototypeConfig?.lastImportDiagnostics ?? []),
+    initialVariables:
+      parsed.data.initialVariables !== undefined
+        ? parsed.data.initialVariables
+        : (study.prototypeConfig?.initialVariables ?? {}),
   };
 
   await db
@@ -306,6 +312,8 @@ prototypeRoutes.post('/:studyId/prototype/hotspots', async (c) => {
     .values({
       studyId: study.id,
       ...parsed.data,
+      triggerConfig: parsed.data.triggerConfig as PrototypeTriggerConfig,
+      actionPayload: parsed.data.actionPayload as PrototypeActionPayload,
     })
     .returning();
   invalidatePrototypeMetaCache(study.id);
@@ -343,7 +351,15 @@ prototypeRoutes.patch('/:studyId/prototype/hotspots/:hotspotId', async (c) => {
 
   const [updated] = await db
     .update(prototypeHotspots)
-    .set(parsed.data)
+    .set({
+      ...parsed.data,
+      ...(parsed.data.triggerConfig !== undefined
+        ? { triggerConfig: parsed.data.triggerConfig as PrototypeTriggerConfig }
+        : {}),
+      ...(parsed.data.actionPayload !== undefined
+        ? { actionPayload: parsed.data.actionPayload as PrototypeActionPayload }
+        : {}),
+    })
     .where(and(eq(prototypeHotspots.id, hotspotId), eq(prototypeHotspots.studyId, study.id)))
     .returning();
 
@@ -530,6 +546,7 @@ prototypeRoutes.post('/:studyId/prototype/import/figma-finalize', async (c) => {
     hotspots: validHotspots,
     finish: parsed.data.finish,
     flowStartFigmaNodeIds: parsed.data.flowStartFigmaNodeIds,
+    initialVariables: parsed.data.initialVariables,
     diagnostics: mergeFigmaDiagnostics(parsed.data.diagnostics, itemDiagnostics),
   });
   if (parsed.data.finish !== false) {

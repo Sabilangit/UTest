@@ -78,7 +78,12 @@ export async function getStudyReportVisuals(
             updatedAt: prototypeScreens.updatedAt,
           })
           .from(prototypeScreens)
-          .where(eq(prototypeScreens.studyId, study.id))
+          .where(
+            and(
+              eq(prototypeScreens.studyId, study.id),
+              eq(prototypeScreens.screenKind, 'screen'),
+            ),
+          )
           .orderBy(asc(prototypeScreens.orderIndex))
       : Promise.resolve([]),
     study.targetType === 'web'

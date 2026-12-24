@@ -67,13 +67,19 @@ export async function getStudyPathAnalysis(
             updatedAt: prototypeScreens.updatedAt,
           })
           .from(prototypeScreens)
-          .where(eq(prototypeScreens.studyId, study.id))
+          .where(
+            and(
+              eq(prototypeScreens.studyId, study.id),
+              eq(prototypeScreens.screenKind, 'screen'),
+            ),
+          )
       : Promise.resolve([]),
     study.targetType === 'prototype'
       ? db
           .select({
             screenId: prototypeHotspots.screenId,
             actionType: prototypeHotspots.actionType,
+            actionPayload: prototypeHotspots.actionPayload,
             targetScreenId: prototypeHotspots.targetScreenId,
           })
           .from(prototypeHotspots)

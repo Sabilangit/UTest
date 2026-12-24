@@ -126,6 +126,14 @@ export function ensurePrototypeSchema(): Promise<void> {
               SELECT 1 FROM information_schema.columns
               WHERE table_schema = 'public' AND table_name = 'prototype_hotspots' AND column_name = 'target_figma_node_id'
             )
+            AND EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'prototype_screens' AND column_name = 'screen_kind'
+            )
+            AND EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'prototype_hotspots' AND column_name = 'action_payload'
+            )
           ) AS ready
         `);
         await ensureMissionEnumValues();
@@ -178,8 +186,15 @@ export function ensurePrototypeSchema(): Promise<void> {
             "created_at" timestamp with time zone DEFAULT now() NOT NULL
           );
           ALTER TABLE "prototype_hotspots" ADD COLUMN IF NOT EXISTS "target_figma_node_id" varchar(120) DEFAULT '' NOT NULL;
+          ALTER TABLE "prototype_screens" ADD COLUMN IF NOT EXISTS "screen_kind" varchar(24) DEFAULT 'screen' NOT NULL;
+          ALTER TABLE "prototype_screens" ADD COLUMN IF NOT EXISTS "screen_meta" jsonb DEFAULT '{}'::jsonb NOT NULL;
+          ALTER TABLE "prototype_hotspots" ADD COLUMN IF NOT EXISTS "z_index" integer DEFAULT 0 NOT NULL;
+          ALTER TABLE "prototype_hotspots" ADD COLUMN IF NOT EXISTS "trigger_type" varchar(32) DEFAULT 'on_click' NOT NULL;
+          ALTER TABLE "prototype_hotspots" ADD COLUMN IF NOT EXISTS "trigger_config" jsonb DEFAULT '{}'::jsonb NOT NULL;
+          ALTER TABLE "prototype_hotspots" ADD COLUMN IF NOT EXISTS "action_payload" jsonb DEFAULT '{}'::jsonb NOT NULL;
           CREATE INDEX IF NOT EXISTS "prototype_screens_study_order_idx" ON "prototype_screens" ("study_id", "order_index");
           CREATE INDEX IF NOT EXISTS "prototype_hotspots_study_screen_idx" ON "prototype_hotspots" ("study_id", "screen_id");
+          CREATE INDEX IF NOT EXISTS "prototype_hotspots_screen_z_idx" ON "prototype_hotspots" ("screen_id", "z_index");
           CREATE INDEX IF NOT EXISTS "prototype_hotspots_study_target_figma_idx" ON "prototype_hotspots" ("study_id", "target_figma_node_id") WHERE "target_screen_id" IS NULL AND "target_figma_node_id" <> '';
         `);
         await pool.query(`

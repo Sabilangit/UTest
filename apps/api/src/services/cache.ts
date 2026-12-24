@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { asc, eq } from 'drizzle-orm';
+import type { PrototypeScreenMeta } from '@utest/shared';
 import { db, ensureReportUpgradeSchema } from '../db/index.js';
 import {
   missions,
@@ -106,6 +107,8 @@ export interface CachedPrototypeScreenMeta {
   scrollDirection: string;
   fixedTopPx: number;
   fixedBottomPx: number;
+  screenKind: string;
+  screenMeta: PrototypeScreenMeta;
   mimeType: string;
   createdAt: Date;
   updatedAt: Date;
@@ -340,7 +343,8 @@ export async function getCachedPrototypeMeta(studyId: string): Promise<CachedPro
     db
       .select()
       .from(prototypeHotspots)
-      .where(eq(prototypeHotspots.studyId, studyId)),
+      .where(eq(prototypeHotspots.studyId, studyId))
+      .orderBy(asc(prototypeHotspots.zIndex), asc(prototypeHotspots.createdAt)),
   ]);
 
   const value = { screens, hotspots };

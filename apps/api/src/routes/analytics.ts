@@ -222,6 +222,7 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
             width: prototypeScreens.width,
             height: prototypeScreens.height,
             orderIndex: prototypeScreens.orderIndex,
+            screenKind: prototypeScreens.screenKind,
             updatedAt: prototypeScreens.updatedAt,
           })
           .from(prototypeScreens)
@@ -241,6 +242,7 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
     screenNames = {};
     const orderedKeys: string[] = [];
     for (const s of screens) {
+      if (s.screenKind && s.screenKind !== 'screen') continue;
       const key = screenPageUrl(s.id);
       screenNames[key] = s.name;
       orderedKeys.push(key);

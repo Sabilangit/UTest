@@ -27,7 +27,10 @@ import {
   type ScreeningRule,
   type SegmentQuota,
   type ProfileFieldDef,
+  type PrototypeActionPayload,
   type PrototypeConfig,
+  type PrototypeScreenMeta,
+  type PrototypeTriggerConfig,
   type PersistedReportMeta,
 } from '@utest/shared';
 
@@ -516,6 +519,8 @@ export const prototypeScreens = pgTable(
     scrollDirection: varchar('scroll_direction', { length: 16 }).default('none').notNull(),
     fixedTopPx: integer('fixed_top_px').default(0).notNull(),
     fixedBottomPx: integer('fixed_bottom_px').default(0).notNull(),
+    screenKind: varchar('screen_kind', { length: 24 }).default('screen').notNull(),
+    screenMeta: jsonb('screen_meta').$type<PrototypeScreenMeta>().default({}).notNull(),
     imageBytes: bytea('image_bytes').notNull(),
     mimeType: varchar('mime_type', { length: 64 }).default('image/png').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -545,7 +550,11 @@ export const prototypeHotspots = pgTable(
     yPct: real('y_pct').notNull(),
     wPct: real('w_pct').notNull(),
     hPct: real('h_pct').notNull(),
+    zIndex: integer('z_index').default(0).notNull(),
+    triggerType: varchar('trigger_type', { length: 32 }).default('on_click').notNull(),
+    triggerConfig: jsonb('trigger_config').$type<PrototypeTriggerConfig>().default({}).notNull(),
     actionType: varchar('action_type', { length: 24 }).default('navigate').notNull(),
+    actionPayload: jsonb('action_payload').$type<PrototypeActionPayload>().default({}).notNull(),
     targetScreenId: uuid('target_screen_id').references(() => prototypeScreens.id, {
       onDelete: 'set null',
     }),
@@ -557,6 +566,7 @@ export const prototypeHotspots = pgTable(
   (table) => [
     index('prototype_hotspots_study_screen_idx').on(table.studyId, table.screenId),
     index('prototype_hotspots_screen_idx').on(table.screenId),
+    index('prototype_hotspots_screen_z_idx').on(table.screenId, table.zIndex),
     index('prototype_hotspots_target_screen_idx')
       .on(table.targetScreenId)
       .where(sql`${table.targetScreenId} IS NOT NULL`),
