@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import { getSusInterpretation } from '@utest/shared';
+import { UTEST_ATTRIBUTION, getSusInterpretation } from '@utest/shared';
 import type { getStudyAnalyticsAndTables } from './report-tables.js';
 
 export type ReportBundle = NonNullable<Awaited<ReturnType<typeof getStudyAnalyticsAndTables>>>;
@@ -167,11 +167,12 @@ export function buildCombinedReport(bundles: ReportBundle[]) {
 export async function buildCombinedXlsxExport(bundles: ReportBundle[]): Promise<Buffer> {
   const report = buildCombinedReport(bundles);
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'UTest';
+  wb.creator = UTEST_ATTRIBUTION.shortLabel;
   wb.created = new Date();
 
   // 1. Ringkasan Gabungan
   const summarySheet = wb.addWorksheet('Ringkasan Gabungan');
+  summarySheet.addRow(['Platform Pengujian', UTEST_ATTRIBUTION.shortLabel]);
   summarySheet.addRow(['Jumlah Studi', report.overall.studyCount]);
   summarySheet.addRow(['Total Responden', report.overall.totalSessions]);
   summarySheet.addRow(['Selesai Penuh', report.overall.completedCount]);
@@ -565,6 +566,9 @@ export function buildCombinedCsvExport(bundles: ReportBundle[], type: CombinedCs
     lines.push('');
     lines.push('=== PERHITUNGAN SUS ===');
     addSusCalc();
+    lines.push('');
+    lines.push('=== INFORMASI PLATFORM ===');
+    lines.push(toCsvRow(['Platform Pengujian', UTEST_ATTRIBUTION.shortLabel]));
   }
 
   return '\uFEFF' + lines.join('\r\n');

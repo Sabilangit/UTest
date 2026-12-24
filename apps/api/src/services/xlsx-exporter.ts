@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import {
+  UTEST_ATTRIBUTION,
   computeAdjustedWaldCI,
   computeDescriptiveStats,
   computeSusAdvancedStats,
@@ -34,13 +35,14 @@ function autoFitColumns(sheet: ExcelJS.Worksheet) {
 
 export async function buildXlsxExport(data: ReportBundle): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'UTest';
+  wb.creator = UTEST_ATTRIBUTION.shortLabel;
   wb.created = new Date();
 
   // 1. Ringkasan & Narasi
   const summarySheet = wb.addWorksheet('Ringkasan & Narasi');
   summarySheet.addRow(['Studi', data.study.title]);
   summarySheet.addRow(['URL Target', data.study.baseUrl]);
+  summarySheet.addRow(['Platform Pengujian', UTEST_ATTRIBUTION.shortLabel]);
   summarySheet.addRow(['Total Responden', data.analytics.totalSessions]);
   summarySheet.addRow(['Selesai Penuh', data.analytics.completedCount]);
   summarySheet.addRow(['Completion Rate (%)', data.analytics.overallCompletionRate]);

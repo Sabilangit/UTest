@@ -1,5 +1,6 @@
 import { ArrowLeftRight, TrendingDown, TrendingUp } from 'lucide-react';
 import {
+  UTEST_ATTRIBUTION,
   buildBeforeAfterComparison,
   type MergeableReportBundle,
   type MetricDelta,
@@ -301,6 +302,10 @@ export function BeforeAfterComparisonPreview({
           </table>
         </section>
       )}
+
+      <footer className="pt-4 border-t border-zinc-200 text-[11px] text-zinc-500">
+        {UTEST_ATTRIBUTION.footerText}
+      </footer>
     </article>
   );
 }

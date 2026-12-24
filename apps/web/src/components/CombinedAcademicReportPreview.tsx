@@ -3,6 +3,7 @@ import {
   SUS_LIKERT_SCALE,
   SUS_QUESTIONS_ID,
   getNielsenSeverityMeta,
+  selectApaReferences,
   type MergedReportOutput,
 } from '@utest/shared';
 import { formatOffset } from './ReplayViewer.js';
@@ -73,6 +74,11 @@ export function CombinedAcademicReportPreview({
 
   const thCls = 'border border-zinc-900 px-2 py-1.5 font-bold bg-zinc-100 text-zinc-950 text-center';
   const tdCls = 'border border-zinc-900 px-2 py-1.5 text-zinc-900';
+
+  const apaRefs =
+    meta.includeReferences !== false
+      ? selectApaReferences({ includeSus: sections.sus, includeIssues: sections.issues })
+      : [];
 
   const legendCap = nextTbl('Daftar Studi yang Digabungkan');
 
@@ -1031,6 +1037,22 @@ export function CombinedAcademicReportPreview({
                   {p.trim()}
                 </p>
               ))}
+          </div>
+        )}
+
+        {/* DAFTAR PUSTAKA (APA 7th) */}
+        {apaRefs.length > 0 && (
+          <div className="space-y-3 pt-4 border-t border-zinc-300 break-inside-avoid">
+            <h2 className="text-base font-bold text-center tracking-wide text-zinc-950">
+              DAFTAR PUSTAKA
+            </h2>
+            <div className="space-y-2 text-xs leading-relaxed text-zinc-900">
+              {apaRefs.map((ref) => (
+                <p key={ref.id} className="pl-6 -indent-6">
+                  {ref.citation}
+                </p>
+              ))}
+            </div>
           </div>
         )}
 

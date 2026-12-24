@@ -21,6 +21,7 @@ import {
   SUS_GRADE_RANGES,
   SUS_LIKERT_SCALE,
   SUS_QUESTIONS_ID,
+  UTEST_ATTRIBUTION,
   computeSusItemDiagnostics,
   computeUsabilityMetrics,
   formatMissionObjective,
@@ -1650,6 +1651,11 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                 </table>
               </section>
             )}
+
+            <footer className="pt-4 border-t border-zinc-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
+              <span>{UTEST_ATTRIBUTION.footerText}</span>
+              <span className="tabular-nums">Dicetak: {printDate}</span>
+            </footer>
           </article>
         )}
 

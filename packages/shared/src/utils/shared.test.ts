@@ -525,6 +525,8 @@ describe('Academic Usability Metrics & SUS Reference Ranges', () => {
       topIssueTitle: 'Tombol tersembunyi',
     });
     assert.match(sections.background, /Demo App/);
+    assert.match(sections.background, /UTest/);
+    assert.match(sections.background, /Sabil Ahmad/);
     assert.match(sections.conclusion, /71,8/);
     assert.match(sections.conclusion, /Acceptable/);
     assert.match(sections.conclusion, /Tombol tersembunyi/);

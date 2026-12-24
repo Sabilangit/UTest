@@ -1,4 +1,4 @@
-import { getNielsenSeverityMeta } from '@utest/shared';
+import { UTEST_ATTRIBUTION, getNielsenSeverityMeta } from '@utest/shared';
 import { formatOffsetClock } from './issue-synthesis.js';
 import type { getStudyAnalyticsAndTables } from './report-tables.js';
 
@@ -306,6 +306,9 @@ export function buildCsvExport(
     lines.push('');
     lines.push('=== PERHITUNGAN SUS ===');
     addSusCalc();
+    lines.push('');
+    lines.push('=== INFORMASI PLATFORM ===');
+    lines.push(toCsvRow(['Platform Pengujian', UTEST_ATTRIBUTION.shortLabel]));
   }
 
   return '\uFEFF' + lines.join('\r\n');

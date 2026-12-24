@@ -1,6 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ProfileFieldDef, ScreeningRule, SegmentQuota } from '@utest/shared';
+import ExcelJS from 'exceljs';
+import { UTEST_ATTRIBUTION, type ProfileFieldDef, type ScreeningRule, type SegmentQuota } from '@utest/shared';
+import { buildCsvExport } from '../services/csv-exporter.js';
+import { buildXlsxExport } from '../services/xlsx-exporter.js';
+import { buildCombinedCsvExport, buildCombinedXlsxExport, type ReportBundle } from '../services/combined-report.js';
 import {
   screenParticipant,
   summarizeSegmentCapacity,
@@ -153,5 +157,113 @@ describe('Snippets, Pool Config & Segment Filtering', () => {
       matchesAnalyticsSegment(session, { profileFieldId: 'role', profileValue: 'Dosen' }),
       false,
     );
+  });
+});
+
+describe('Report Export Attribution (Excel & CSV)', () => {
+  const sampleBundle = {
+    study: {
+      id: 'st-1',
+      shortCode: 'demo',
+      title: 'Studi Demo',
+      description: '',
+      baseUrl: 'https://demo.local',
+      targetType: 'web',
+      profileFields: [],
+    },
+    analytics: {
+      totalSessions: 1,
+      completedCount: 1,
+      overallCompletionRate: 100,
+      avgTaskDurationSec: 12,
+      avgSusScore: 80,
+      susInterpretation: { acceptability: 'Acceptable', grade: 'A', adjective: 'Excellent' },
+    },
+    tables: {
+      narrativeSummary: 'Ringkasan otomatis.',
+      taskScenarios: [],
+      usabilityMetrics: {
+        taskCount: 1,
+        totalOpportunities: 1,
+        totalSuccesses: 1,
+        totalUnassistedSuccesses: 1,
+        totalAssistedSuccesses: 0,
+        learnabilityPct: 100,
+        unassistedLearnabilityPct: 100,
+        efficiencyAvgSec: 12,
+        efficiencySumOfTaskAvgsSec: 12,
+        attemptedTaskCount: 1,
+        totalErrorAttempts: 0,
+        errorRatePct: 0,
+        totalFailures: 0,
+        totalWrongClicks: 0,
+        totalOffPath: 0,
+        totalRageClicks: 0,
+        totalDeadClicks: 0,
+        perTask: [],
+      },
+      profiles: [
+        {
+          sessionId: 's1',
+          participantCode: 'R1',
+          participantName: 'Budi',
+          viewportBucket: 'desktop',
+          status: 'completed',
+          profile: {},
+        },
+      ],
+      tasks: [],
+      sus: {
+        avgSusScore: 80,
+        interpretation: { acceptability: 'Acceptable', grade: 'A', adjective: 'Excellent' },
+        rawTable: [{ sessionId: 's1', participantCode: 'R1', answers: [4, 2, 4, 2, 4, 2, 4, 2, 4, 2] }],
+        calculationTable: [
+          {
+            sessionId: 's1',
+            participantCode: 'R1',
+            convertedScores: [3, 3, 3, 3, 3, 3, 3, 3, 3, 3],
+            rawSum: 30,
+            totalScore: 75,
+            grade: 'B',
+            adjective: 'Excellent',
+            acceptability: 'Acceptable',
+          },
+        ],
+      },
+      issues: [],
+    },
+  } as unknown as ReportBundle;
+
+  it('includes UTest & Sabil Ahmad attribution in Excel workbooks and type=all CSV without polluting raw table CSVs', async () => {
+    const csvAll = buildCsvExport(sampleBundle, 'all');
+    assert.match(csvAll, /=== INFORMASI PLATFORM ===/);
+    assert.ok(csvAll.includes(UTEST_ATTRIBUTION.shortLabel));
+
+    const csvSusRaw = buildCsvExport(sampleBundle, 'sus_raw');
+    assert.ok(!csvSusRaw.includes('Sabil Ahmad'));
+    assert.ok(!csvSusRaw.includes('INFORMASI PLATFORM'));
+
+    const combinedCsvAll = buildCombinedCsvExport([sampleBundle], 'all');
+    assert.ok(combinedCsvAll.includes(UTEST_ATTRIBUTION.shortLabel));
+    const combinedCsvCalc = buildCombinedCsvExport([sampleBundle], 'sus_calc');
+    assert.ok(!combinedCsvCalc.includes('Sabil Ahmad'));
+
+    const singleBuf = await buildXlsxExport(sampleBundle);
+    const singleWb = new ExcelJS.Workbook();
+    await singleWb.xlsx.load(singleBuf as unknown as ExcelJS.Buffer);
+    assert.equal(singleWb.creator, UTEST_ATTRIBUTION.shortLabel);
+    const summarySheet = singleWb.getWorksheet('Ringkasan & Narasi');
+    assert.ok(summarySheet);
+    assert.equal(summarySheet.getCell('A3').value, 'Platform Pengujian');
+    assert.equal(summarySheet.getCell('B3').value, UTEST_ATTRIBUTION.shortLabel);
+
+    const combinedBuf = await buildCombinedXlsxExport([sampleBundle]);
+    const combinedWb = new ExcelJS.Workbook();
+    await combinedWb.xlsx.load(combinedBuf as unknown as ExcelJS.Buffer);
+    assert.equal(combinedWb.creator, UTEST_ATTRIBUTION.shortLabel);
+    const combSummary = combinedWb.getWorksheet('Ringkasan Gabungan');
+    assert.ok(combSummary);
+    assert.equal(combSummary.getCell('A1').value, 'Platform Pengujian');
+    assert.equal(combSummary.getCell('B1').value, UTEST_ATTRIBUTION.shortLabel);
   });
 });

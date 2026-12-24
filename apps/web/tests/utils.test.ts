@@ -7,7 +7,17 @@ import {
   readParticipantResumeSession,
   saveParticipantResumeSession,
 } from '../src/utils/participant-session.js';
-import { fmtDec } from '../src/utils/academicReportMeta.js';
+import { UTEST_ATTRIBUTION, mergeReportBundles, type MergeableReportBundle } from '@utest/shared';
+import {
+  createDefaultAcademicMeta,
+  fmtDec,
+  type PrintReportData,
+} from '../src/utils/academicReportMeta.js';
+import {
+  buildCombinedAcademicMarkdown,
+  buildSingleAcademicMarkdown,
+} from '../src/utils/academicExport.js';
+import { generateStudyReportPdf } from '../src/utils/academicPdf.js';
 
 class MemoryLocalStorage {
   private store = new Map<string, string>();
@@ -81,5 +91,113 @@ describe('Academic Report Formatting Helpers', () => {
     assert.equal(fmtDec(10, 2), '10,00');
     assert.equal(fmtDec(null), '—');
     assert.equal(fmtDec(Number.NaN), '—');
+  });
+
+  it('includes UTest/Sabil Ahmad in academic narrative & references only, and in executive/summary footers & PDF metadata', async () => {
+    const sampleData: PrintReportData = {
+      study: {
+        id: 'st-1',
+        title: 'Aplikasi Demo',
+        baseUrl: 'https://demo.local',
+        targetType: 'web',
+        profileFields: [],
+      },
+      narrativeSummary: 'Ringkasan narasi uji.',
+      profiles: [
+        {
+          sessionId: 's1',
+          participantCode: 'R1',
+          participantName: 'Ani',
+          viewportBucket: 'desktop',
+          status: 'completed',
+          profile: {},
+        },
+      ],
+      tasks: [],
+      sus: {
+        avgSusScore: 82.5,
+        interpretation: { acceptability: 'Acceptable', grade: 'A', adjective: 'Best Imaginable' },
+        rawTable: [{ sessionId: 's1', participantCode: 'R1', answers: [5, 1, 5, 1, 5, 1, 5, 1, 5, 1] }],
+        calculationTable: [
+          {
+            sessionId: 's1',
+            participantCode: 'R1',
+            convertedScores: [4, 4, 4, 4, 4, 4, 4, 4, 4, 4],
+            rawSum: 40,
+            totalScore: 100,
+            grade: 'A',
+            adjective: 'Best Imaginable',
+            acceptability: 'Acceptable',
+          },
+        ],
+      },
+      issues: [],
+    };
+    const meta = createDefaultAcademicMeta('Aplikasi Demo');
+    const sections = {
+      narrative: true,
+      scenarios: true,
+      quantitative: true,
+      qualitative: true,
+      issues: true,
+      sus: true,
+      susDiagnostics: true,
+      customSurvey: false,
+      profiles: true,
+    };
+
+    const academicMd = buildSingleAcademicMarkdown({ format: 'academic', data: sampleData, meta, sections });
+    assert.ok(academicMd.includes(UTEST_ATTRIBUTION.narrativeClause));
+    assert.ok(academicMd.includes(UTEST_ATTRIBUTION.apaCitation));
+    assert.ok(!academicMd.includes(UTEST_ATTRIBUTION.footerText));
+
+    const executiveMd = buildSingleAcademicMarkdown({ format: 'executive', data: sampleData, meta, sections });
+    assert.ok(executiveMd.includes(UTEST_ATTRIBUTION.footerText));
+
+    const merged = mergeReportBundles([
+      {
+        study: sampleData.study,
+        analytics: {
+          totalSessions: 1,
+          completedCount: 1,
+          overallCompletionRate: 100,
+          avgTaskDurationSec: 0,
+          avgSusScore: 82.5,
+          susInterpretation: sampleData.sus.interpretation,
+        },
+        tables: {
+          profiles: sampleData.profiles,
+          tasks: [],
+          sus: sampleData.sus,
+          issues: [],
+        },
+      } as MergeableReportBundle,
+    ]);
+    const combinedMd = buildCombinedAcademicMarkdown({ merged, meta, sections });
+    assert.ok(combinedMd.includes('Sabil Ahmad'));
+    assert.ok(combinedMd.includes('DAFTAR PUSTAKA'));
+    assert.ok(combinedMd.includes(UTEST_ATTRIBUTION.apaCitation));
+    assert.ok(!combinedMd.includes(UTEST_ATTRIBUTION.footerText));
+
+    const academicPdfBlob = await generateStudyReportPdf({
+      format: 'academic',
+      data: sampleData,
+      meta,
+      sections,
+    });
+    const academicPdfText = new TextDecoder('latin1').decode(await academicPdfBlob.arrayBuffer());
+    assert.ok(academicPdfText.includes('/Creator (UTest \\(dikembangkan oleh Sabil Ahmad\\))'));
+    assert.ok(academicPdfText.includes('Sabil Ahmad'));
+    assert.ok(!academicPdfText.includes(UTEST_ATTRIBUTION.pdfFooterText));
+
+    const executivePdfBlob = await generateStudyReportPdf({
+      format: 'executive',
+      data: sampleData,
+      meta,
+      sections,
+    });
+    const executivePdfText = new TextDecoder('latin1').decode(await executivePdfBlob.arrayBuffer());
+    assert.ok(executivePdfText.includes('/Creator (UTest \\(dikembangkan oleh Sabil Ahmad\\))'));
+    assert.ok(executivePdfText.includes(UTEST_ATTRIBUTION.pdfFooterText));
   });
 });

@@ -8,6 +8,7 @@ import type {
   TaskScenarioRow,
   UsabilityMetricsSummary,
 } from '../types/index.js';
+import { UTEST_ATTRIBUTION } from '../constants/index.js';
 import { computeUsabilityMetrics, hasAttemptError } from './metrics.js';
 import {
   computeSusItemDiagnostics,
@@ -523,7 +524,7 @@ function buildCombinedNarrativeDefaults(input: {
           : 'Kustom';
 
   const background =
-    `Laporan gabungan ini menyajikan hasil evaluasi UI/UX dari ${sources.length} studi yang dijalankan pada satu akun peneliti (${studyListText}). Seluruh data pengujian dianalisis menggunakan metode Usability Testing berbasis tugas dan instrumen System Usability Scale (SUS) dengan total ${totalParticipants} responden dan ${totalOpportunities} percobaan task.\n\n` +
+    `Laporan gabungan ini menyajikan hasil evaluasi UI/UX dari ${sources.length} studi yang dijalankan menggunakan platform ${UTEST_ATTRIBUTION.platformName} yang dikembangkan oleh ${UTEST_ATTRIBUTION.developerName} (${studyListText}). Seluruh data pengujian dianalisis menggunakan metode Usability Testing berbasis tugas dan instrumen System Usability Scale (SUS) dengan total ${totalParticipants} responden dan ${totalOpportunities} percobaan task.\n\n` +
     `Penyusunan dokumen menggunakan konfigurasi ${modeDesc}. Seluruh angka rata-rata, tingkat keberhasilan, tingkat error, dan skor SUS dihitung ulang langsung dari baris data mentah (bukan rata-rata dari rata-rata) agar konsisten secara statistik dan dapat ditelusuri kembali ke studi asalnya.`;
 
   const numberingNote = isAllSeparated

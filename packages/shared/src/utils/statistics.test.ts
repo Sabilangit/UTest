@@ -91,6 +91,9 @@ describe('Advanced Usability Statistics (ISO 25062 & Sauro-Lewis)', () => {
     assert.ok(full.length > noSus.length);
     assert.ok(full.some((r) => r.id === 'brooke-1996'));
     assert.ok(!noSus.some((r) => r.id === 'brooke-1996'));
+    assert.equal(full[0]?.id, 'utest-sabil-ahmad');
+    assert.match(full[0]?.citation ?? '', /Sabil Ahmad/);
+    assert.ok(noSus.some((r) => r.id === 'utest-sabil-ahmad'));
   });
 
   it('builds deterministic executive digest, priority matrix, and quotes', () => {

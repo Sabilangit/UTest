@@ -2,6 +2,7 @@ import {
   SUS_GRADE_RANGES,
   SUS_LIKERT_SCALE,
   SUS_QUESTIONS_ID,
+  UTEST_ATTRIBUTION,
   buildAcademicDefaultSections,
   buildExecutiveDigest,
   computeAdjustedWaldCI,
@@ -1172,6 +1173,12 @@ function buildExecutiveOrSummaryBlocks(input: {
     blocks.push({ type: 'paragraph', text: data.narrativeSummary });
   }
 
+  blocks.push({
+    type: 'paragraph',
+    text: UTEST_ATTRIBUTION.footerText,
+    italic: true,
+  });
+
   return blocks;
 }
 
@@ -1375,6 +1382,18 @@ function buildCombinedStudyBlocks(input: {
   if (sections.narrative) {
     blocks.push({ type: 'heading', level: 1, text: 'PENUTUP', center: true });
     blocks.push({ type: 'paragraph', text: meta.conclusionText.trim() || merged.defaults.conclusion, indent: true });
+  }
+
+  if (meta.includeReferences !== false) {
+    const refs = selectApaReferences({
+      includeSus: sections.sus,
+      includeIssues: sections.issues,
+    });
+    blocks.push({ type: 'pageBreak' });
+    blocks.push({ type: 'heading', level: 1, text: 'DAFTAR PUSTAKA', center: true });
+    for (const ref of refs) {
+      blocks.push({ type: 'paragraph', text: ref.citation });
+    }
   }
 
   return blocks;

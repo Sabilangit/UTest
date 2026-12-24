@@ -3,6 +3,7 @@ import type {
   StudyIssueDto,
   UsabilityMetricsSummary,
 } from '../types/index.js';
+import { UTEST_ATTRIBUTION } from '../constants/index.js';
 import type { MergeableReportBundle } from './report-merge.js';
 import { computeSusItemDiagnostics, getSusInterpretation } from './sus.js';
 
@@ -389,6 +390,11 @@ export interface ApaReferenceItem {
 }
 
 export const APA_USABILITY_REFERENCES: ApaReferenceItem[] = [
+  {
+    id: 'utest-sabil-ahmad',
+    category: 'core',
+    citation: UTEST_ATTRIBUTION.apaCitation,
+  },
   {
     id: 'bangor-2008',
     category: 'sus',

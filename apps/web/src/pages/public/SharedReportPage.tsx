@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
+  UTEST_ATTRIBUTION,
   computeUsabilityMetrics,
   formatMissionObjective,
   type PersistedReportMeta,
@@ -413,7 +414,8 @@ export function SharedReportPage() {
 
         <footer className="print:hidden mt-6 text-center text-[11px] text-mz-muted">
           Laporan Usability Testing · Dibagikan dalam mode baca (Read-Only) melalui{' '}
-          <span className="font-semibold text-mz-ink">UTest</span> · {meta.reportDate || printDate}
+          <span className="font-semibold text-mz-ink">{UTEST_ATTRIBUTION.shortLabel}</span> ·{' '}
+          {meta.reportDate || printDate}
         </footer>
       </main>
     </div>

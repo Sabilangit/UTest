@@ -3,6 +3,7 @@ import {
   SUS_GRADE_RANGES,
   SUS_LIKERT_SCALE,
   SUS_QUESTIONS_ID,
+  UTEST_ATTRIBUTION,
   buildAcademicDefaultSections,
   buildExecutiveDigest,
   computeAdjustedWaldCI,
@@ -906,13 +907,20 @@ class PdfDocBuilder {
     this.y += 18;
   }
 
-  addPageNumbers(skipFirstPage = true, bodyStartPage?: number): void {
+  addPageNumbers(skipFirstPage = true, bodyStartPage?: number, footerLeftText?: string): void {
+    const cleanFooter = footerLeftText ? sanitizePdfText(footerLeftText) : '';
     for (let i = 0; i < this.pages.length; i++) {
       const num = i + 1;
       if (skipFirstPage && num === 1) continue;
       const label = formatPhysicalPageLabel(num, bodyStartPage);
-      const centerX = this.marginL + this.contentW / 2;
-      this.pages[i] += `0.200 0.200 0.220 rg\nBT /F1 9.50 Tf ${(centerX - estimateWidth(label, 9.5, 'F1') / 2).toFixed(2)} 30.00 Td (${label}) Tj ET\n`;
+      if (cleanFooter) {
+        this.pages[i] += `0.450 0.480 0.540 rg\nBT /F1 7.50 Tf ${this.marginL.toFixed(2)} 30.00 Td (${escapePdfLiteral(cleanFooter)}) Tj ET\n`;
+        const rightX = this.marginL + this.contentW - estimateWidth(label, 8.5, 'F1');
+        this.pages[i] += `0.320 0.340 0.380 rg\nBT /F1 8.50 Tf ${rightX.toFixed(2)} 30.00 Td (${label}) Tj ET\n`;
+      } else {
+        const centerX = this.marginL + this.contentW / 2;
+        this.pages[i] += `0.200 0.200 0.220 rg\nBT /F1 9.50 Tf ${(centerX - estimateWidth(label, 9.5, 'F1') / 2).toFixed(2)} 30.00 Td (${label}) Tj ET\n`;
+      }
     }
   }
 
@@ -980,6 +988,10 @@ class PdfDocBuilder {
       pageIds.push(pageId);
     }
 
+    const infoId = addObj(
+      `<< /Creator (${escapePdfLiteral(sanitizePdfText(UTEST_ATTRIBUTION.shortLabel))}) /Producer (${escapePdfLiteral(UTEST_ATTRIBUTION.platformName)}) >>`,
+    );
+
     objects[1] = stringToLatin1Bytes(
       `2 0 obj\n<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>\nendobj\n`,
     );
@@ -996,7 +1008,7 @@ class PdfDocBuilder {
     for (let i = 1; i <= objects.length; i++) {
       xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
     }
-    const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${totalLen}\n%%EOF`;
+    const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info ${infoId} 0 R >>\nstartxref\n${totalLen}\n%%EOF`;
     const endBytes = stringToLatin1Bytes(xref + trailer);
 
     const pdf = new Uint8Array(totalLen + endBytes.length);
@@ -2400,7 +2412,7 @@ export async function generateExecutiveOrSummaryPdf(input: {
     doc.writeParagraph(data.narrativeSummary, { fontSize: 9.5, lineHeight: 14.5, align: 'justify' });
   }
 
-  doc.addPageNumbers(false);
+  doc.addPageNumbers(false, undefined, UTEST_ATTRIBUTION.pdfFooterText);
   const bytes = doc.buildBytes();
   return new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
     type: 'application/pdf',
@@ -3505,6 +3517,29 @@ function renderCombinedDocument(
       align: 'justify',
       spaceAfter: 8,
     });
+  }
+
+  // DAFTAR PUSTAKA (APA 7th)
+  if (meta.includeReferences !== false) {
+    const refs = selectApaReferences({
+      includeSus: sections.sus,
+      includeIssues: sections.issues,
+    });
+    doc.addPage();
+    toc.push({ label: 'DAFTAR PUSTAKA', level: 0, page: doc.pageNumber, bold: true });
+    doc.setFillRgb(0.05, 0.05, 0.06);
+    doc.drawText('DAFTAR PUSTAKA', PAGE_W / 2, doc.y + 11, 11.5, 'F2', 'center');
+    doc.y += 24;
+    for (const ref of refs) {
+      doc.writeParagraph(ref.citation, {
+        fontSize: 9.6,
+        lineHeight: 14.8,
+        indent: 18,
+        firstLineIndent: -18,
+        align: 'left',
+        spaceAfter: 7,
+      });
+    }
   }
 
   doc.addPageNumbers(true);

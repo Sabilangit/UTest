@@ -1,4 +1,5 @@
 import {
+  UTEST_ATTRIBUTION,
   buildExecutiveDigest,
   computeSusAdvancedStats,
   computeSusItemDiagnostics,
@@ -130,6 +131,12 @@ export async function buildStandaloneSlideDeckHtml(input: {
         ? '#FFFBEB'
         : '#FFF1F2';
 
+  const ownerLabel = (meta.groupName || meta.institutionLines.split('\n')[0] || '').trim();
+  const coverCredit = ownerLabel
+    ? `${ownerLabel} · ${UTEST_ATTRIBUTION.footerText}`
+    : UTEST_ATTRIBUTION.footerText;
+  const slideCreditHtml = `<div class="slide-credit">${esc(UTEST_ATTRIBUTION.footerText)}</div>`;
+
   const slides: string[] = [];
 
   // Slide 1: Cover
@@ -154,8 +161,8 @@ export async function buildStandaloneSlideDeckHtml(input: {
         </div>
       </div>
       <div class="cover-foot">
-        <span>${esc(meta.groupName || meta.institutionLines.split('\n')[0] || 'UTest Research Workbench')}</span>
-        <span>Gunakan tombol ← / → untuk berpindah slide · Ctrl+P untuk PDF 16:9</span>
+        <span>${esc(coverCredit)}</span>
+        <span class="screen-only">Gunakan tombol ← / → untuk berpindah slide · Ctrl+P untuk PDF 16:9</span>
       </div>
     </section>
   `);
@@ -437,6 +444,7 @@ export async function buildStandaloneSlideDeckHtml(input: {
   }
   .slide {
     display: none;
+    position: relative;
     background: var(--surface);
     border-radius: 18px;
     aspect-ratio: 16 / 9;
@@ -445,6 +453,17 @@ export async function buildStandaloneSlideDeckHtml(input: {
     flex-direction: column;
     gap: 20px;
     overflow: hidden;
+  }
+  .slide-credit {
+    position: absolute;
+    bottom: 14px;
+    left: 48px;
+    right: 48px;
+    font-size: 10px;
+    color: #94A3B8;
+    display: flex;
+    justify-content: space-between;
+    pointer-events: none;
   }
   .slide.active { display: flex; }
   .slide-cover {
@@ -538,13 +557,13 @@ export async function buildStandaloneSlideDeckHtml(input: {
     body { background: #FFFFFF; padding: 0; display: block; }
     .deck { max-width: none; }
     .slide { display: flex !important; border-radius: 0; box-shadow: none; width: 13.333in; height: 7.5in; page-break-after: always; break-after: page; }
-    .controls { display: none !important; }
+    .controls, .screen-only { display: none !important; }
   }
 </style>
 </head>
 <body>
   <div class="deck" id="deck">
-    ${slides.join('\n')}
+    ${slides.map((s, idx) => (idx === 0 ? s : s.replace('</section>', `${slideCreditHtml}\n    </section>`))).join('\n')}
   </div>
   <div class="controls">
     <button type="button" id="prevBtn">← Sebelumnya</button>

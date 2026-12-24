@@ -419,6 +419,18 @@ export const STUDY_TEMPLATES: Record<
 export const DEFAULT_CONSENT_TEXT =
   'Saya menyetujui aktivitas klik, navigasi, dan masukan saya direkam untuk keperluan evaluasi usability. Input sensitif seperti kata sandi disamarkan secara otomatis.';
 
+export const UTEST_ATTRIBUTION = {
+  platformName: 'UTest',
+  developerName: 'Sabil Ahmad',
+  shortLabel: 'UTest (dikembangkan oleh Sabil Ahmad)',
+  footerText: 'Pengujian dilaksanakan menggunakan UTest · Dikembangkan oleh Sabil Ahmad',
+  pdfFooterText: 'Pengujian menggunakan UTest - Dikembangkan oleh Sabil Ahmad',
+  narrativeClause:
+    'Pengujian dan perekaman data interaksi dilaksanakan menggunakan platform UTest yang dikembangkan oleh Sabil Ahmad',
+  apaCitation:
+    'Ahmad, S. (2026). UTest: Platform unmoderated web dan prototype usability testing [Perangkat lunak komputer]. Dikembangkan oleh Sabil Ahmad.',
+} as const;
+
 export const PARTICIPANT_PIN_TAG_PREFIX = 'Pin Responden' as const;
 
 export const PARTICIPANT_PIN_CHIPS = [

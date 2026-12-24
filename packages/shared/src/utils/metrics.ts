@@ -5,6 +5,7 @@ import type {
   UsabilityMetricTaskInput,
   UsabilityMetricsSummary,
 } from '../types/index.js';
+import { UTEST_ATTRIBUTION } from '../constants/index.js';
 import { getSusInterpretation } from './sus.js';
 
 function round2(val: number): number {
@@ -162,7 +163,7 @@ export function buildAcademicDefaultSections(input: {
     : '';
 
   const background =
-    `Laporan ini menyajikan hasil evaluasi UI/UX dari ${objectLabel} "${input.studyTitle}" menggunakan metode Usability Testing berbasis tugas dan instrumen System Usability Scale (SUS).${descClause} Evaluasi dilakukan untuk mengukur tingkat kemudahan penggunaan (usability) dan kepuasan pengguna (user satisfaction) terhadap desain antarmuka serta alur interaksi yang berjalan.\n\n` +
+    `Laporan ini menyajikan hasil evaluasi UI/UX dari ${objectLabel} "${input.studyTitle}" menggunakan metode Usability Testing berbasis tugas dan instrumen System Usability Scale (SUS).${descClause} ${UTEST_ATTRIBUTION.narrativeClause} untuk mengukur tingkat kemudahan penggunaan (usability) dan kepuasan pengguna (user satisfaction) terhadap desain antarmuka serta alur interaksi yang berjalan.\n\n` +
     `Sebanyak ${input.taskCount} skenario tugas dirancang untuk memandu ${input.participantCount} responden selama pengujian, sehingga menghasilkan data kuantitatif (tingkat keberhasilan, waktu penyelesaian, jumlah klik, dan tingkat error) serta data kualitatif (skor kemudahan SEQ, tanggapan verbal, dan temuan masalah). Seluruh data dianalisis bersama skor akhir SUS untuk menentukan kategori kelayakan (Acceptable, Marginal, atau Not Acceptable) serta merumuskan prioritas perbaikan.`;
 
   const introduction =

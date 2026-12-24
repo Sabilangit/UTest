@@ -7,6 +7,7 @@ import {
   Target,
 } from 'lucide-react';
 import {
+  UTEST_ATTRIBUTION,
   buildExecutiveDigest,
   computeSusAdvancedStats,
   computeSusItemDiagnostics,
@@ -427,6 +428,11 @@ export function ExecutiveReportPreview({
           </div>
         </section>
       )}
+
+      <footer className="pt-4 border-t border-zinc-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
+        <span>{UTEST_ATTRIBUTION.footerText}</span>
+        <span className="tabular-nums">{meta.reportDate || printDate}</span>
+      </footer>
     </div>
   );
 }
