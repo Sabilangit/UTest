@@ -30,11 +30,13 @@ export interface SyncTokenClaims {
   userId: string;
 }
 
+export const PROTOTYPE_SYNC_TOKEN_TTL_SEC = 24 * 60 * 60;
+
 export async function signPrototypeSyncToken(studyId: string, userId: string): Promise<string> {
   return new SignJWT({ purpose: 'prototype_sync', studyId, userId })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
-    .setExpirationTime('15m')
+    .setExpirationTime('24h')
     .sign(SYNC_SECRET);
 }
 

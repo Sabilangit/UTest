@@ -37,6 +37,7 @@ import {
   parseHotspotsPerItem,
   serializeHotspotRow,
   serializeScreenRow,
+  PROTOTYPE_SYNC_TOKEN_TTL_SEC,
   signPrototypeSyncToken,
 } from '../services/prototype-sync.js';
 import { apiError } from '../utils/api-error.js';
@@ -592,5 +593,5 @@ prototypeRoutes.post('/:studyId/prototype/sync-token', async (c) => {
   if (error || !study) return error;
 
   const syncToken = await signPrototypeSyncToken(study.id, user.sub);
-  return c.json({ syncToken, expiresInSec: 900 });
+  return c.json({ syncToken, expiresInSec: PROTOTYPE_SYNC_TOKEN_TTL_SEC });
 });

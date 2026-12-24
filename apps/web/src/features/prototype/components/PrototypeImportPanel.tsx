@@ -229,7 +229,7 @@ export function PrototypeImportPanel({
         { method: 'POST' },
       );
       setSyncToken(res.syncToken);
-      toast('Token Sync dibuat (berlaku 15 menit)');
+      toast('Token Sync dibuat (berlaku 24 jam)');
     } catch {
       toast('Gagal membuat Token Sync', 'error');
     } finally {
@@ -1151,7 +1151,7 @@ export function PrototypeImportPanel({
               </div>
               <div>
                 <label className="block text-[11px] font-medium text-ios-secondary mb-1">
-                  Token Sync (15 menit)
+                  Token Sync (24 jam)
                 </label>
                 <div className="flex items-center gap-1.5">
                   <input
