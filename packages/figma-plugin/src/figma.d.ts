@@ -101,6 +101,8 @@ interface PluginSceneNode {
   children?: readonly PluginSceneNode[];
   exportAsync?: (settings: {
     format: 'JPG' | 'PNG';
+    contentsOnly?: boolean;
+    useAbsoluteBounds?: boolean;
     constraint: { type: 'SCALE'; value: number };
   }) => Promise<Uint8Array>;
 }

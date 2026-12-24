@@ -1241,6 +1241,11 @@ export function PrototypePlayerPage() {
   const isDesktopFrame =
     config.prototypeConfig.viewportPreset === 'desktop' ||
     (activeScreen ? activeScreen.width > activeScreen.height : false);
+  const isRootScrollable = activeScreen ? getEffectiveScrollDirection(activeScreen) !== 'none' : false;
+  const usePortraitFit = Boolean(activeScreen && !isDesktopFrame && !isRootScrollable);
+  const portraitAspect =
+    activeScreen && activeScreen.height > 0 ? activeScreen.width / activeScreen.height : 390 / 844;
+  const portraitMaxWidthPx = activeScreen ? Math.max(360, Math.min(620, activeScreen.width)) : 390;
   const progressPct = Math.round(
     ((missionIdx + 1) / Math.max(1, config.missions.length)) * 100,
   );
@@ -1795,7 +1800,9 @@ export function PrototypePlayerPage() {
           !taskStarted ? 'hidden md:flex' : 'flex'
         } relative md:min-h-dvh max-md:flex-1 max-md:min-h-0 bg-mz-canvas mz-dot-grid flex-col items-center p-3 sm:p-6 lg:p-10 overflow-auto ${
           !isDesktopFrame
-            ? 'max-md:bg-white max-md:bg-none max-md:p-0 max-md:overflow-hidden'
+            ? usePortraitFit
+              ? 'utest-proto-mobile-fit-host max-md:bg-zinc-100 dark:max-md:bg-zinc-950 max-md:bg-none max-md:p-0 max-md:justify-center max-md:overflow-hidden'
+              : 'max-md:bg-white max-md:bg-none max-md:p-0 max-md:overflow-hidden'
             : ''
         }`}
       >
@@ -1829,10 +1836,14 @@ export function PrototypePlayerPage() {
               showDeviceFrame
                 ? isDesktopFrame
                   ? 'md:my-auto w-full max-w-4xl flex flex-col md:rounded-2xl md:bg-mz-surface md:border md:border-mz-border-strong md:shadow-[0_22px_54px_rgba(15,23,42,0.14)] md:overflow-hidden'
-                  : 'relative md:my-auto flex flex-col max-md:w-full max-md:flex-1 max-md:min-h-0 md:w-full md:max-w-[416px] md:rounded-[44px] md:bg-zinc-900 dark:md:bg-zinc-950 md:p-3 md:pt-8 md:pb-5 md:shadow-[0_26px_64px_rgba(15,23,42,0.24)] md:ring-1 md:ring-black/20'
+                  : usePortraitFit
+                    ? 'relative md:my-auto flex flex-col items-center justify-center max-md:w-full max-md:h-full md:w-fit md:max-w-full md:rounded-[44px] md:bg-zinc-900 dark:md:bg-zinc-950 md:p-3 md:pt-8 md:pb-5 md:shadow-[0_26px_64px_rgba(15,23,42,0.24)] md:ring-1 md:ring-black/20'
+                    : 'relative md:my-auto flex flex-col max-md:w-full max-md:flex-1 max-md:min-h-0 md:w-full md:max-w-[416px] md:rounded-[44px] md:bg-zinc-900 dark:md:bg-zinc-950 md:p-3 md:pt-8 md:pb-5 md:shadow-[0_26px_64px_rgba(15,23,42,0.24)] md:ring-1 md:ring-black/20'
                 : isDesktopFrame
                   ? 'md:my-auto w-full max-w-4xl flex flex-col'
-                  : 'md:my-auto flex flex-col w-full max-w-[390px] max-md:max-w-none max-md:flex-1 max-md:min-h-0'
+                  : usePortraitFit
+                    ? 'md:my-auto flex flex-col items-center justify-center max-md:w-full max-md:h-full md:w-fit md:max-w-full'
+                    : 'md:my-auto flex flex-col w-full max-w-[390px] max-md:max-w-none max-md:flex-1 max-md:min-h-0'
             }
           >
             {/* Mobile Device Notch / Speaker Island (desktop viewports only) */}
@@ -1879,13 +1890,21 @@ export function PrototypePlayerPage() {
               missRipple={missRipple}
               stageRef={stageRef}
               decodedUrls={decodedUrlsRef.current}
+              stageStyle={
+                usePortraitFit
+                  ? ({
+                      '--proto-aspect': String(portraitAspect),
+                      '--proto-max-w': `${portraitMaxWidthPx}px`,
+                    } as React.CSSProperties)
+                  : undefined
+              }
               scrollContainerClassName={`${
-                getEffectiveScrollDirection(activeScreen) !== 'none'
+                isRootScrollable
                   ? isDesktopFrame
                     ? 'max-h-[82dvh] max-md:max-h-full'
                     : 'max-h-[min(82dvh,780px)] max-md:flex-1 max-md:min-h-0 max-md:max-h-full'
-                  : !isDesktopFrame
-                    ? 'max-md:max-h-full'
+                  : usePortraitFit
+                    ? 'utest-proto-fit-box'
                     : ''
               } ${
                 isDesktopFrame
@@ -1893,8 +1912,8 @@ export function PrototypePlayerPage() {
                     ? 'w-full md:rounded-none md:border-0 border border-mz-border rounded-lg shadow-xs md:shadow-none overflow-hidden'
                     : 'w-full rounded-xl border border-mz-border shadow-sm overflow-hidden'
                   : showDeviceFrame
-                    ? 'w-full md:rounded-[30px] md:border md:border-black/15 max-md:rounded-none max-md:border-0 max-md:shadow-none overflow-hidden'
-                    : 'w-full rounded-2xl border border-mz-border shadow-sm max-md:rounded-none max-md:border-0 max-md:shadow-none overflow-hidden'
+                    ? `${usePortraitFit ? '' : 'w-full'} md:rounded-[30px] md:border md:border-black/15 max-md:rounded-none max-md:border-0 max-md:shadow-none overflow-hidden`
+                    : `${usePortraitFit ? '' : 'w-full'} rounded-2xl border border-mz-border shadow-sm max-md:rounded-none max-md:border-0 max-md:shadow-none overflow-hidden`
               }`}
               onTriggerHotspot={handleTriggerHotspot}
               onRevertTransient={handleRevertTransient}

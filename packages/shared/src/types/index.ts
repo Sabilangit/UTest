@@ -173,6 +173,7 @@ export interface PrototypeNestedScrollLayerMeta {
   contentWidth: number;
   contentHeight: number;
   scrollDirection: PrototypeScrollDirection;
+  bgColor?: string;
   zIndex?: number;
 }
 

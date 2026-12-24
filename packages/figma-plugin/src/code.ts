@@ -536,6 +536,7 @@ async function extractCurrentPage(runId: number) {
   const screenMetaByNodeId = new Map<string, PrototypeScreenMeta>();
   const discoveredVariants = new Map<string, PluginSceneNode>();
   const auxiliaryLayers = new Map<string, PluginSceneNode>();
+  const nestedScrollContentIds = new Set<string>();
   const hiddenAuxiliaryLayers = new Map<string, { node: PluginSceneNode; variableId: string }>();
   const crossPageTargetIds = new Set<string>();
   const collectedStepsForVars: PrototypeActionStep[] = [];
@@ -1085,6 +1086,7 @@ async function extractCurrentPage(runId: number) {
             if (contentNode && vpBounds) {
               const safeLid = sanitizeFigmaNodeId(contentNode.id);
               auxiliaryLayers.set(contentNode.id, contentNode);
+              nestedScrollContentIds.add(contentNode.id);
               nestedScrollLayers.push({
                 layerNodeId: sanitizeFigmaNodeId(node.id),
                 layerFigmaNodeId: safeLid,
@@ -1092,6 +1094,7 @@ async function extractCurrentPage(runId: number) {
                 contentWidth: Math.round(contentNode.absoluteBoundingBox!.width),
                 contentHeight: Math.round(contentNode.absoluteBoundingBox!.height),
                 scrollDirection: childScroll,
+                ...(nextBgColor ? { bgColor: nextBgColor } : {}),
                 zIndex: zCounter.value++,
               });
               return;
@@ -1358,24 +1361,35 @@ async function extractCurrentPage(runId: number) {
     }
 
     let bytes: Uint8Array | null = null;
-    // Temporarily reveal hidden layer (and any hidden parent up to top frame) during exportAsync, then restore!
+    const isNestedScrollContent = kind === 'layer' && nestedScrollContentIds.has(frame.id);
+    // Temporarily reveal hidden layer (and unclip nested scroll containers) during exportAsync, then restore!
     const temporarilyRevealed: { visible: boolean }[] = [];
+    const temporarilyUnclipped: { clipsContent: boolean }[] = [];
     if (kind === 'layer') {
       try {
         let cur: unknown = frame;
         let guard = 0;
         while (cur && typeof cur === 'object' && guard < 20) {
           guard++;
-          const nodeLike = cur as { type?: string; visible?: boolean; parent?: unknown };
+          const nodeLike = cur as {
+            type?: string;
+            visible?: boolean;
+            clipsContent?: boolean;
+            parent?: unknown;
+          };
           if (nodeLike.type === 'PAGE' || nodeLike.type === 'DOCUMENT') break;
           if (nodeLike.visible === false) {
             nodeLike.visible = true;
             temporarilyRevealed.push(nodeLike as { visible: boolean });
           }
+          if (isNestedScrollContent && nodeLike.clipsContent === true) {
+            nodeLike.clipsContent = false;
+            temporarilyUnclipped.push(nodeLike as { clipsContent: boolean });
+          }
           cur = nodeLike.parent;
         }
       } catch {
-        // Read-only / Dev Mode: skip toggling visibility
+        // Read-only / Dev Mode: skip toggling visibility/clipping
       }
     }
 
@@ -1383,6 +1397,7 @@ async function extractCurrentPage(runId: number) {
       for (let s = 0; s < exportScales.length; s++) {
         const candidate = await frame.exportAsync({
           format: exportFormat,
+          ...(isNestedScrollContent ? { contentsOnly: true, useAbsoluteBounds: true } : {}),
           constraint: { type: 'SCALE', value: exportScales[s] },
         });
         if (candidate.length > 0 && candidate.length <= MAX_SCREEN_BYTES) {
@@ -1394,6 +1409,7 @@ async function extractCurrentPage(runId: number) {
         for (let s = 0; s < exportScales.length; s++) {
           const candidate = await frame.exportAsync({
             format: 'JPG',
+            ...(isNestedScrollContent ? { contentsOnly: true, useAbsoluteBounds: true } : {}),
             constraint: { type: 'SCALE', value: exportScales[s] },
           });
           if (candidate.length > 0 && candidate.length <= MAX_SCREEN_BYTES) {
@@ -1406,6 +1422,13 @@ async function extractCurrentPage(runId: number) {
       skippedFrames.push({ name: frame.name || `Screen ${i + 1}`, reason: 'gagal render di Figma' });
       continue;
     } finally {
+      for (let r = temporarilyUnclipped.length - 1; r >= 0; r--) {
+        try {
+          temporarilyUnclipped[r].clipsContent = true;
+        } catch {
+          // Ignore restore failure
+        }
+      }
       for (let r = temporarilyRevealed.length - 1; r >= 0; r--) {
         try {
           temporarilyRevealed[r].visible = false;

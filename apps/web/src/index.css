@@ -677,6 +677,26 @@
   min-width: 16px;
 }
 
+/* Aspect-ratio containment for non-scrolling portrait prototype frames (prevents bottom nav clipping) */
+@media (max-width: 767px) {
+  .utest-proto-mobile-fit-host {
+    container-type: size;
+  }
+
+  .utest-proto-fit-box {
+    width: min(100cqw, calc(100cqh * var(--proto-aspect, 0.462085)));
+    aspect-ratio: var(--proto-aspect, 0.462085);
+  }
+}
+
+@media (min-width: 768px) {
+  .utest-proto-fit-box {
+    width: min(var(--proto-max-w, 390px), calc(min(78dvh, 740px) * var(--proto-aspect, 0.462085)));
+    max-width: 100%;
+    aspect-ratio: var(--proto-aspect, 0.462085);
+  }
+}
+
 /* Selective reduced motion: preserve layout/state transforms (switches, chevrons, centered overlays) */
 @media (prefers-reduced-motion: reduce) {
   html {

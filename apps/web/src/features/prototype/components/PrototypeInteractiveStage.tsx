@@ -270,6 +270,12 @@ function SurfaceInteractiveLayer({
   const nestedScrollLayers = meta.nestedScrollLayers ?? [];
   const interactiveInstances = meta.interactiveInstances ?? [];
   const variableBindings = meta.variableBindings ?? [];
+  const inferredSurfaceBg = useMemo(() => {
+    const rootFill = variableBindings.find(
+      (b) => b.kind === 'fill_color' && b.wPct >= 99 && b.hPct >= 99 && b.defaultColor,
+    );
+    return rootFill?.defaultColor || '#ffffff';
+  }, [variableBindings]);
 
   return (
     <>
@@ -286,17 +292,26 @@ function SurfaceInteractiveLayer({
               : 'overflow-auto';
         const wRatioPct = (layerScreen.width / Math.max(1, surfaceScreen.width * (layer.wPct / 100))) * 100;
         const hRatioPct = (layerScreen.height / Math.max(1, surfaceScreen.height * (layer.hPct / 100))) * 100;
+        const layerBgColor = layer.bgColor || inferredSurfaceBg;
+        const imgSizingCls =
+          layer.scrollDirection === 'horizontal'
+            ? 'h-full w-auto max-w-none block select-none pointer-events-none'
+            : layer.scrollDirection === 'vertical'
+              ? 'w-full h-auto block select-none pointer-events-none'
+              : 'w-full h-full object-contain object-left-top block select-none pointer-events-none';
 
         return (
           <div
             key={layer.layerNodeId}
             onClick={(e) => e.stopPropagation()}
-            className={`absolute ${overflowCls}`}
+            className={`absolute overscroll-contain ${overflowCls}`}
             style={{
               left: `${layer.xPct}%`,
               top: `${layer.yPct}%`,
               width: `${layer.wPct}%`,
               height: `${layer.hPct}%`,
+              backgroundColor: layerBgColor,
+              WebkitOverflowScrolling: 'touch',
               zIndex: 5,
             }}
           >
@@ -305,14 +320,16 @@ function SurfaceInteractiveLayer({
               style={{
                 width: `${Math.max(100, wRatioPct)}%`,
                 height: `${Math.max(100, hRatioPct)}%`,
-                aspectRatio: `${layerScreen.width} / ${layerScreen.height}`,
+                ...(layer.scrollDirection === 'both'
+                  ? { aspectRatio: `${layerScreen.width} / ${layerScreen.height}` }
+                  : {}),
               }}
             >
               <img
                 src={layerScreen.imageUrl}
                 alt={layerScreen.name}
                 draggable={false}
-                className="w-full h-full object-fill block select-none pointer-events-none"
+                className={imgSizingCls}
               />
               <SurfaceInteractiveLayer
                 surfaceScreen={layerScreen}
