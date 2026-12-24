@@ -120,6 +120,13 @@ fs.mkdirSync(webDownloadsDir, { recursive: true });
 const zipOutPath = path.join(webDownloadsDir, 'utest-figma-plugin.zip');
 fs.writeFileSync(zipOutPath, zipBuf);
 
+const apiWebDir = path.resolve(__dirname, '../../apps/api/public/web');
+if (fs.existsSync(apiWebDir)) {
+  const apiDownloadsDir = path.join(apiWebDir, 'downloads');
+  fs.mkdirSync(apiDownloadsDir, { recursive: true });
+  fs.writeFileSync(path.join(apiDownloadsDir, 'utest-figma-plugin.zip'), zipBuf);
+}
+
 console.log(
   `[figma-plugin] Built dist/code.js, dist/ui.html, and ${path.relative(path.resolve(__dirname, '../..'), zipOutPath)} (${zipBuf.length} B)`,
 );

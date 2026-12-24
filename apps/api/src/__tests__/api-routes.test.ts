@@ -167,3 +167,37 @@ describe('API Request Validation Contracts', () => {
     assert.equal(updateBad.success, false);
   });
 });
+
+describe('Figma Plugin Prototype Sync CORS', () => {
+  it('allows Origin: null preflight with Authorization and Private Network Access headers', async () => {
+    const res = await app.request('/api/public/prototype/sync/init', {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'null',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'content-type, authorization',
+        'Access-Control-Request-Private-Network': 'true',
+      },
+    });
+    assert.equal(res.status, 204);
+    assert.equal(res.headers.get('access-control-allow-origin'), '*');
+    assert.match(res.headers.get('access-control-allow-methods') ?? '', /POST/);
+    assert.match(res.headers.get('access-control-allow-headers') ?? '', /Authorization/i);
+    assert.match(res.headers.get('access-control-allow-headers') ?? '', /Content-Type/i);
+    assert.equal(res.headers.get('access-control-allow-private-network'), 'true');
+  });
+
+  it('includes Access-Control-Allow-Origin: * on POST /sync/init responses from Origin: null', async () => {
+    const res = await app.request('/api/public/prototype/sync/init', {
+      method: 'POST',
+      headers: {
+        Origin: 'null',
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer invalid-token',
+      },
+      body: JSON.stringify({}),
+    });
+    assert.equal(res.status, 401);
+    assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  });
+});

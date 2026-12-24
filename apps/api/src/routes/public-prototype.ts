@@ -1,5 +1,4 @@
 import { Hono } from 'hono';
-import { cors } from 'hono/cors';
 import { and, eq, sql } from 'drizzle-orm';
 import {
   mergeFigmaDiagnostics,
@@ -47,15 +46,21 @@ import { apiError } from '../utils/api-error.js';
 
 export const publicPrototypeRoutes = new Hono();
 
-// Figma plugin iframe runs with Origin: null; sync routes authenticate via signed syncToken
-publicPrototypeRoutes.use(
-  '/sync/*',
-  cors({
-    origin: '*',
-    allowMethods: ['POST', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization'],
-  }),
-);
+// Figma plugin iframe runs with Origin: null; sync routes authenticate via signed syncToken.
+// Explicitly allow wildcard origin, Authorization header, and Chromium Private Network Access for localhost dev.
+publicPrototypeRoutes.use('/sync/*', async (c, next) => {
+  c.header('Access-Control-Allow-Origin', '*');
+  c.header('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  c.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  c.header('Access-Control-Max-Age', '86400');
+  if (c.req.header('Access-Control-Request-Private-Network') === 'true') {
+    c.header('Access-Control-Allow-Private-Network', 'true');
+  }
+  if (c.req.method === 'OPTIONS') {
+    return c.body(null, 204);
+  }
+  await next();
+});
 
 async function requireSyncClaims(authHeader: string | undefined) {
   if (!authHeader?.startsWith('Bearer ')) return null;

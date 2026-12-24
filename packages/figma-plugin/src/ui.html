@@ -15,15 +15,19 @@
     .row { display: flex; gap: 8px; }
     button { flex: 1; padding: 9px 12px; border-radius: 6px; font-size: 12px; font-weight: 500; cursor: pointer; border: 1px solid #e4e4e7; background: #fff; color: #18181b; }
     button.primary { background: #18181b; color: #fff; border-color: #18181b; }
+    button.primary:hover:not(:disabled) { background: #27272a; }
+    button:hover:not(:disabled):not(.primary) { background: #f4f4f5; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
     button:focus-visible { outline: 2px solid #18181b; outline-offset: 2px; }
+    .cancel-row { margin-top: 8px; display: none; }
+    .cancel-row.show { display: flex; }
     @media (max-width: 360px) { body { padding: 12px; } .row { flex-direction: column; } }
-    .status { margin-top: 12px; padding: 8px 10px; border-radius: 6px; border: 1px solid #e4e4e7; background: #f4f4f5; color: #3f3f46; font-size: 11.5px; display: none; line-height: 1.4; }
+    .status { margin-top: 12px; padding: 8px 10px; border-radius: 6px; border: 1px solid #e4e4e7; background: #f4f4f5; color: #3f3f46; font-size: 11.5px; display: none; line-height: 1.4; word-break: break-word; }
     .status.show { display: block; }
     .status.ok { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
     .status.warn { background: #fffbeb; border-color: #fde68a; color: #92400e; }
     .status.err { background: #fff1f2; border-color: #fecdd3; color: #be123c; }
-    .diag-box { margin-top: 10px; border: 1px solid #e4e4e7; border-radius: 6px; background: #fafafa; max-height: 170px; overflow-y: auto; display: none; }
+    .diag-box { margin-top: 10px; border: 1px solid #e4e4e7; border-radius: 6px; background: #fafafa; max-height: 160px; overflow-y: auto; display: none; }
     .diag-box.show { display: block; }
     .diag-item { padding: 7px 9px; border-bottom: 1px solid #e4e4e7; font-size: 11px; line-height: 1.35; }
     .diag-item:last-child { border-bottom: none; }
@@ -33,9 +37,7 @@
     .diag-frames { color: #52525b; margin-top: 2px; font-family: ui-monospace, monospace; font-size: 10px; word-break: break-word; }
     .download-box { margin-top: 10px; padding: 10px; border-radius: 6px; border: 1px solid #e4e4e7; background: #fafafa; display: none; }
     .download-box.show { display: block; }
-    .download-meta { font-size: 11px; color: #52525b; margin-bottom: 8px; }
-    .btn-link { flex: 1; display: inline-flex; align-items: center; justify-content: center; padding: 8px 10px; border-radius: 6px; font-size: 12px; font-weight: 500; text-decoration: none; cursor: pointer; border: 1px solid #18181b; background: #18181b; color: #fff; }
-    .btn-link:focus-visible { outline: 2px solid #18181b; outline-offset: 2px; }
+    .download-meta { font-size: 11px; color: #52525b; margin-bottom: 8px; line-height: 1.4; }
   </style>
 </head>
 <body>
@@ -60,13 +62,17 @@
       <button id="exportBtn" type="button">Unduh JSON</button>
     </div>
 
+    <div id="cancelRow" class="cancel-row">
+      <button id="cancelBtn" type="button">Batalkan Proses</button>
+    </div>
+
     <div id="status" class="status"></div>
     <div id="diagBox" class="diag-box"></div>
 
     <div id="downloadBox" class="download-box">
       <div id="downloadMeta" class="download-meta"></div>
       <div class="row">
-        <a id="downloadLink" class="btn-link" href="#" download="prototype.utest-proto.json">Simpan File JSON</a>
+        <button id="saveFileBtn" class="primary" type="button">Simpan File JSON</button>
         <button id="copyJsonBtn" type="button">Salin JSON</button>
       </div>
     </div>
@@ -78,19 +84,22 @@
     const syncModeSelect = document.getElementById('syncMode');
     const syncBtn = document.getElementById('syncBtn');
     const exportBtn = document.getElementById('exportBtn');
+    const cancelRow = document.getElementById('cancelRow');
+    const cancelBtn = document.getElementById('cancelBtn');
     const statusEl = document.getElementById('status');
     const diagBox = document.getElementById('diagBox');
     const downloadBox = document.getElementById('downloadBox');
     const downloadMeta = document.getElementById('downloadMeta');
-    const downloadLink = document.getElementById('downloadLink');
+    const saveFileBtn = document.getElementById('saveFileBtn');
     const copyJsonBtn = document.getElementById('copyJsonBtn');
 
-    let mode = 'sync';
-    let lastObjectUrl = null;
-    let lastJsonString = '';
-    let lastFilename = 'prototype.utest-proto.json';
-
     const HOTSPOT_CHUNK_SIZE = 250;
+    const MAX_CLIPBOARD_BYTES = 12 * 1024 * 1024;
+
+    let activeRunId = 0;
+    let runState = null;
+    let lastBlob = null;
+    let lastFilename = 'prototype.utest-proto.json';
 
     function setStatus(msg, variant) {
       statusEl.textContent = msg;
@@ -100,10 +109,46 @@
     function setBusy(busy) {
       syncBtn.disabled = busy;
       exportBtn.disabled = busy;
+      cancelRow.className = busy ? 'cancel-row show' : 'cancel-row';
     }
 
     function hideDownloadBox() {
       downloadBox.className = 'download-box';
+    }
+
+    function normalizeServerOrigin(raw) {
+      let s = String(raw || '').trim();
+      if (!s) return '';
+      if (!/^https?:\/\//i.test(s)) {
+        const isLocal = /^(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(s);
+        s = (isLocal ? 'http://' : 'https://') + s;
+      }
+      try {
+        return new URL(s).origin;
+      } catch {
+        return s.replace(/\/+$/, '');
+      }
+    }
+
+    function formatNetworkError(base, err) {
+      const msg = err && err.message ? String(err.message) : 'Failed to fetch';
+      if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+        return `Gagal terhubung ke ${base} (${msg}). Pastikan URL Server benar, server UTest aktif, dan server API sudah memakai perbaikan CORS terbaru.`;
+      }
+      return msg;
+    }
+
+    async function extractServerError(res, fallback) {
+      try {
+        const body = await res.json();
+        if (body && body.error && typeof body.error.message === 'string') return body.error.message;
+        if (body && typeof body.message === 'string') return body.message;
+      } catch {}
+      return fallback;
+    }
+
+    function sendAck(runId, ok) {
+      parent.postMessage({ pluginMessage: { type: 'EXTRACT_ACK', runId, ok } }, '*');
     }
 
     function renderDiagnostics(items) {
@@ -200,35 +245,92 @@
       return ok;
     }
 
-    copyJsonBtn.addEventListener('click', async () => {
-      if (!lastJsonString) return;
+    saveFileBtn.addEventListener('click', async () => {
+      if (!lastBlob) return;
+      saveFileBtn.disabled = true;
       try {
+        // 1. Prefer native File System Access API when available (streams directly to disk)
+        if (typeof window.showSaveFilePicker === 'function') {
+          try {
+            const handle = await window.showSaveFilePicker({
+              suggestedName: lastFilename,
+              types: [
+                {
+                  description: 'UTest Prototype JSON',
+                  accept: { 'application/json': ['.json'] },
+                },
+              ],
+            });
+            const writable = await handle.createWritable();
+            await writable.write(lastBlob);
+            await writable.close();
+            setStatus('File JSON berhasil disimpan. Unggah file tersebut di Step 1 UTest.', 'ok');
+            return;
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            // Opaque iframe may throw SecurityError; fall through to standard Blob download
+          }
+        }
+
+        // 2. User-gesture Blob download with delayed revokeObjectURL so Electron finishes streaming
+        const blobUrl = URL.createObjectURL(lastBlob);
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.download = lastFilename;
+        link.rel = 'noopener';
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => {
+          try { URL.revokeObjectURL(blobUrl); } catch {}
+        }, 60000);
+        setStatus('Unduhan dimulai. Jika jendela simpan muncul, pilih folder tujuan lalu unggah di UTest.', 'ok');
+      } catch (err) {
+        setStatus(
+          err && err.message ? 'Gagal menyimpan file JSON: ' + err.message : 'Gagal menyimpan file JSON.',
+          'err',
+        );
+      } finally {
+        saveFileBtn.disabled = false;
+      }
+    });
+
+    copyJsonBtn.addEventListener('click', async () => {
+      if (!lastBlob) return;
+      if (lastBlob.size > MAX_CLIPBOARD_BYTES) {
+        setStatus(
+          'Ukuran file terlalu besar untuk clipboard (> 12 MB). Gunakan tombol "Simpan File JSON" atau "Sync ke UTest".',
+          'warn',
+        );
+        return;
+      }
+      copyJsonBtn.disabled = true;
+      try {
+        const text = await lastBlob.text();
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(lastJsonString);
-        } else if (!copyTextFallback(lastJsonString)) {
+          await navigator.clipboard.writeText(text);
+        } else if (!copyTextFallback(text)) {
           throw new Error('copy_failed');
         }
         setStatus('JSON disalin ke clipboard. Tempel ke file .utest-proto.json lalu impor di UTest.', 'ok');
       } catch {
         try {
-          if (copyTextFallback(lastJsonString)) {
+          const text = await lastBlob.text();
+          if (copyTextFallback(text)) {
             setStatus('JSON disalin ke clipboard. Tempel ke file .utest-proto.json lalu impor di UTest.', 'ok');
             return;
           }
         } catch {}
         setStatus('Gagal menyalin JSON ke clipboard.', 'err');
+      } finally {
+        copyJsonBtn.disabled = false;
       }
-    });
-
-    downloadLink.addEventListener('click', (e) => {
-      if (!lastObjectUrl) {
-        e.preventDefault();
-        return;
-      }
-      downloadLink.download = lastFilename;
     });
 
     function savePrefs() {
+      const normalized = normalizeServerOrigin(serverInput.value);
+      if (normalized) serverInput.value = normalized;
       parent.postMessage({
         pluginMessage: {
           type: 'SAVE_PREFS',
@@ -242,27 +344,64 @@
     syncModeSelect.addEventListener('change', savePrefs);
     parent.postMessage({ pluginMessage: { type: 'LOAD_PREFS' } }, '*');
 
+    cancelBtn.addEventListener('click', () => {
+      const cancelledId = activeRunId;
+      activeRunId++;
+      runState = null;
+      parent.postMessage({ pluginMessage: { type: 'CANCEL', runId: cancelledId } }, '*');
+      setBusy(false);
+      setStatus('Proses dibatalkan.', 'warn');
+    });
+
     syncBtn.addEventListener('click', () => {
-      if (!serverInput.value.trim() || !tokenInput.value.trim()) {
+      const base = normalizeServerOrigin(serverInput.value);
+      const token = tokenInput.value.trim();
+      if (!base || !token) {
         setStatus('URL Server dan Token Sync wajib diisi.', 'err');
         return;
       }
+      serverInput.value = base;
       savePrefs();
-      mode = 'sync';
+
+      const runId = ++activeRunId;
+      lastBlob = null;
       hideDownloadBox();
       renderDiagnostics([]);
       setBusy(true);
-      setStatus('Membaca frame & hotspot dari Figma...');
-      parent.postMessage({ pluginMessage: { type: 'EXTRACT' } }, '*');
+      setStatus('Memulai ekstraksi & sinkronisasi...');
+
+      runState = {
+        runId,
+        mode: 'sync',
+        base,
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + token,
+        },
+        syncMode: syncModeSelect.value === 'replace' ? 'replace' : 'merge',
+        meta: null,
+        uploadedNodeIds: [],
+        uploadErrors: [],
+      };
+      parent.postMessage({ pluginMessage: { type: 'EXTRACT', runId } }, '*');
     });
 
     exportBtn.addEventListener('click', () => {
-      mode = 'download';
+      const runId = ++activeRunId;
+      lastBlob = null;
       hideDownloadBox();
       renderDiagnostics([]);
       setBusy(true);
       setStatus('Menyiapkan file .utest-proto.json...');
-      parent.postMessage({ pluginMessage: { type: 'EXTRACT' } }, '*');
+
+      runState = {
+        runId,
+        mode: 'download',
+        meta: null,
+        blobParts: [],
+        screenCount: 0,
+      };
+      parent.postMessage({ pluginMessage: { type: 'EXTRACT', runId } }, '*');
     });
 
     window.onmessage = async (event) => {
@@ -271,7 +410,7 @@
 
       if (msg.type === 'PREFS' && msg.prefs) {
         if (typeof msg.prefs.serverUrl === 'string' && msg.prefs.serverUrl) {
-          serverInput.value = msg.prefs.serverUrl;
+          serverInput.value = normalizeServerOrigin(msg.prefs.serverUrl);
         }
         if (msg.prefs.syncMode === 'replace' || msg.prefs.syncMode === 'merge') {
           syncModeSelect.value = msg.prefs.syncMode;
@@ -279,163 +418,277 @@
         return;
       }
 
+      if (msg.runId && msg.runId !== activeRunId) return;
+
       if (msg.type === 'ERROR') {
+        runState = null;
         setBusy(false);
-        setStatus(msg.message, 'err');
+        setStatus(msg.message || 'Terjadi kesalahan saat mengekstrak.', 'err');
         return;
       }
 
       if (msg.type === 'PROGRESS') {
-        setStatus(`${msg.label} (${msg.current}/${msg.total})`);
+        if (msg.total > 0) {
+          setStatus(`${msg.label} (${msg.current}/${msg.total})`);
+        } else {
+          setStatus(msg.label || 'Memproses...');
+        }
         return;
       }
 
-      if (msg.type === 'EXTRACTED') {
-        const bundle = msg.bundle;
-        const skipped = Array.isArray(msg.skippedFrames) ? msg.skippedFrames : [];
-        const baseDiagnostics = Array.isArray(bundle.diagnostics) ? bundle.diagnostics : [];
-        const hasWarnOrErr =
-          skipped.length > 0 ||
-          baseDiagnostics.some((d) => d.severity === 'error' || d.severity === 'warning');
+      if (!runState || msg.runId !== runState.runId) return;
 
-        if (mode === 'download') {
+      if (msg.type === 'EXTRACT_START') {
+        const state = runState;
+        state.meta = msg.meta || {};
+
+        if (state.mode === 'download') {
+          const headerObj = {
+            figmaFileKey: state.meta.figmaFileKey || null,
+            figmaFileName: state.meta.figmaFileName || 'prototype',
+            flowStartFigmaNodeIds: Array.isArray(state.meta.flowStartFigmaNodeIds)
+              ? state.meta.flowStartFigmaNodeIds
+              : [],
+            initialVariables: state.meta.initialVariables || {},
+            ...(state.meta.variableModes ? { variableModes: state.meta.variableModes } : {}),
+          };
+          const headerStr = JSON.stringify(headerObj);
+          state.blobParts = [headerStr.slice(0, -1) + ',"screens":['];
+          state.screenCount = 0;
+          sendAck(state.runId, true);
+          return;
+        }
+
+        // Sync mode: validate connection & token immediately before exporting frames
+        setStatus(`Menghubungkan ke ${state.base}...`);
+        try {
+          const initRes = await fetch(state.base + '/api/public/prototype/sync/init', {
+            method: 'POST',
+            headers: state.headers,
+            body: JSON.stringify({
+              replaceExisting: state.syncMode === 'replace',
+              syncMode: state.syncMode,
+              figmaFileKey: state.meta.figmaFileKey || null,
+              figmaFileName: state.meta.figmaFileName || null,
+              flowStartFigmaNodeIds: Array.isArray(state.meta.flowStartFigmaNodeIds)
+                ? state.meta.flowStartFigmaNodeIds
+                : [],
+              initialVariables: state.meta.initialVariables || {},
+              variableModes: state.meta.variableModes || {},
+            }),
+          });
+          if (!initRes.ok) {
+            const errMsg =
+              initRes.status === 401
+                ? 'Token Sync tidak valid atau kedaluwarsa. Buat token baru di Step 1 UTest.'
+                : await extractServerError(initRes, `Gagal memulai sync (HTTP ${initRes.status}).`);
+            throw new Error(errMsg);
+          }
+          if (state.runId !== activeRunId) return;
+          sendAck(state.runId, true);
+        } catch (err) {
+          if (state.runId !== activeRunId) return;
+          runState = null;
+          setBusy(false);
+          setStatus(formatNetworkError(state.base, err), 'err');
+          sendAck(state.runId, false);
+        }
+        return;
+      }
+
+      if (msg.type === 'EXTRACT_SCREEN') {
+        const state = runState;
+        const scr = msg.screen;
+
+        if (state.mode === 'download') {
           try {
-            if (lastObjectUrl) {
-              URL.revokeObjectURL(lastObjectUrl);
-              lastObjectUrl = null;
-            }
-            lastJsonString = JSON.stringify(bundle);
-            lastFilename = makeSafeFilename(bundle.figmaFileName);
-            const blob = new Blob([lastJsonString], { type: 'application/json' });
-            lastObjectUrl = URL.createObjectURL(blob);
+            const chunkStr = (state.screenCount > 0 ? ',' : '') + JSON.stringify(scr);
+            state.blobParts.push(chunkStr);
+            state.screenCount++;
+            setStatus(`Mengemas screen ${msg.current}/${msg.total} (${scr.name})...`);
+            await new Promise((r) => setTimeout(r, 0));
+            if (state.runId !== activeRunId) return;
+            sendAck(state.runId, true);
+          } catch (err) {
+            if (state.runId !== activeRunId) return;
+            runState = null;
+            setBusy(false);
+            setStatus(
+              err && err.message ? 'Gagal mengemas screen: ' + err.message : 'Gagal mengemas screen ke JSON.',
+              'err',
+            );
+            sendAck(state.runId, false);
+          }
+          return;
+        }
 
-            downloadLink.href = lastObjectUrl;
-            downloadLink.download = lastFilename;
-            const sizeKb = Math.max(1, Math.round(blob.size / 1024));
+        // Sync mode: upload this single screen immediately so memory stays tiny
+        setStatus(`Mengunggah screen ${msg.current}/${msg.total} (${scr.name})...`);
+        const bodyStr = JSON.stringify({ ...scr, syncMode: state.syncMode });
+        let uploaded = false;
+        let lastErrText = '';
+        let authFailed = false;
+
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (state.runId !== activeRunId) return;
+          try {
+            const scrRes = await fetch(state.base + '/api/public/prototype/sync/screen', {
+              method: 'POST',
+              headers: state.headers,
+              body: bodyStr,
+            });
+            if (scrRes.status === 401) {
+              authFailed = true;
+              lastErrText = 'Token Sync kedaluwarsa saat mengunggah. Buat token baru lalu coba lagi.';
+              break;
+            }
+            if (scrRes.ok) {
+              uploaded = true;
+              break;
+            }
+            lastErrText = await extractServerError(scrRes, 'HTTP ' + scrRes.status);
+            if (scrRes.status < 500) break;
+          } catch (err) {
+            lastErrText = formatNetworkError(state.base, err);
+          }
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 500));
+          }
+        }
+
+        if (state.runId !== activeRunId) return;
+
+        if (authFailed) {
+          runState = null;
+          setBusy(false);
+          setStatus(lastErrText, 'err');
+          sendAck(state.runId, false);
+          return;
+        }
+
+        if (uploaded) {
+          state.uploadedNodeIds.push(scr.figmaNodeId);
+        } else {
+          state.uploadErrors.push(`${scr.name} (${lastErrText || 'gagal unggah'})`);
+        }
+        sendAck(state.runId, true);
+        return;
+      }
+
+      if (msg.type === 'EXTRACT_END') {
+        const state = runState;
+        const skipped = Array.isArray(msg.skippedFrames) ? msg.skippedFrames : [];
+        const baseDiagnostics = Array.isArray(msg.diagnostics) ? msg.diagnostics : [];
+        const rawHotspots = Array.isArray(msg.hotspots) ? msg.hotspots : [];
+
+        if (state.mode === 'download') {
+          try {
+            state.blobParts.push(
+              '],"hotspots":' +
+                JSON.stringify(rawHotspots) +
+                ',"diagnostics":' +
+                JSON.stringify(baseDiagnostics) +
+                '}',
+            );
+            lastBlob = new Blob(state.blobParts, { type: 'application/json' });
+            state.blobParts = [];
+            lastFilename = makeSafeFilename(state.meta && state.meta.figmaFileName);
+
+            const sizeKb = Math.max(1, Math.round(lastBlob.size / 1024));
             const sizeLabel = sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`;
-            downloadMeta.textContent = `${lastFilename} (${sizeLabel}) — ${bundle.screens.length} screen & ${bundle.hotspots.length} hotspot${skipped.length > 0 ? ` (${skipped.length} dilewati)` : ''}.`;
+            downloadMeta.textContent = `${lastFilename} (${sizeLabel}) — ${state.screenCount} screen & ${rawHotspots.length} hotspot${skipped.length > 0 ? ` (${skipped.length} dilewati)` : ''}.`;
             downloadBox.className = 'download-box show';
             renderDiagnostics(baseDiagnostics);
 
-            try {
-              downloadLink.click();
-            } catch {}
-
+            const hasWarnOrErr =
+              skipped.length > 0 ||
+              baseDiagnostics.some((d) => d.severity === 'error' || d.severity === 'warning');
             setStatus(
-              'File siap. Jika unduhan tidak mulai otomatis, klik "Simpan File JSON" di bawah.',
+              'File JSON siap. Klik tombol "Simpan File JSON" di bawah untuk menyimpan.',
               hasWarnOrErr ? 'warn' : 'ok',
             );
           } catch (err) {
-            setStatus(err && err.message ? 'Gagal membuat file JSON: ' + err.message : 'Gagal membuat file JSON.', 'err');
+            setStatus(
+              err && err.message ? 'Gagal membuat file JSON: ' + err.message : 'Gagal membuat file JSON.',
+              'err',
+            );
           } finally {
+            runState = null;
             setBusy(false);
           }
           return;
         }
 
+        // Sync mode: finalize hotspots & diagnostics
         try {
-          const base = serverInput.value.trim().replace(/\/$/, '');
-          const headers = {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + tokenInput.value.trim(),
-          };
-
-          const syncMode = syncModeSelect.value === 'replace' ? 'replace' : 'merge';
-          const initRes = await fetch(base + '/api/public/prototype/sync/init', {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-              replaceExisting: syncMode === 'replace',
-              syncMode,
-              figmaFileKey: bundle.figmaFileKey,
-              figmaFileName: bundle.figmaFileName,
-              flowStartFigmaNodeIds: Array.isArray(bundle.flowStartFigmaNodeIds)
-                ? bundle.flowStartFigmaNodeIds
-                : [],
-              initialVariables: bundle.initialVariables || {},
-              variableModes: bundle.variableModes || {},
-            }),
-          });
-          if (!initRes.ok) throw new Error('Token Sync tidak valid atau kedaluwarsa.');
-
-          const uploadedNodeIds = [];
-          const uploadErrors = [];
-          for (let i = 0; i < bundle.screens.length; i++) {
-            setStatus(`Mengunggah screen ${i + 1}/${bundle.screens.length}...`);
-            const scrRes = await fetch(base + '/api/public/prototype/sync/screen', {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({ ...bundle.screens[i], syncMode }),
-            });
-            if (!scrRes.ok) {
-              let errText = 'HTTP ' + scrRes.status;
-              try {
-                const body = await scrRes.json();
-                if (body && body.message) errText = body.message;
-              } catch {}
-              uploadErrors.push(`${bundle.screens[i].name} (${errText})`);
-              continue;
-            }
-            uploadedNodeIds.push(bundle.screens[i].figmaNodeId);
-          }
-
-          if (uploadedNodeIds.length === 0) {
+          if (state.uploadedNodeIds.length === 0) {
             throw new Error(
-              'Semua screen gagal diunggah: ' + uploadErrors.slice(0, 3).join('; '),
+              'Semua screen gagal diunggah: ' + state.uploadErrors.slice(0, 3).join('; '),
             );
           }
 
-          const uploadedSet = new Set(uploadedNodeIds);
-          const validHotspots = bundle.hotspots.filter((h) => uploadedSet.has(h.screenFigmaNodeId));
-          const chunks = buildScreenGroupedChunks(uploadedNodeIds, validHotspots, HOTSPOT_CHUNK_SIZE);
+          const uploadedSet = new Set(state.uploadedNodeIds);
+          const validHotspots = rawHotspots.filter((h) => uploadedSet.has(h.screenFigmaNodeId));
+          const chunks = buildScreenGroupedChunks(state.uploadedNodeIds, validHotspots, HOTSPOT_CHUNK_SIZE);
 
           let finalDiagnostics = baseDiagnostics.slice();
           let relinkedCount = 0;
           let sentHotspots = 0;
 
           if (chunks.length === 0) {
-            const hsRes = await fetch(base + '/api/public/prototype/sync/hotspots', {
+            setStatus('Menyimpan konfigurasi prototype...');
+            const hsRes = await fetch(state.base + '/api/public/prototype/sync/hotspots', {
               method: 'POST',
-              headers,
+              headers: state.headers,
               body: JSON.stringify({
-                syncMode,
-                replaceHotspotScreenNodeIds: syncMode === 'merge' ? uploadedNodeIds : undefined,
+                syncMode: state.syncMode,
+                replaceHotspotScreenNodeIds:
+                  state.syncMode === 'merge' ? state.uploadedNodeIds : undefined,
                 hotspots: [],
                 finish: true,
-                flowStartFigmaNodeIds: bundle.flowStartFigmaNodeIds || [],
-                initialVariables: bundle.initialVariables || {},
-                variableModes: bundle.variableModes || {},
+                flowStartFigmaNodeIds: (state.meta && state.meta.flowStartFigmaNodeIds) || [],
+                initialVariables: (state.meta && state.meta.initialVariables) || {},
+                variableModes: (state.meta && state.meta.variableModes) || {},
                 diagnostics: baseDiagnostics,
               }),
             });
-            if (!hsRes.ok) throw new Error('Gagal menyimpan hotspot.');
+            if (!hsRes.ok) {
+              throw new Error(await extractServerError(hsRes, 'Gagal menyimpan hotspot.'));
+            }
             const hsJson = await hsRes.json().catch(() => ({}));
             if (Array.isArray(hsJson.diagnostics)) finalDiagnostics = hsJson.diagnostics;
             relinkedCount = Number(hsJson.relinkedCount || 0);
           } else {
             for (let i = 0; i < chunks.length; i++) {
+              if (state.runId !== activeRunId) return;
               const ch = chunks[i];
               const isLast = i === chunks.length - 1;
               sentHotspots += ch.hotspots.length;
               setStatus(
                 `Menyimpan hotspot ${Math.min(validHotspots.length, sentHotspots)}/${validHotspots.length}...`,
               );
-              const hsRes = await fetch(base + '/api/public/prototype/sync/hotspots', {
+              const hsRes = await fetch(state.base + '/api/public/prototype/sync/hotspots', {
                 method: 'POST',
-                headers,
+                headers: state.headers,
                 body: JSON.stringify({
-                  syncMode,
+                  syncMode: state.syncMode,
                   replaceHotspotScreenNodeIds:
-                    syncMode === 'merge' && ch.screenIds.length > 0 ? ch.screenIds : undefined,
+                    state.syncMode === 'merge' && ch.screenIds.length > 0 ? ch.screenIds : undefined,
                   hotspots: ch.hotspots,
                   finish: isLast,
-                  flowStartFigmaNodeIds: isLast ? bundle.flowStartFigmaNodeIds || [] : undefined,
-                  initialVariables: isLast ? (bundle.initialVariables || {}) : undefined,
-                  variableModes: isLast ? (bundle.variableModes || {}) : undefined,
+                  flowStartFigmaNodeIds: isLast
+                    ? (state.meta && state.meta.flowStartFigmaNodeIds) || []
+                    : undefined,
+                  initialVariables: isLast ? (state.meta && state.meta.initialVariables) || {} : undefined,
+                  variableModes: isLast ? (state.meta && state.meta.variableModes) || {} : undefined,
                   diagnostics: isLast ? baseDiagnostics : undefined,
                 }),
               });
-              if (!hsRes.ok) throw new Error('Gagal menyimpan hotspot (chunk ' + (i + 1) + ').');
+              if (!hsRes.ok) {
+                throw new Error(
+                  await extractServerError(hsRes, 'Gagal menyimpan hotspot (chunk ' + (i + 1) + ').'),
+                );
+              }
               const hsJson = await hsRes.json().catch(() => ({}));
               if (isLast) {
                 if (Array.isArray(hsJson.diagnostics)) finalDiagnostics = hsJson.diagnostics;
@@ -444,31 +697,33 @@
             }
           }
 
-          if (uploadErrors.length > 0) {
+          if (state.uploadErrors.length > 0) {
             finalDiagnostics = [
               {
                 code: 'download_failed',
                 severity: 'error',
-                count: uploadErrors.length,
+                count: state.uploadErrors.length,
                 message: 'Sebagian screen gagal diunggah ke server UTest.',
-                frames: uploadErrors.slice(0, 25),
+                frames: state.uploadErrors.slice(0, 25),
               },
               ...finalDiagnostics,
             ];
           }
 
           renderDiagnostics(finalDiagnostics);
-          const finalWarnOrErr = finalDiagnostics.some(
-            (d) => d.severity === 'error' || d.severity === 'warning',
-          );
+          const finalWarnOrErr =
+            skipped.length > 0 ||
+            state.uploadErrors.length > 0 ||
+            finalDiagnostics.some((d) => d.severity === 'error' || d.severity === 'warning');
           const relinkNote = relinkedCount > 0 ? ` · ${relinkedCount} hotspot tersambung ulang` : '';
           setStatus(
-            `Selesai: ${uploadedNodeIds.length} screen & ${validHotspots.length} hotspot${relinkNote}${uploadErrors.length > 0 ? ` (${uploadErrors.length} gagal unggah)` : ''}${skipped.length > 0 ? ` (${skipped.length} dilewati)` : ''}.`,
+            `Selesai: ${state.uploadedNodeIds.length} screen & ${validHotspots.length} hotspot${relinkNote}${state.uploadErrors.length > 0 ? ` (${state.uploadErrors.length} gagal unggah)` : ''}${skipped.length > 0 ? ` (${skipped.length} dilewati)` : ''}.`,
             finalWarnOrErr ? 'warn' : 'ok',
           );
         } catch (err) {
-          setStatus(err && err.message ? err.message : 'Gagal sinkronisasi ke UTest.', 'err');
+          setStatus(formatNetworkError(state.base, err), 'err');
         } finally {
+          runState = null;
           setBusy(false);
         }
       }

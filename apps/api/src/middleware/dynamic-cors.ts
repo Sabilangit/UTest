@@ -19,6 +19,12 @@ function isAllowedOrigin(origin: string): boolean {
 }
 
 export const dynamicCors: MiddlewareHandler = async (c, next) => {
+  // Prototype sync routes manage their own Origin: null + Authorization CORS policy
+  if (c.req.path.startsWith('/api/public/prototype/')) {
+    await next();
+    return;
+  }
+
   const origin = c.req.header('Origin') || '';
   if (origin && isAllowedOrigin(origin)) {
     c.header('Access-Control-Allow-Origin', origin);
@@ -28,6 +34,10 @@ export const dynamicCors: MiddlewareHandler = async (c, next) => {
     c.header('Vary', 'Origin');
   } else if (!origin) {
     c.header('Access-Control-Allow-Origin', '*');
+  }
+
+  if (c.req.header('Access-Control-Request-Private-Network') === 'true') {
+    c.header('Access-Control-Allow-Private-Network', 'true');
   }
 
   if (c.req.method === 'OPTIONS') {

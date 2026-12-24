@@ -5,9 +5,18 @@
   "main": "dist/code.js",
   "ui": "dist/ui.html",
   "documentAccess": "dynamic-page",
-  "editorType": ["figma"],
+  "editorType": ["figma", "dev"],
+  "capabilities": ["inspect"],
   "networkAccess": {
     "allowedDomains": ["*"],
+    "devAllowedDomains": [
+      "http://localhost:4000",
+      "http://localhost:5173",
+      "http://127.0.0.1:4000",
+      "http://127.0.0.1:5173",
+      "http://localhost:3000",
+      "http://127.0.0.1:3000"
+    ],
     "reasoning": "Sync prototype frames, images, and reactions to the user's UTest server."
   }
 }

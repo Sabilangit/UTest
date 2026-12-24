@@ -184,12 +184,17 @@ function extractOverlayMeta(node: PluginSceneNode): {
   };
 }
 
+interface CollectedFrame {
+  node: PluginSceneNode;
+  sectionId?: string;
+}
+
 function collectPageFrames(
   nodes: readonly PluginSceneNode[],
-  out: (PluginSceneNode & { __sectionId?: string })[] = [],
+  out: CollectedFrame[] = [],
   depth = 0,
   sectionId?: string,
-): (PluginSceneNode & { __sectionId?: string })[] {
+): CollectedFrame[] {
   if (depth > 12) return out;
   for (let i = 0; i < nodes.length; i++) {
     const child = nodes[i];
@@ -198,7 +203,7 @@ function collectPageFrames(
       (child.type === 'FRAME' || child.type === 'COMPONENT' || child.type === 'INSTANCE') &&
       hasPositiveBounds(child)
     ) {
-      out.push(Object.assign(child, sectionId ? { __sectionId: sectionId } : {}));
+      out.push(sectionId ? { node: child, sectionId } : { node: child });
     } else if (child.type === 'SECTION' && child.children) {
       collectPageFrames(child.children, out, depth + 1, child.id);
     } else if (child.type === 'GROUP' && child.children) {
@@ -208,7 +213,7 @@ function collectPageFrames(
         const v = child.children[j];
         if (v && v.visible && v.type === 'COMPONENT' && hasPositiveBounds(v)) {
           if (v.absoluteBoundingBox.width >= 260 && v.absoluteBoundingBox.height >= 400) {
-            out.push(Object.assign(v, sectionId ? { __sectionId: sectionId } : {}));
+            out.push(sectionId ? { node: v, sectionId } : { node: v });
           }
         }
       }
@@ -252,17 +257,17 @@ function buildPluginIndex(pages: readonly PluginPageNode[]): PluginIndex {
         : undefined;
 
     for (let i = 0; i < pageFrames.length; i++) {
-      const f = pageFrames[i];
+      const { node: f, sectionId: fSectionId } = pageFrames[i];
       topSet.add(f.id);
       topLevelFramesById.set(f.id, {
         node: f,
         pageId: page.id,
         pageName: page.name || 'Page',
-        sectionId: f.__sectionId,
+        sectionId: fSectionId,
         viewportHeight,
       });
-      if (f.__sectionId && !sectionToFirstFrameId.has(f.__sectionId)) {
-        sectionToFirstFrameId.set(f.__sectionId, f.id);
+      if (fSectionId && !sectionToFirstFrameId.has(fSectionId)) {
+        sectionToFirstFrameId.set(fSectionId, f.id);
       }
     }
 
@@ -402,28 +407,78 @@ async function resolveMainComponentId(node: PluginSceneNode): Promise<string | n
   }
 }
 
-async function extractCurrentPage() {
+let activeRunId = 0;
+let pendingAck: { runId: number; resolve: (ok: boolean) => void } | null = null;
+
+function resolvePendingAck(runId: number, ok: boolean) {
+  if (pendingAck && (runId === 0 || pendingAck.runId === runId)) {
+    const fn = pendingAck.resolve;
+    pendingAck = null;
+    fn(ok);
+  }
+}
+
+function waitForUiAck(runId: number, timeoutMs = 90000): Promise<boolean> {
+  if (runId !== activeRunId) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (pendingAck && pendingAck.runId === runId) pendingAck = null;
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), timeoutMs);
+    pendingAck = { runId, resolve: done };
+  });
+}
+
+async function extractCurrentPage(runId: number) {
   const page = figma.currentPage;
+  figma.ui.postMessage({
+    type: 'PROGRESS',
+    runId,
+    current: 0,
+    total: 0,
+    label: 'Memuat halaman Figma...',
+  });
+
+  let loadedAllPages = false;
   if (figma.loadAllPagesAsync) {
     try {
       await figma.loadAllPagesAsync();
+      loadedAllPages = true;
     } catch {
       if (page.loadAsync) await page.loadAsync();
     }
   } else if (page.loadAsync) {
     await page.loadAsync();
   }
+  if (runId !== activeRunId) return;
 
-  const allPages = figma.root.children && figma.root.children.length > 0 ? figma.root.children : [page];
+  figma.ui.postMessage({
+    type: 'PROGRESS',
+    runId,
+    current: 0,
+    total: 0,
+    label: 'Menganalisis frame & interaksi...',
+  });
+
+  const allPages =
+    loadedAllPages && figma.root.children && figma.root.children.length > 0
+      ? figma.root.children
+      : [page];
   const diag = new FigmaDiagnosticAccumulator();
   const allPageFrames = collectPageFrames(page.children);
   const selectedFrames = collectPageFrames(page.selection);
   const usingSelection = selectedFrames.length > 0;
-  const rawFrames = usingSelection ? selectedFrames : allPageFrames;
+  const rawFrames = (usingSelection ? selectedFrames : allPageFrames).map((entry) => entry.node);
 
   if (rawFrames.length === 0) {
     figma.ui.postMessage({
       type: 'ERROR',
+      runId,
       message: 'Tidak ada Frame pada halaman aktif atau seleksi.',
     });
     return;
@@ -1253,22 +1308,45 @@ async function extractCurrentPage() {
     }
   }
 
-  // Export images
-  const screens: ExportedScreen[] = [];
+  // Stream screens 1-by-1 with UI ack to avoid huge single postMessage IPC crashes / OOM in Figma Desktop
   const skippedFrames: { name: string; reason: string }[] = [];
-  const MAX_SCREEN_BYTES = 2.5 * 1024 * 1024;
-  const exportScales = [1.5, 1, 0.75, 0.5];
+  const exportedScreenMap: Record<string, boolean> = {};
+  const MAX_SCREEN_BYTES = 2 * 1024 * 1024;
+  const initialVariables = inferInitialVariablesFromActions(collectedStepsForVars, seedVariables);
+
+  if (runId !== activeRunId) return;
+  figma.ui.postMessage({
+    type: 'EXTRACT_START',
+    runId,
+    totalScreens: allExportTargets.length,
+    meta: {
+      figmaFileKey: figma.fileKey || null,
+      figmaFileName: `${figma.root.name} (${page.name})`,
+      flowStartFigmaNodeIds,
+      initialVariables,
+      ...(Object.keys(variableModes).length > 0 ? { variableModes } : {}),
+    },
+  });
+
+  const startAckOk = await waitForUiAck(runId);
+  if (!startAckOk || runId !== activeRunId) return;
+
+  let exportedCount = 0;
 
   for (let i = 0; i < allExportTargets.length; i++) {
+    if (runId !== activeRunId) return;
     const { node: frame, kind } = allExportTargets[i];
     const box = frame.absoluteBoundingBox!;
     const safeId = sanitizeFigmaNodeId(frame.id);
     const isPng = kind === 'variant' || kind === 'layer' || Boolean(overlayTargetMap[safeId]);
     const exportFormat: 'PNG' | 'JPG' = isPng ? 'PNG' : 'JPG';
     const mimeType: 'image/png' | 'image/jpeg' = isPng ? 'image/png' : 'image/jpeg';
+    const pixelArea = box.width * box.height;
+    const exportScales = pixelArea > 2_500_000 ? [1, 0.75, 0.5] : [1.5, 1, 0.75, 0.5];
 
     figma.ui.postMessage({
       type: 'PROGRESS',
+      runId,
       current: i + 1,
       total: allExportTargets.length,
       label: `Mengekspor ${frame.name}...`,
@@ -1313,7 +1391,7 @@ async function extractCurrentPage() {
         }
       }
       if (!bytes && exportFormat === 'PNG') {
-        for (let s = 1; s < exportScales.length; s++) {
+        for (let s = 0; s < exportScales.length; s++) {
           const candidate = await frame.exportAsync({
             format: 'JPG',
             constraint: { type: 'SCALE', value: exportScales[s] },
@@ -1337,10 +1415,12 @@ async function extractCurrentPage() {
       }
     }
 
+    if (runId !== activeRunId) return;
+
     if (!bytes || bytes.length === 0 || bytes.length > MAX_SCREEN_BYTES) {
       skippedFrames.push({
         name: frame.name || `Screen ${i + 1}`,
-        reason: 'ukuran > 2.5 MB',
+        reason: 'ukuran > 2 MB',
       });
       continue;
     }
@@ -1350,10 +1430,13 @@ async function extractCurrentPage() {
     const actualMime: 'image/png' | 'image/jpeg' =
       bytes[0] === 0x89 && bytes[1] === 0x50 ? 'image/png' : mimeType === 'image/png' ? 'image/jpeg' : mimeType;
 
-    screens.push({
+    exportedCount++;
+    exportedScreenMap[safeId] = true;
+
+    const screen: ExportedScreen = {
       figmaNodeId: safeId,
       name: (frame.name || `Screen ${i + 1}`).slice(0, 200),
-      orderIndex: screens.length + 1,
+      orderIndex: exportedCount,
       width,
       height,
       scrollDirection: mapScrollDirection(frame.overflowDirection),
@@ -1363,34 +1446,39 @@ async function extractCurrentPage() {
       screenMeta: screenMetaByNodeId.get(safeId) || {},
       mimeType: actualMime,
       imageBase64: figma.base64Encode(bytes),
+    };
+
+    figma.ui.postMessage({
+      type: 'EXTRACT_SCREEN',
+      runId,
+      current: i + 1,
+      total: allExportTargets.length,
+      screen,
     });
+
+    const screenAckOk = await waitForUiAck(runId);
+    if (!screenAckOk || runId !== activeRunId) return;
   }
 
-  if (screens.length === 0) {
+  if (runId !== activeRunId) return;
+
+  if (exportedCount === 0) {
     figma.ui.postMessage({
       type: 'ERROR',
+      runId,
       message: 'Tidak ada frame yang berhasil diekspor.',
     });
     return;
   }
 
-  const exportedScreenMap: Record<string, boolean> = {};
-  for (let i = 0; i < screens.length; i++) exportedScreenMap[screens[i].figmaNodeId] = true;
   const exportedHotspots = hotspots.filter((h) => exportedScreenMap[h.screenFigmaNodeId]);
-  const initialVariables = inferInitialVariablesFromActions(collectedStepsForVars, seedVariables);
 
   figma.ui.postMessage({
-    type: 'EXTRACTED',
-    bundle: {
-      figmaFileKey: figma.fileKey || null,
-      figmaFileName: `${figma.root.name} (${page.name})`,
-      flowStartFigmaNodeIds,
-      initialVariables,
-      ...(Object.keys(variableModes).length > 0 ? { variableModes } : {}),
-      diagnostics: diag.list() as FigmaImportDiagnostic[],
-      screens,
-      hotspots: exportedHotspots,
-    },
+    type: 'EXTRACT_END',
+    runId,
+    exportedCount,
+    hotspots: exportedHotspots,
+    diagnostics: diag.list() as FigmaImportDiagnostic[],
     skippedFrames,
   });
 }
@@ -1421,10 +1509,26 @@ figma.ui.onmessage = (msg) => {
       .catch(() => {});
     return;
   }
+  if (msg.type === 'EXTRACT_ACK') {
+    const rid = typeof msg.runId === 'number' ? msg.runId : activeRunId;
+    resolvePendingAck(rid, msg.ok !== false);
+    return;
+  }
+  if (msg.type === 'CANCEL') {
+    const rid = typeof msg.runId === 'number' ? msg.runId : activeRunId;
+    if (rid === activeRunId) activeRunId++;
+    resolvePendingAck(0, false);
+    return;
+  }
   if (msg.type === 'EXTRACT') {
-    extractCurrentPage().catch((err) => {
+    const runId = typeof msg.runId === 'number' && msg.runId > 0 ? msg.runId : activeRunId + 1;
+    resolvePendingAck(0, false);
+    activeRunId = runId;
+    extractCurrentPage(runId).catch((err) => {
+      if (runId !== activeRunId) return;
       figma.ui.postMessage({
         type: 'ERROR',
+        runId,
         message: err && err.message ? String(err.message) : 'Gagal mengekstrak frame.',
       });
     });
