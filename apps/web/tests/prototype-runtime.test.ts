@@ -1,5 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { PrototypeHotspotDto, PrototypeScreenDto } from '@utest/shared';
 import {
   buildScreenLookups,
@@ -7,6 +9,10 @@ import {
   executeHotspotInRuntime,
   revertTransientState,
 } from '../src/features/prototype/engine/prototypeRuntime.js';
+import {
+  getEffectiveScrollDirection,
+  PrototypeInteractiveStage,
+} from '../src/features/prototype/components/PrototypeInteractiveStage.js';
 
 function makeScreen(overrides: Partial<PrototypeScreenDto> & { id: string; figmaNodeId: string }): PrototypeScreenDto {
   return {
@@ -305,5 +311,58 @@ describe('Prototype Unified Runtime Engine', () => {
     }).nextState;
     assert.equal(state.variables['var:label'], 'Mode Gelap');
     assert.equal(state.variables['var:bg'], 'rgba(24,24,27,1)');
+  });
+
+  it('keeps tall scrollable prototypes scrollable inside max-h flex containers (even when screenMeta.viewportHeight is absent)', () => {
+    const tallMobile = makeScreen({
+      id: 's-mhs-beranda',
+      name: '[Mahasiswa] 01 - Beranda',
+      width: 390,
+      height: 2499,
+      scrollDirection: 'vertical',
+      screenMeta: {},
+    });
+    const tallUnmarked = makeScreen({
+      id: 's-tall-none',
+      name: 'Tall Landing',
+      width: 390,
+      height: 2100,
+      scrollDirection: 'none',
+      screenMeta: {},
+    });
+    const normalScreen = makeScreen({
+      id: 's-normal',
+      name: 'Normal Mobile',
+      width: 390,
+      height: 844,
+      scrollDirection: 'none',
+      screenMeta: {},
+    });
+
+    assert.equal(getEffectiveScrollDirection(tallMobile), 'vertical');
+    assert.equal(getEffectiveScrollDirection(tallUnmarked), 'vertical');
+    assert.equal(getEffectiveScrollDirection(normalScreen), 'none');
+
+    const lookups = buildScreenLookups([tallMobile]);
+    const runtime = createInitialRuntimeState(tallMobile.id, {}, lookups.screensById);
+    const html = renderToStaticMarkup(
+      React.createElement(PrototypeInteractiveStage, {
+        screen: tallMobile,
+        runtime,
+        screensById: lookups.screensById,
+        hotspotsByScreen: new Map(),
+        interactiveEnabled: true,
+        mode: 'player',
+        scrollContainerClassName: 'max-h-[min(82dvh,780px)] overflow-hidden',
+        onTriggerHotspot: () => {},
+        onRevertTransient: () => {},
+      }),
+    );
+
+    // Outer container MUST be flex-col so max-h constrains inner scroll viewport without h-full collapsing to auto
+    assert.ok(html.includes('relative flex flex-col bg-white max-h-[min(82dvh,780px)]'));
+    // Inner #utest-proto-stage MUST have flex-auto min-h-0 overflow-y-auto
+    assert.ok(html.includes('id="utest-proto-stage"'));
+    assert.ok(html.includes('flex-auto min-h-0 min-w-0 overscroll-contain overflow-y-auto overflow-x-hidden'));
   });
 });

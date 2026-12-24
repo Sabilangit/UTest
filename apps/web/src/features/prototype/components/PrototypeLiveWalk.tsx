@@ -26,6 +26,7 @@ import {
   type PrototypeRuntimeState,
 } from '../engine/prototypeRuntime.js';
 import {
+  getEffectiveScrollDirection,
   PrototypeInteractiveStage,
   type HotspotTriggerMeta,
 } from './PrototypeInteractiveStage.js';
@@ -379,8 +380,8 @@ export function PrototypeLiveWalk({
           mode="live"
           showHotspots={showHotspots}
           stageRef={stageRef}
-          scrollContainerClassName={`border border-zinc-200 shadow-sm shrink-0 ${
-            currentScreen.scrollDirection !== 'none' ? 'max-h-[420px]' : ''
+          scrollContainerClassName={`border border-zinc-200 shadow-sm shrink-0 overflow-hidden ${
+            getEffectiveScrollDirection(currentScreen) !== 'none' ? 'max-h-[420px]' : ''
           }`}
           stageStyle={{
             width: currentScreen.width > currentScreen.height ? '100%' : '260px',

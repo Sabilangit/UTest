@@ -34,6 +34,7 @@ import { apiFetch } from '../../api/client.js';
 import { EmptyState } from '../../components/EmptyState.js';
 import { PrototypePostTaskModal } from './components/PrototypePostTaskModal.js';
 import {
+  getEffectiveScrollDirection,
   PrototypeInteractiveStage,
   type HotspotTriggerMeta,
   type MissClickMeta,
@@ -1792,8 +1793,10 @@ export function PrototypePlayerPage() {
       <div
         className={`${
           !taskStarted ? 'hidden md:flex' : 'flex'
-        } relative md:min-h-dvh max-md:flex-1 max-md:min-h-0 bg-mz-canvas mz-dot-grid flex-col items-center justify-center p-3 sm:p-6 lg:p-10 overflow-auto ${
-          !isDesktopFrame ? 'max-md:bg-white max-md:bg-none max-md:p-0 max-md:justify-start' : ''
+        } relative md:min-h-dvh max-md:flex-1 max-md:min-h-0 bg-mz-canvas mz-dot-grid flex-col items-center p-3 sm:p-6 lg:p-10 overflow-auto ${
+          !isDesktopFrame
+            ? 'max-md:bg-white max-md:bg-none max-md:p-0 max-md:overflow-hidden'
+            : ''
         }`}
       >
         {/* Subtle Desktop-only Device Frame Toggle */}
@@ -1825,11 +1828,11 @@ export function PrototypePlayerPage() {
             className={
               showDeviceFrame
                 ? isDesktopFrame
-                  ? 'w-full max-w-4xl md:rounded-2xl md:bg-mz-surface md:border md:border-mz-border-strong md:shadow-[0_22px_54px_rgba(15,23,42,0.14)] md:overflow-hidden'
-                  : 'relative max-md:w-full max-md:flex-1 md:w-full md:max-w-[416px] md:rounded-[44px] md:bg-zinc-900 dark:md:bg-zinc-950 md:p-3 md:pt-8 md:pb-5 md:shadow-[0_26px_64px_rgba(15,23,42,0.24)] md:ring-1 md:ring-black/20'
+                  ? 'md:my-auto w-full max-w-4xl flex flex-col md:rounded-2xl md:bg-mz-surface md:border md:border-mz-border-strong md:shadow-[0_22px_54px_rgba(15,23,42,0.14)] md:overflow-hidden'
+                  : 'relative md:my-auto flex flex-col max-md:w-full max-md:flex-1 max-md:min-h-0 md:w-full md:max-w-[416px] md:rounded-[44px] md:bg-zinc-900 dark:md:bg-zinc-950 md:p-3 md:pt-8 md:pb-5 md:shadow-[0_26px_64px_rgba(15,23,42,0.24)] md:ring-1 md:ring-black/20'
                 : isDesktopFrame
-                  ? 'w-full max-w-4xl'
-                  : 'w-full max-w-[390px] max-md:max-w-none max-md:flex-1'
+                  ? 'md:my-auto w-full max-w-4xl flex flex-col'
+                  : 'md:my-auto flex flex-col w-full max-w-[390px] max-md:max-w-none max-md:flex-1 max-md:min-h-0'
             }
           >
             {/* Mobile Device Notch / Speaker Island (desktop viewports only) */}
@@ -1877,9 +1880,13 @@ export function PrototypePlayerPage() {
               stageRef={stageRef}
               decodedUrls={decodedUrlsRef.current}
               scrollContainerClassName={`${
-                activeScreen.scrollDirection !== 'none'
-                  ? 'max-h-[84dvh] max-md:max-h-full'
-                  : ''
+                getEffectiveScrollDirection(activeScreen) !== 'none'
+                  ? isDesktopFrame
+                    ? 'max-h-[82dvh] max-md:max-h-full'
+                    : 'max-h-[min(82dvh,780px)] max-md:flex-1 max-md:min-h-0 max-md:max-h-full'
+                  : !isDesktopFrame
+                    ? 'max-md:max-h-full'
+                    : ''
               } ${
                 isDesktopFrame
                   ? showDeviceFrame

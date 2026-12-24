@@ -885,6 +885,20 @@ function SurfaceInteractiveLayer({
   );
 }
 
+export function getEffectiveScrollDirection(
+  screen: Pick<PrototypeScreenDto, 'width' | 'height' | 'scrollDirection'>,
+): PrototypeScreenDto['scrollDirection'] {
+  if (screen.scrollDirection && screen.scrollDirection !== 'none') {
+    return screen.scrollDirection;
+  }
+  if (screen.width > 0 && screen.height > 0) {
+    const isTallMobile = screen.width < 900 && screen.height > screen.width * 2.25;
+    const isTallDesktop = screen.width >= 900 && screen.height > screen.width * 0.85;
+    if (isTallMobile || isTallDesktop) return 'vertical';
+  }
+  return 'none';
+}
+
 export function PrototypeInteractiveStage({
   screen,
   runtime,
@@ -925,17 +939,16 @@ export function PrototypeInteractiveStage({
     [hotspotsByScreen, screen.id],
   );
   const fixedLayers = screen.screenMeta?.fixedLayers ?? [];
-  const isScrollable =
-    screen.scrollDirection === 'vertical' ||
-    screen.scrollDirection === 'horizontal' ||
-    screen.scrollDirection === 'both';
+  const effectiveScroll = getEffectiveScrollDirection(screen);
+  const isScrollable = effectiveScroll !== 'none';
+  const isHorizontalScroll = effectiveScroll === 'horizontal' || effectiveScroll === 'both';
 
   const overflowClasses =
-    screen.scrollDirection === 'vertical'
+    effectiveScroll === 'vertical'
       ? 'overflow-y-auto overflow-x-hidden'
-      : screen.scrollDirection === 'horizontal'
+      : effectiveScroll === 'horizontal'
         ? 'overflow-x-auto overflow-y-hidden'
-        : screen.scrollDirection === 'both'
+        : effectiveScroll === 'both'
           ? 'overflow-auto'
           : 'overflow-hidden';
 
@@ -953,10 +966,10 @@ export function PrototypeInteractiveStage({
 
   return (
     <div
-      className={`relative bg-white ${scrollContainerClassName}`}
+      className={`relative flex flex-col bg-white ${scrollContainerClassName}`}
       style={{ ...viewportAspectStyle, ...stageStyle }}
     >
-      {/* Scrollable Main Screen Viewport */}
+      {/* Scrollable Main Screen Viewport — flex-auto + min-h-0 guarantees scrolling inside max-h containers */}
       <div
         id={mode === 'player' ? 'utest-proto-stage' : undefined}
         ref={resolvedStageRef}
@@ -969,13 +982,15 @@ export function PrototypeInteractiveStage({
             surfaceRect: contentRef.current?.getBoundingClientRect() ?? null,
           });
         }}
-        className={`relative w-full h-full ${overflowClasses}`}
+        className={`relative w-full flex-auto min-h-0 min-w-0 overscroll-contain ${overflowClasses}`}
+        style={isScrollable ? { WebkitOverflowScrolling: 'touch' } : undefined}
       >
         <div
           key={`${screen.id}-${runtime.lastTransition.seq}`}
           ref={contentRef}
-          className={`relative w-full ${transitionCls}`}
+          className={`relative shrink-0 ${isHorizontalScroll ? 'min-w-full' : 'w-full'} ${transitionCls}`}
           style={{
+            ...(isHorizontalScroll ? { width: `${screen.width}px` } : {}),
             aspectRatio: `${screen.width} / ${screen.height}`,
             containerType: 'inline-size',
             ...transDurationStyle,
