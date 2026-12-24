@@ -3,8 +3,33 @@ export type StudyStatus = 'draft' | 'active' | 'paused' | 'closed';
 export type StudyTargetType = 'web' | 'prototype';
 
 export type PrototypeViewportPreset = 'auto' | 'mobile' | 'desktop';
-export type PrototypeScrollDirection = 'none' | 'vertical';
-export type PrototypeActionType = 'navigate' | 'overlay' | 'back' | 'close_overlay';
+export type PrototypeScreenKind = 'screen' | 'variant' | 'layer';
+export type PrototypeScrollDirection = 'none' | 'vertical' | 'horizontal' | 'both';
+export type PrototypeTriggerType =
+  | 'on_click'
+  | 'on_press'
+  | 'on_hover'
+  | 'mouse_enter'
+  | 'mouse_leave'
+  | 'mouse_down'
+  | 'mouse_up'
+  | 'touch_down'
+  | 'touch_up'
+  | 'after_timeout'
+  | 'on_drag'
+  | 'on_key_down';
+export type PrototypeActionType =
+  | 'navigate'
+  | 'overlay'
+  | 'swap_overlay'
+  | 'back'
+  | 'close_overlay'
+  | 'scroll_to'
+  | 'open_url'
+  | 'change_to'
+  | 'set_variable'
+  | 'conditional'
+  | 'multi_action';
 export type PrototypeTransitionType =
   | 'instant'
   | 'dissolve'
@@ -12,7 +37,180 @@ export type PrototypeTransitionType =
   | 'slide_right'
   | 'slide_up'
   | 'slide_down';
-export type PrototypeOverlayPosition = 'center' | 'bottom' | 'top_left';
+export type PrototypeOverlayPosition =
+  | 'center'
+  | 'bottom'
+  | 'top_left'
+  | 'top_center'
+  | 'top_right'
+  | 'bottom_left'
+  | 'bottom_center'
+  | 'bottom_right'
+  | 'manual';
+
+export type PrototypeVariableValue = string | number | boolean;
+
+export type PrototypeVariableOp =
+  | 'ADD'
+  | 'SUBTRACT'
+  | 'MULTIPLY'
+  | 'DIVIDE'
+  | 'EQUALS'
+  | 'NOT_EQUAL'
+  | 'LESS_THAN'
+  | 'LESS_THAN_OR_EQUAL'
+  | 'GREATER_THAN'
+  | 'GREATER_THAN_OR_EQUAL'
+  | 'AND'
+  | 'OR'
+  | 'NOT'
+  | 'NEGATE'
+  | 'STRINGIFY';
+
+export type PrototypeVariableExpr =
+  | { kind: 'literal'; value: PrototypeVariableValue }
+  | { kind: 'alias'; variableId: string }
+  | { kind: 'expr'; op: PrototypeVariableOp; args: PrototypeVariableExpr[] };
+
+export interface PrototypeTriggerConfig {
+  timeoutMs?: number;
+  delayMs?: number;
+  keyCodes?: number[];
+  dragDirection?: 'any' | 'left' | 'right' | 'up' | 'down';
+}
+
+export interface PrototypeActionStep {
+  type:
+    | 'navigate'
+    | 'overlay'
+    | 'swap_overlay'
+    | 'back'
+    | 'close_overlay'
+    | 'scroll_to'
+    | 'open_url'
+    | 'change_to'
+    | 'set_variable'
+    | 'conditional';
+  targetScreenId?: string | null;
+  targetFigmaNodeId?: string | null;
+  targetSectionFigmaNodeId?: string | null;
+  transitionType?: PrototypeTransitionType;
+  transitionDurationMs?: number;
+  overlayPosition?: PrototypeOverlayPosition;
+  overlayRelativeX?: number;
+  overlayRelativeY?: number;
+  overlayCloseOutside?: boolean;
+  overlayBackdropColor?: string | null;
+  preserveScrollPosition?: boolean;
+  resetScrollPosition?: boolean;
+  resetInteractiveComponents?: boolean;
+  scrollToXPct?: number;
+  scrollToYPct?: number;
+  url?: string;
+  instanceNodeId?: string;
+  targetVariantFigmaNodeId?: string | null;
+  targetVariantScreenId?: string | null;
+  variableId?: string;
+  variableValue?: PrototypeVariableExpr | null;
+  conditionalBlocks?: {
+    condition?: PrototypeVariableExpr | null;
+    actions: PrototypeActionStep[];
+  }[];
+}
+
+export interface PrototypeActionPayload {
+  url?: string;
+  scrollToXPct?: number;
+  scrollToYPct?: number;
+  preserveScrollPosition?: boolean;
+  resetScrollPosition?: boolean;
+  resetInteractiveComponents?: boolean;
+  transitionDurationMs?: number;
+  overlayRelativeX?: number;
+  overlayRelativeY?: number;
+  overlayCloseOutside?: boolean;
+  overlayBackdropColor?: string | null;
+  targetSectionFigmaNodeId?: string | null;
+  instanceNodeId?: string;
+  targetVariantFigmaNodeId?: string | null;
+  targetVariantScreenId?: string | null;
+  variableId?: string;
+  variableValue?: PrototypeVariableExpr | null;
+  conditionalBlocks?: {
+    condition?: PrototypeVariableExpr | null;
+    actions: PrototypeActionStep[];
+  }[];
+  actions?: PrototypeActionStep[];
+}
+
+export interface PrototypeInteractiveInstanceMeta {
+  instanceNodeId: string;
+  componentSetId?: string;
+  initialVariantFigmaNodeId: string;
+  initialVariantScreenId?: string | null;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  zIndex?: number;
+}
+
+export interface PrototypeNestedScrollLayerMeta {
+  layerNodeId: string;
+  layerFigmaNodeId: string;
+  layerScreenId?: string | null;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  contentWidth: number;
+  contentHeight: number;
+  scrollDirection: PrototypeScrollDirection;
+  zIndex?: number;
+}
+
+export interface PrototypeFixedLayerMeta {
+  layerNodeId: string;
+  layerFigmaNodeId: string;
+  layerScreenId?: string | null;
+  pin: 'top' | 'bottom' | 'floating';
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  zIndex?: number;
+}
+
+export interface PrototypeVariableBindingMeta {
+  nodeId: string;
+  variableId: string;
+  kind: 'text' | 'visible_text' | 'visible_layer';
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
+  defaultText?: string;
+  initialVisible?: boolean;
+  layerFigmaNodeId?: string;
+  layerScreenId?: string | null;
+  fontSizePx?: number;
+  fontWeight?: number;
+  color?: string;
+  bgColor?: string;
+  textAlign?: 'left' | 'center' | 'right';
+}
+
+export interface PrototypeScreenMeta {
+  sectionFigmaNodeId?: string;
+  viewportHeight?: number;
+  overlayPositionType?: PrototypeOverlayPosition;
+  overlayCloseOutside?: boolean;
+  overlayBackdropColor?: string | null;
+  interactiveInstances?: PrototypeInteractiveInstanceMeta[];
+  nestedScrollLayers?: PrototypeNestedScrollLayerMeta[];
+  fixedLayers?: PrototypeFixedLayerMeta[];
+  variableBindings?: PrototypeVariableBindingMeta[];
+}
 
 export type FigmaDiagnosticSeverity = 'error' | 'warning' | 'info';
 
@@ -34,7 +232,14 @@ export type FigmaDiagnosticCode =
   | 'partial_selection'
   | 'nested_container_skipped'
   | 'hotspot_rejected'
-  | 'relinked_hotspots';
+  | 'relinked_hotspots'
+  | 'cross_page_pulled'
+  | 'interactive_components_imported'
+  | 'variables_approximated'
+  | 'nested_scroll_imported'
+  | 'fixed_layers_imported'
+  | 'section_target_mapped'
+  | 'scale_retried';
 
 export interface FigmaImportDiagnostic {
   code: FigmaDiagnosticCode;
@@ -51,6 +256,7 @@ export interface PrototypeConfig {
   lastSyncedAt: string | null;
   flowStartFigmaNodeIds?: string[];
   lastImportDiagnostics?: FigmaImportDiagnostic[];
+  initialVariables?: Record<string, PrototypeVariableValue>;
 }
 
 export interface PrototypeScreenDto {
@@ -64,6 +270,8 @@ export interface PrototypeScreenDto {
   scrollDirection: PrototypeScrollDirection;
   fixedTopPx: number;
   fixedBottomPx: number;
+  screenKind: PrototypeScreenKind;
+  screenMeta: PrototypeScreenMeta;
   mimeType: string;
   imageUrl: string;
   createdAt: string;
@@ -80,7 +288,11 @@ export interface PrototypeHotspotDto {
   yPct: number;
   wPct: number;
   hPct: number;
+  zIndex: number;
+  triggerType: PrototypeTriggerType;
+  triggerConfig: PrototypeTriggerConfig;
   actionType: PrototypeActionType;
+  actionPayload: PrototypeActionPayload;
   targetScreenId: string | null;
   targetFigmaNodeId?: string;
   transitionType: PrototypeTransitionType;
@@ -93,6 +305,11 @@ export interface FigmaPlanFrame {
   width: number;
   height: number;
   scrollDirection: PrototypeScrollDirection;
+  screenKind?: PrototypeScreenKind;
+  screenMeta?: PrototypeScreenMeta;
+  pageId?: string;
+  pageName?: string;
+  inActiveFlow?: boolean;
 }
 
 export interface FigmaPlanHotspot {
@@ -103,7 +320,11 @@ export interface FigmaPlanHotspot {
   yPct: number;
   wPct: number;
   hPct: number;
+  zIndex?: number;
+  triggerType?: PrototypeTriggerType;
+  triggerConfig?: PrototypeTriggerConfig;
   actionType: PrototypeActionType;
+  actionPayload?: PrototypeActionPayload;
   targetFigmaNodeId: string | null;
   transitionType: PrototypeTransitionType;
   overlayPosition: PrototypeOverlayPosition;
@@ -125,6 +346,7 @@ export interface FigmaImportPlan {
   fileKey: string;
   fileName: string | null;
   defaultPageId: string;
+  preferredStartNodeId?: string | null;
   pages: FigmaPlanPage[];
   initialPageFrames: FigmaPlanFrame[];
   flowStartFigmaNodeIds?: string[];

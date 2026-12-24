@@ -2,12 +2,18 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   analyzePrototypeFlow,
+  applyVariableAction,
   clipHotspotBounds,
   detectStartSuccessConflict,
+  evaluateConditionalBlocks,
+  evaluateVariableExpr,
   extractScreenId,
   findShortestScreenPath,
+  inferInitialVariablesFromActions,
   isAllowedFigmaImageUrl,
   mapFigmaOverlayPosition,
+  matchesFigmaKeyCodes,
+  normalizeFigmaExpression,
   normalizeHotspotBounds,
   parseFigmaUrl,
   sanitizeFigmaNodeId,
@@ -132,12 +138,92 @@ describe('Figma prototype shared helpers', () => {
     assert.equal(sanitizeFigmaNodeId('12:34'), '12:34');
   });
 
-  it('maps Figma overlay positions accurately', () => {
+  it('maps all Figma overlay positions including manual and corners accurately', () => {
     assert.equal(mapFigmaOverlayPosition('BOTTOM_CENTER'), 'bottom');
-    assert.equal(mapFigmaOverlayPosition('BOTTOM_LEFT'), 'bottom');
+    assert.equal(mapFigmaOverlayPosition('BOTTOM_LEFT'), 'bottom_left');
+    assert.equal(mapFigmaOverlayPosition('BOTTOM_RIGHT'), 'bottom_right');
     assert.equal(mapFigmaOverlayPosition('TOP_LEFT'), 'top_left');
+    assert.equal(mapFigmaOverlayPosition('TOP_CENTER'), 'top_center');
+    assert.equal(mapFigmaOverlayPosition('TOP_RIGHT'), 'top_right');
+    assert.equal(mapFigmaOverlayPosition('MANUAL'), 'manual');
     assert.equal(mapFigmaOverlayPosition('CENTER'), 'center');
     assert.equal(mapFigmaOverlayPosition(undefined), 'center');
+  });
+
+  it('parses Figma prototype URLs with starting-point-node-id and page-id', () => {
+    assert.deepEqual(
+      parseFigmaUrl(
+        'https://www.figma.com/proto/ProtoKey77/App?page-id=0%3A1&node-id=10-20&starting-point-node-id=10%3A20',
+      ),
+      {
+        fileKey: 'ProtoKey77',
+        nodeId: '10:20',
+        startingPointNodeId: '10:20',
+        pageId: '0:1',
+      },
+    );
+  });
+
+  it('clips hotspots against ancestor clipsContent containers', () => {
+    const frame = { x: 0, y: 0, width: 390, height: 844 };
+    const clipContainer = { x: 20, y: 100, width: 100, height: 100 };
+    // Button lies inside frame but completely outside its clipping parent
+    assert.equal(
+      clipHotspotBounds({ x: 150, y: 110, width: 80, height: 40 }, frame, [clipContainer]),
+      null,
+    );
+    // Partially overlapping button gets clipped cleanly to the visible portion
+    const partial = clipHotspotBounds({ x: 80, y: 110, width: 80, height: 40 }, frame, [
+      clipContainer,
+    ]);
+    assert.ok(partial);
+    assert.ok(partial.xPct >= 20 && partial.xPct + partial.wPct <= 31);
+  });
+
+  it('evaluates Figma variable expressions, SET_VARIABLE, CONDITIONAL, and key codes', () => {
+    const emailExpr = normalizeFigmaExpression({
+      type: 'STRING',
+      value: 'budi@mail.com',
+    });
+    assert.deepEqual(emailExpr, { kind: 'literal', value: 'budi@mail.com' });
+
+    let vars = applyVariableAction(
+      { variableId: 'var:email', variableValue: emailExpr },
+      { 'var:email': '' },
+    );
+    assert.equal(vars['var:email'], 'budi@mail.com');
+
+    const condExpr = normalizeFigmaExpression({
+      type: 'EXPRESSION',
+      value: {
+        expressionFunction: 'EQUALS',
+        expressionArguments: [
+          { type: 'VARIABLE_ALIAS', value: { type: 'VARIABLE_ALIAS', id: 'var:email' } },
+          { type: 'STRING', value: 'budi@mail.com' },
+        ],
+      },
+    });
+    assert.equal(evaluateVariableExpr(condExpr, vars), true);
+
+    const matched = evaluateConditionalBlocks(
+      [
+        { condition: condExpr, actions: [{ type: 'navigate', targetFigmaNodeId: 'home' }] },
+        { condition: null, actions: [{ type: 'overlay', targetFigmaNodeId: 'err' }] },
+      ],
+      vars,
+    );
+    assert.equal(matched[0]?.targetFigmaNodeId, 'home');
+
+    const inferred = inferInitialVariablesFromActions([
+      { type: 'set_variable', variableId: 'var:count', variableValue: { kind: 'literal', value: 1 } },
+      { type: 'set_variable', variableId: 'var:flag', variableValue: { kind: 'literal', value: true } },
+    ]);
+    assert.equal(inferred['var:count'], 0);
+    assert.equal(inferred['var:flag'], false);
+
+    assert.equal(matchesFigmaKeyCodes({ key: 'Enter', keyCode: 13 }, [13]), true);
+    assert.equal(matchesFigmaKeyCodes({ key: 'a' }, [65]), true);
+    assert.equal(matchesFigmaKeyCodes({ key: 'b' }, [65]), false);
   });
 
   it('handles overlays, self-loops, hotspot_click goals, and multiple flow starts in flow health', () => {

@@ -8,6 +8,8 @@ import type {
 export interface ParsedFigmaUrl {
   fileKey: string;
   nodeId: string | null;
+  startingPointNodeId?: string | null;
+  pageId?: string | null;
   isBranch?: boolean;
 }
 
@@ -42,11 +44,23 @@ export function parseFigmaUrl(rawUrl: string): ParsedFigmaUrl | null {
     const fileKey = branchMatch?.[1] ?? match?.[1];
     if (!fileKey) return null;
 
-    const rawNode = parsed.searchParams.get('node-id');
-    const nodeId = rawNode ? rawNode.replace(/-/g, ':') : null;
+    const normalizeParamId = (raw: string | null): string | null => {
+      if (!raw) return null;
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      return trimmed.replace(/-/g, ':');
+    };
+
+    const nodeId = normalizeParamId(parsed.searchParams.get('node-id'));
+    const startingPointNodeId = normalizeParamId(
+      parsed.searchParams.get('starting-point-node-id'),
+    );
+    const pageId = normalizeParamId(parsed.searchParams.get('page-id'));
     return {
       fileKey,
       nodeId,
+      ...(startingPointNodeId ? { startingPointNodeId } : {}),
+      ...(pageId ? { pageId } : {}),
       ...(branchMatch ? { isBranch: true } : {}),
     };
   } catch {
@@ -76,13 +90,26 @@ export function sanitizeFigmaNodeId(rawId: string, maxLen = 120): string {
 
 export function mapFigmaOverlayPosition(positionType?: string | null): PrototypeOverlayPosition {
   const upper = (positionType || '').toUpperCase();
-  if (upper === 'BOTTOM_LEFT' || upper === 'BOTTOM_CENTER' || upper === 'BOTTOM_RIGHT') {
-    return 'bottom';
-  }
-  if (upper === 'TOP_LEFT' || upper === 'TOP_CENTER' || upper === 'TOP_RIGHT') {
-    return 'top_left';
-  }
+  if (upper === 'BOTTOM_CENTER') return 'bottom';
+  if (upper === 'BOTTOM_LEFT') return 'bottom_left';
+  if (upper === 'BOTTOM_RIGHT') return 'bottom_right';
+  if (upper === 'TOP_LEFT') return 'top_left';
+  if (upper === 'TOP_CENTER') return 'top_center';
+  if (upper === 'TOP_RIGHT') return 'top_right';
+  if (upper === 'MANUAL') return 'manual';
   return 'center';
+}
+
+export function figmaRgbaToCss(
+  color?: { r?: number; g?: number; b?: number; a?: number } | null,
+  opacityMultiplier = 1,
+): string | null {
+  if (!color || typeof color !== 'object') return null;
+  const r = Math.max(0, Math.min(255, Math.round((color.r ?? 0) * 255)));
+  const g = Math.max(0, Math.min(255, Math.round((color.g ?? 0) * 255)));
+  const b = Math.max(0, Math.min(255, Math.round((color.b ?? 0) * 255)));
+  const a = Math.max(0, Math.min(1, (color.a ?? 1) * opacityMultiplier));
+  return `rgba(${r}, ${g}, ${b}, ${Math.round(a * 1000) / 1000})`;
 }
 
 /**
@@ -137,14 +164,24 @@ function finalizeMinBox(rawX: number, rawY: number, rawW: number, rawH: number):
 export function clipHotspotBounds(
   box: RectBounds,
   frameBox: RectBounds,
+  ancestorClips?: RectBounds[],
 ): NormalizedHotspotBounds | null {
   const fw = Math.max(1, frameBox.width);
   const fh = Math.max(1, frameBox.height);
 
-  const left = Math.max(frameBox.x, box.x);
-  const top = Math.max(frameBox.y, box.y);
-  const right = Math.min(frameBox.x + fw, box.x + box.width);
-  const bottom = Math.min(frameBox.y + fh, box.y + box.height);
+  let left = Math.max(frameBox.x, box.x);
+  let top = Math.max(frameBox.y, box.y);
+  let right = Math.min(frameBox.x + fw, box.x + box.width);
+  let bottom = Math.min(frameBox.y + fh, box.y + box.height);
+
+  if (Array.isArray(ancestorClips)) {
+    for (const clip of ancestorClips) {
+      left = Math.max(left, clip.x);
+      top = Math.max(top, clip.y);
+      right = Math.min(right, clip.x + Math.max(0, clip.width));
+      bottom = Math.min(bottom, clip.y + Math.max(0, clip.height));
+    }
+  }
 
   if (right <= left || bottom <= top) {
     return null;
@@ -270,12 +307,19 @@ export interface PrototypeFlowOptions {
  * screen / task start / Figma flow starting point), and self-loop hotspots.
  */
 export function analyzePrototypeFlow(
-  screens: { id: string }[],
-  hotspots: { id?: string; screenId: string; actionType: string; targetScreenId: string | null }[],
+  screens: { id: string; screenKind?: string }[],
+  hotspots: {
+    id?: string;
+    screenId: string;
+    actionType: string;
+    targetScreenId: string | null;
+    actionPayload?: { actions?: { type?: string; targetScreenId?: string | null }[] } | null;
+  }[],
   missions: { startUrl: string; successType: string; successValue: string }[],
   options?: PrototypeFlowOptions,
 ): PrototypeFlowHealth {
-  if (screens.length <= 1) {
+  const primaryScreens = screens.filter((s) => !s.screenKind || s.screenKind === 'screen');
+  if (primaryScreens.length <= 1) {
     return {
       deadEndScreenIds: [],
       orphanScreenIds: [],
@@ -285,7 +329,7 @@ export function analyzePrototypeFlow(
     };
   }
 
-  const validScreenIds = new Set(screens.map((s) => s.id));
+  const validScreenIds = new Set(primaryScreens.map((s) => s.id));
   const hotspotTargetById = new Map<string, string | null>();
   for (const h of hotspots) {
     if (h.id) hotspotTargetById.set(h.id, h.targetScreenId);
@@ -303,7 +347,7 @@ export function analyzePrototypeFlow(
     }
   }
 
-  const startScreenIds = new Set<string>([screens[0].id]);
+  const startScreenIds = new Set<string>([primaryScreens[0].id]);
   for (const m of missions) {
     if (m.startUrl && validScreenIds.has(m.startUrl)) startScreenIds.add(m.startUrl);
   }
@@ -316,10 +360,23 @@ export function analyzePrototypeFlow(
   const overlayScreenIds = new Set<string>();
   const selfLoopHotspotIds: string[] = [];
 
+  const isNavLike = (actionType: string) =>
+    actionType === 'navigate' || actionType === 'overlay' || actionType === 'swap_overlay';
+
+  const isLocalInteractiveAction = (actionType: string) =>
+    actionType === 'back' ||
+    actionType === 'close_overlay' ||
+    actionType === 'scroll_to' ||
+    actionType === 'open_url' ||
+    actionType === 'change_to' ||
+    actionType === 'set_variable' ||
+    actionType === 'conditional' ||
+    actionType === 'multi_action';
+
   for (const h of hotspots) {
     if (!validScreenIds.has(h.screenId)) continue;
     const isSelfLoop =
-      (h.actionType === 'navigate' || h.actionType === 'overlay') &&
+      isNavLike(h.actionType) &&
       Boolean(h.targetScreenId) &&
       h.targetScreenId === h.screenId;
     if (isSelfLoop) {
@@ -328,26 +385,39 @@ export function analyzePrototypeFlow(
     }
 
     const hasValidTarget = Boolean(h.targetScreenId && validScreenIds.has(h.targetScreenId));
-    if (h.actionType === 'back' || h.actionType === 'close_overlay' || hasValidTarget) {
+    if (isLocalInteractiveAction(h.actionType) || hasValidTarget) {
       outgoing.add(h.screenId);
     }
     if (hasValidTarget && h.targetScreenId && h.targetScreenId !== h.screenId) {
       incoming.add(h.targetScreenId);
-      if (h.actionType === 'overlay') {
+      if (h.actionType === 'overlay' || h.actionType === 'swap_overlay') {
         overlayScreenIds.add(h.targetScreenId);
+      }
+    }
+    // Also inspect multi-action chain targets
+    const chain = h.actionPayload?.actions;
+    if (Array.isArray(chain)) {
+      for (const step of chain) {
+        if (step?.targetScreenId && validScreenIds.has(step.targetScreenId) && step.targetScreenId !== h.screenId) {
+          incoming.add(step.targetScreenId);
+          outgoing.add(h.screenId);
+          if (step.type === 'overlay' || step.type === 'swap_overlay') {
+            overlayScreenIds.add(step.targetScreenId);
+          }
+        }
       }
     }
   }
 
-  const overlayWithoutCloseScreenIds = screens
+  const overlayWithoutCloseScreenIds = primaryScreens
     .filter((s) => overlayScreenIds.has(s.id) && !outgoing.has(s.id) && !goalScreenIds.has(s.id))
     .map((s) => s.id);
 
-  const deadEndScreenIds = screens
+  const deadEndScreenIds = primaryScreens
     .filter((s) => !outgoing.has(s.id) && !goalScreenIds.has(s.id) && !overlayScreenIds.has(s.id))
     .map((s) => s.id);
 
-  const orphanScreenIds = screens
+  const orphanScreenIds = primaryScreens
     .filter((s) => !incoming.has(s.id) && !startScreenIds.has(s.id))
     .map((s) => s.id);
 
@@ -362,15 +432,22 @@ export function analyzePrototypeFlow(
 
 /**
  * Finds the shortest directed screen path from startScreenId to targetScreenId
- * via navigate/overlay hotspots. Returns null if unreachable or either screen is missing.
+ * via navigate/overlay/swap_overlay hotspots. Returns null if unreachable or either screen is missing.
  */
 export function findShortestScreenPath(
-  screens: { id: string }[],
-  hotspots: { screenId: string; actionType: string; targetScreenId: string | null }[],
+  screens: { id: string; screenKind?: string }[],
+  hotspots: {
+    screenId: string;
+    actionType: string;
+    targetScreenId: string | null;
+    actionPayload?: { actions?: { type?: string; targetScreenId?: string | null }[] } | null;
+  }[],
   startScreenId: string,
   targetScreenId: string,
 ): string[] | null {
-  const validScreenIds = new Set(screens.map((s) => s.id));
+  const validScreenIds = new Set(
+    screens.filter((s) => !s.screenKind || s.screenKind === 'screen').map((s) => s.id),
+  );
   if (!validScreenIds.has(startScreenId) || !validScreenIds.has(targetScreenId)) {
     return null;
   }
@@ -379,17 +456,27 @@ export function findShortestScreenPath(
   }
 
   const adj = new Map<string, string[]>();
+  const addEdge = (from: string, to: string | null | undefined) => {
+    if (!to || to === from || !validScreenIds.has(from) || !validScreenIds.has(to)) return;
+    const list = adj.get(from);
+    if (list) list.push(to);
+    else adj.set(from, [to]);
+  };
+
   for (const h of hotspots) {
     if (
-      (h.actionType === 'navigate' || h.actionType === 'overlay') &&
-      h.targetScreenId &&
-      validScreenIds.has(h.screenId) &&
-      validScreenIds.has(h.targetScreenId) &&
-      h.targetScreenId !== h.screenId
+      h.actionType === 'navigate' ||
+      h.actionType === 'overlay' ||
+      h.actionType === 'swap_overlay'
     ) {
-      const list = adj.get(h.screenId);
-      if (list) list.push(h.targetScreenId);
-      else adj.set(h.screenId, [h.targetScreenId]);
+      addEdge(h.screenId, h.targetScreenId);
+    }
+    if (Array.isArray(h.actionPayload?.actions)) {
+      for (const step of h.actionPayload.actions) {
+        if (step?.type === 'navigate' || step?.type === 'overlay' || step?.type === 'swap_overlay') {
+          addEdge(h.screenId, step.targetScreenId);
+        }
+      }
     }
   }
 

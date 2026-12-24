@@ -12,8 +12,35 @@ export const nielsenSeveritySchema = z.union([
 ]);
 export const studyIssueStatusSchema = z.enum(['open', 'resolved', 'wont_fix']);
 export const prototypeViewportPresetSchema = z.enum(['auto', 'mobile', 'desktop']);
-export const prototypeScrollDirectionSchema = z.enum(['none', 'vertical']);
-export const prototypeActionTypeSchema = z.enum(['navigate', 'overlay', 'back', 'close_overlay']);
+export const prototypeScreenKindSchema = z.enum(['screen', 'variant', 'layer']);
+export const prototypeScrollDirectionSchema = z.enum(['none', 'vertical', 'horizontal', 'both']);
+export const prototypeTriggerTypeSchema = z.enum([
+  'on_click',
+  'on_press',
+  'on_hover',
+  'mouse_enter',
+  'mouse_leave',
+  'mouse_down',
+  'mouse_up',
+  'touch_down',
+  'touch_up',
+  'after_timeout',
+  'on_drag',
+  'on_key_down',
+]);
+export const prototypeActionTypeSchema = z.enum([
+  'navigate',
+  'overlay',
+  'swap_overlay',
+  'back',
+  'close_overlay',
+  'scroll_to',
+  'open_url',
+  'change_to',
+  'set_variable',
+  'conditional',
+  'multi_action',
+]);
 export const prototypeTransitionTypeSchema = z.enum([
   'instant',
   'dissolve',
@@ -22,7 +49,29 @@ export const prototypeTransitionTypeSchema = z.enum([
   'slide_up',
   'slide_down',
 ]);
-export const prototypeOverlayPositionSchema = z.enum(['center', 'bottom', 'top_left']);
+export const prototypeOverlayPositionSchema = z.enum([
+  'center',
+  'bottom',
+  'top_left',
+  'top_center',
+  'top_right',
+  'bottom_left',
+  'bottom_center',
+  'bottom_right',
+  'manual',
+]);
+
+export const prototypeTriggerConfigSchema = z
+  .object({
+    timeoutMs: z.number().min(0).max(120_000).optional(),
+    delayMs: z.number().min(0).max(30_000).optional(),
+    keyCodes: z.array(z.number().int().min(0).max(512)).max(16).optional(),
+    dragDirection: z.enum(['any', 'left', 'right', 'up', 'down']).optional(),
+  })
+  .passthrough();
+
+export const prototypeActionPayloadSchema = z.record(z.string(), z.unknown());
+export const prototypeScreenMetaSchema = z.record(z.string(), z.unknown());
 
 export const missionSuccessTypeSchema = z.enum([
   'url_exact',
@@ -387,6 +436,13 @@ export const figmaDiagnosticCodeSchema = z.enum([
   'nested_container_skipped',
   'hotspot_rejected',
   'relinked_hotspots',
+  'cross_page_pulled',
+  'interactive_components_imported',
+  'variables_approximated',
+  'nested_scroll_imported',
+  'fixed_layers_imported',
+  'section_target_mapped',
+  'scale_retried',
 ]);
 
 export const figmaImportDiagnosticSchema = z.object({
@@ -404,6 +460,9 @@ export const prototypeConfigSchema = z.object({
   lastSyncedAt: z.string().nullable().optional(),
   flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
   lastImportDiagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
+  initialVariables: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .optional(),
 });
 
 export const updateScreenSchema = z.object({
@@ -425,7 +484,11 @@ export const createHotspotSchema = z.object({
   yPct: z.number().min(0).max(100),
   wPct: z.number().min(0.5).max(100),
   hPct: z.number().min(0.5).max(100),
+  zIndex: z.number().int().min(0).max(100_000).optional().default(0),
+  triggerType: prototypeTriggerTypeSchema.optional().default('on_click'),
+  triggerConfig: prototypeTriggerConfigSchema.optional().default({}),
   actionType: prototypeActionTypeSchema.optional().default('navigate'),
+  actionPayload: prototypeActionPayloadSchema.optional().default({}),
   targetScreenId: z.string().uuid().nullable().optional().default(null),
   transitionType: prototypeTransitionTypeSchema.optional().default('instant'),
   overlayPosition: prototypeOverlayPositionSchema.optional().default('center'),
@@ -445,6 +508,10 @@ export const figmaImportInitSchema = z.object({
   syncMode: prototypeSyncModeSchema.optional().default('replace'),
   figmaFileKey: z.string().min(1).max(120),
   figmaFileName: z.string().max(200).nullable().optional().default(null),
+  flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
+  initialVariables: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .optional(),
 });
 
 export const figmaRenderUrlsSchema = z.object({
@@ -466,16 +533,21 @@ export const figmaHotspotsChunkSchema = z.object({
   fileKey: z.string().regex(/^[A-Za-z0-9]+$/).max(120),
   accessToken: z.string().min(8).max(255),
   pageId: z.string().min(1).max(120).optional(),
+  allPageIds: z.array(z.string().min(1).max(120)).max(80).optional(),
   nodeIds: z.array(z.string().min(1).max(120)).min(1).max(250),
 });
 
 export const figmaImportBatchFrameSchema = z.object({
   figmaNodeId: z.string().min(1).max(120),
   name: z.string().min(1).max(200),
-  orderIndex: z.number().int().min(1).max(2000),
+  orderIndex: z.number().int().min(1).max(5000),
   width: z.number().int().min(1).max(4096),
   height: z.number().int().min(1).max(16000),
   scrollDirection: prototypeScrollDirectionSchema.optional().default('none'),
+  fixedTopPx: z.number().int().min(0).max(500).optional().default(0),
+  fixedBottomPx: z.number().int().min(0).max(500).optional().default(0),
+  screenKind: prototypeScreenKindSchema.optional().default('screen'),
+  screenMeta: prototypeScreenMetaSchema.optional().default({}),
   imageUrl: z.string().url().max(4000),
 });
 
@@ -490,18 +562,23 @@ export const prototypeSyncInitSchema = z.object({
   figmaFileKey: z.string().max(120).nullable().optional().default(null),
   figmaFileName: z.string().max(200).nullable().optional().default(null),
   flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
+  initialVariables: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .optional(),
 });
 
 export const prototypeSyncScreenSchema = z.object({
   syncMode: prototypeSyncModeSchema.optional().default('replace'),
   figmaNodeId: z.string().min(1).max(120),
   name: z.string().min(1).max(200),
-  orderIndex: z.number().int().min(1).max(2000),
+  orderIndex: z.number().int().min(1).max(5000),
   width: z.number().int().min(1).max(4096),
   height: z.number().int().min(1).max(16000),
   scrollDirection: prototypeScrollDirectionSchema.optional().default('none'),
   fixedTopPx: z.number().int().min(0).max(500).optional().default(0),
   fixedBottomPx: z.number().int().min(0).max(500).optional().default(0),
+  screenKind: prototypeScreenKindSchema.optional().default('screen'),
+  screenMeta: prototypeScreenMetaSchema.optional().default({}),
   mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).default('image/jpeg'),
   imageBase64: z.string().min(1),
 });
@@ -514,7 +591,11 @@ export const prototypeSyncHotspotItemSchema = z.object({
   yPct: z.number().min(0).max(100),
   wPct: z.number().min(0.5).max(100),
   hPct: z.number().min(0.5).max(100),
+  zIndex: z.number().int().min(0).max(100_000).optional().default(0),
+  triggerType: prototypeTriggerTypeSchema.optional().default('on_click'),
+  triggerConfig: prototypeTriggerConfigSchema.optional().default({}),
   actionType: prototypeActionTypeSchema.optional().default('navigate'),
+  actionPayload: prototypeActionPayloadSchema.optional().default({}),
   targetFigmaNodeId: z.string().max(120).nullable().optional().default(null),
   transitionType: prototypeTransitionTypeSchema.optional().default('instant'),
   overlayPosition: prototypeOverlayPositionSchema.optional().default('center'),
@@ -526,6 +607,9 @@ export const prototypeSyncHotspotsSchema = z.object({
   hotspots: z.array(prototypeSyncHotspotItemSchema).max(1000),
   finish: z.boolean().optional().default(true),
   flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
+  initialVariables: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .optional(),
   diagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
 });
 
@@ -535,6 +619,9 @@ export const prototypeSyncHotspotsEnvelopeSchema = z.object({
   hotspots: z.array(z.unknown()).max(1000),
   finish: z.boolean().optional().default(true),
   flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
+  initialVariables: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .optional(),
   diagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
 });
 
@@ -546,6 +633,9 @@ export const figmaImportFinalizeSchema = z.object({
   hotspots: z.array(prototypeSyncHotspotItemSchema).max(1000),
   finish: z.boolean().optional().default(true),
   flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
+  initialVariables: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .optional(),
   diagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
 });
 
@@ -557,6 +647,9 @@ export const figmaImportFinalizeEnvelopeSchema = z.object({
   hotspots: z.array(z.unknown()).max(1000),
   finish: z.boolean().optional().default(true),
   flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
+  initialVariables: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    .optional(),
   diagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
 });
 
