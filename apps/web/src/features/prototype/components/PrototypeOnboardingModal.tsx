@@ -46,46 +46,40 @@ const GUIDE_STEPS: GuideStep[] = [
     targetLabel: 'Ke Step 1',
     icon: Layers,
     summary:
-      'Pastikan struktur halaman dan interaksi di Figma mengikuti aturan ini supaya semua screen & hotspot masuk tanpa error.',
+      'UTest mendukung penuh komponen interaktif, variabel, lintas halaman, dan semua trigger Figma agar prototype berjalan seperti aslinya.',
     content: (
       <div className="space-y-3 text-xs text-ios-ink">
         <ul className="space-y-2">
           <li className="flex items-start gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
             <span>
-              <strong>Satu halaman aktif:</strong> letakkan semua frame & overlay yang saling terhubung pada 1 Page yang sama (langsung di page atau di dalam 1 level <code className="font-mono px-1 rounded bg-ios-fill">SECTION</code>).
+              <strong>Komponen Interaktif &amp; Variabel:</strong> aksi <code className="font-mono px-1 rounded bg-ios-fill">Change to</code> (ganti varian input/dropdown/toggle), <code className="font-mono px-1 rounded bg-ios-fill">Set Variable</code>, dan <code className="font-mono px-1 rounded bg-ios-fill">Conditional</code> diimpor otomatis termasuk master component di halaman lain.
             </span>
           </li>
           <li className="flex items-start gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
             <span>
-              <strong>Trigger wajib <code className="font-mono px-1 rounded bg-ios-fill">On click</code>:</strong> interaksi <code className="font-mono px-1 rounded bg-ios-fill">On hover</code>, <code className="font-mono px-1 rounded bg-ios-fill">Mouse down</code>, dan <code className="font-mono px-1 rounded bg-ios-fill">After timeout</code> tidak dijadikan hotspot utama.
+              <strong>Semua Trigger &amp; Aksi:</strong> mendukung <code className="font-mono px-1 rounded bg-ios-fill">On click</code>, <code className="font-mono px-1 rounded bg-ios-fill">While hovering</code>, <code className="font-mono px-1 rounded bg-ios-fill">While pressing</code>, <code className="font-mono px-1 rounded bg-ios-fill">On drag</code>, <code className="font-mono px-1 rounded bg-ios-fill">After delay</code>, <code className="font-mono px-1 rounded bg-ios-fill">Key</code>, <code className="font-mono px-1 rounded bg-ios-fill">Scroll to</code>, <code className="font-mono px-1 rounded bg-ios-fill">Swap overlay</code>, dan <code className="font-mono px-1 rounded bg-ios-fill">Open link</code>.
             </span>
           </li>
           <li className="flex items-start gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
             <span>
-              <strong>Pasang di tombol/elemen dalam:</strong> jangan pasang klik navigasi langsung di root frame utama.
+              <strong>Lintas Page &amp; Section:</strong> target overlay atau screen yang berada di halaman berbeda maupun di dalam <code className="font-mono px-1 rounded bg-ios-fill">SECTION</code> ikut ditarik otomatis.
             </span>
           </li>
           <li className="flex items-start gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
             <span>
-              <strong>Hindari <code className="font-mono px-1 rounded bg-ios-fill">Conditional</code> untuk pindah screen:</strong> gunakan aksi langsung <code className="font-mono px-1 rounded bg-ios-fill">Navigate to</code>, <code className="font-mono px-1 rounded bg-ios-fill">Open overlay</code>, <code className="font-mono px-1 rounded bg-ios-fill">Back</code>, atau <code className="font-mono px-1 rounded bg-ios-fill">Close overlay</code>.
-            </span>
-          </li>
-          <li className="flex items-start gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
-            <span>
-              <strong>Flow Starting Point:</strong> pasang titik mulai pada layar pertama (mis. Login / Beranda) agar urutan Screen 1 langsung benar.
+              <strong>Flow Starting Point:</strong> pasang titik mulai di Figma atau tempel langsung link <code className="font-mono px-1 rounded bg-ios-fill">figma.com/proto/...</code> agar urutan Screen 1 otomatis tepat.
             </span>
           </li>
         </ul>
 
-        <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex items-start gap-2 text-[11.5px] text-amber-900 dark:text-amber-200">
+        <div className="p-3 rounded-xl bg-ios-fill-secondary border border-ios-sep flex items-start gap-2 text-[11.5px] text-ios-secondary">
           <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
-            Aksi <code className="font-mono">Change to</code> (ganti varian komponen lokal) dan <code className="font-mono">Scroll to</code> otomatis diabaikan agar tidak menimbulkan hotspot palsu.
+            Komponen dari <strong>External Team Library</strong> (file terpisah) tidak terekspos definisinya oleh Figma REST API — jika butuh varian dari library eksternal, gunakan <strong>Plugin Figma UTest</strong>.
           </span>
         </div>
       </div>

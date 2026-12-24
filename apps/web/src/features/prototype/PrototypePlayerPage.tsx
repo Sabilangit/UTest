@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowDown,
-  ArrowUp,
   Check,
   ChevronDown,
   ChevronUp,
@@ -35,6 +33,18 @@ import {
 import { apiFetch } from '../../api/client.js';
 import { EmptyState } from '../../components/EmptyState.js';
 import { PrototypePostTaskModal } from './components/PrototypePostTaskModal.js';
+import {
+  PrototypeInteractiveStage,
+  type HotspotTriggerMeta,
+  type MissClickMeta,
+} from './components/PrototypeInteractiveStage.js';
+import {
+  buildScreenLookups,
+  createInitialRuntimeState,
+  executeHotspotInRuntime,
+  revertTransientState,
+  type PrototypeRuntimeState,
+} from './engine/prototypeRuntime.js';
 import {
   clearParticipantResumeSession,
   saveParticipantResumeSession,
@@ -213,11 +223,14 @@ export function PrototypePlayerPage() {
 
   const [missionIdx, setMissionIdx] = useState(0);
   const [taskStarted, setTaskStarted] = useState(false);
-  const [currentScreenId, setCurrentScreenId] = useState<string | null>(null);
-  const [overlayScreenId, setOverlayScreenId] = useState<string | null>(null);
-  const [overlayPos, setOverlayPos] = useState<'center' | 'bottom' | 'top_left'>('center');
-  const [historyStack, setHistoryStack] = useState<string[]>([]);
-  const [transitionClass, setTransitionClass] = useState('');
+  const [runtime, setRuntime] = useState<PrototypeRuntimeState>(() =>
+    createInitialRuntimeState(null),
+  );
+  const transientSnapshotsRef = useRef<Map<string, Record<string, string>>>(new Map());
+
+  const currentScreenId = runtime.currentScreenId;
+  const overlayScreenId =
+    runtime.overlayStack[runtime.overlayStack.length - 1]?.screenId ?? null;
 
   // Mobile drawer state (desktop uses always-visible Maze split-screen left pane)
   const [mobileSheetExpanded, setMobileSheetExpanded] = useState(false);
@@ -249,10 +262,6 @@ export function PrototypePlayerPage() {
   const [missRipple, setMissRipple] = useState<{ x: number; y: number; key: number } | null>(null);
   const [hotspotFlash, setHotspotFlash] = useState(false);
   const [showDeviceFrame, setShowDeviceFrame] = useState(true);
-  const [screenImgRetry, setScreenImgRetry] = useState(0);
-  const [screenImgFailed, setScreenImgFailed] = useState(false);
-  const [overlayImgRetry, setOverlayImgRetry] = useState(0);
-  const [overlayImgFailed, setOverlayImgFailed] = useState(false);
   const [skipConfirm, setSkipConfirm] = useState(false);
   const [copiedDemoField, setCopiedDemoField] = useState<'email' | 'pass' | null>(null);
 
@@ -282,8 +291,10 @@ export function PrototypePlayerPage() {
   const replayStopRef = useRef<(() => void) | null>(null);
   const replayFlushRef = useRef<((sync?: boolean) => void) | null>(null);
 
-  const screensById = useMemo(
-    () => new Map((config?.screens ?? []).map((s) => [s.id, s])),
+  const lookups = useMemo(() => buildScreenLookups(config?.screens ?? []), [config?.screens]);
+  const { screensById, screensByFigmaId, sectionFirstScreenId } = lookups;
+  const primaryScreens = useMemo(
+    () => (config?.screens ?? []).filter((s) => !s.screenKind || s.screenKind === 'screen'),
     [config?.screens],
   );
   const hotspotsByScreen = useMemo(() => {
@@ -316,14 +327,17 @@ export function PrototypePlayerPage() {
   const initMission = useCallback((idx: number, cfgData: PrototypePlayerConfigResponse) => {
     const m = cfgData.missions[idx];
     if (!m) return;
+    const primaryList = cfgData.screens.filter((s) => !s.screenKind || s.screenKind === 'screen');
     const startId =
-      cfgData.screens.find((s) => s.id === m.startUrl)?.id ?? cfgData.screens[0]?.id ?? null;
+      primaryList.find((s) => s.id === m.startUrl)?.id ?? primaryList[0]?.id ?? cfgData.screens[0]?.id ?? null;
+    const screenMap = new Map(cfgData.screens.map((s) => [s.id, s]));
 
     setMissionIdx(idx);
     setTaskStarted(false);
-    setCurrentScreenId(startId);
-    setOverlayScreenId(null);
-    setHistoryStack([]);
+    setRuntime(
+      createInitialRuntimeState(startId, cfgData.prototypeConfig?.initialVariables, screenMap),
+    );
+    transientSnapshotsRef.current.clear();
     setMobileSheetExpanded(false);
     setPinOpen(false);
     setPinChip('');
@@ -409,6 +423,24 @@ export function PrototypePlayerPage() {
       if (hs.targetScreenId) {
         oneHopIds.push(hs.targetScreenId);
         enqueueUrl(screensById.get(hs.targetScreenId)?.imageUrl);
+      }
+      if (hs.actionPayload?.targetVariantScreenId) {
+        enqueueUrl(screensById.get(hs.actionPayload.targetVariantScreenId)?.imageUrl);
+      }
+      for (const step of hs.actionPayload?.actions ?? []) {
+        if (step.targetScreenId) {
+          oneHopIds.push(step.targetScreenId);
+          enqueueUrl(screensById.get(step.targetScreenId)?.imageUrl);
+        }
+        if (step.targetVariantScreenId) {
+          enqueueUrl(screensById.get(step.targetVariantScreenId)?.imageUrl);
+        }
+      }
+    }
+    // Preload all interactive variant sprites & scroll/fixed layers for instant 0ms swaps
+    for (const s of config.screens) {
+      if (s.screenKind === 'variant' || s.screenKind === 'layer') {
+        enqueueUrl(s.imageUrl);
       }
     }
     for (const nextId of oneHopIds) {
@@ -640,16 +672,6 @@ export function PrototypePlayerPage() {
   }, [taskStarted, activeCfg, postModal, recordHintOpened]);
 
   useEffect(() => {
-    setScreenImgRetry(0);
-    setScreenImgFailed(false);
-  }, [currentScreenId]);
-
-  useEffect(() => {
-    setOverlayImgRetry(0);
-    setOverlayImgFailed(false);
-  }, [overlayScreenId]);
-
-  useEffect(() => {
     resetIdleTimer();
     return () => {
       if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
@@ -866,22 +888,8 @@ export function PrototypePlayerPage() {
     return cps.every((cp) => cp.required === false || reached.has(cp.id));
   };
 
-  const navigateToScreen = (
-    targetScreenId: string,
-    transitionType: PrototypeHotspotDto['transitionType'],
-  ) => {
-    if (!screensById.has(targetScreenId)) return;
-    if (currentScreenId) {
-      setHistoryStack((prev) => [...prev, currentScreenId]);
-    }
-    setOverlayScreenId(null);
-    setCurrentScreenId(targetScreenId);
-
-    if (transitionType === 'dissolve') setTransitionClass('utest-dissolve');
-    else setTransitionClass('');
-
-    // Check Off-Path Screen Guard
-    if (activeCfg?.offPathGuardEnabled && activeCfg.allowedUrlPatterns.length > 0) {
+  const handleScreenEnteredEffects = (targetScreenId: string, isOverlay: boolean) => {
+    if (!isOverlay && activeCfg?.offPathGuardEnabled && activeCfg.allowedUrlPatterns.length > 0) {
       const isAllowed = activeCfg.allowedUrlPatterns.includes(targetScreenId);
       if (!isAllowed) {
         offPathCountRef.current++;
@@ -908,22 +916,24 @@ export function PrototypePlayerPage() {
   };
 
   const logStageClick = (
+    screenId: string,
     clientX: number,
     clientY: number,
+    surfaceRect: DOMRect | null | undefined,
     flags: { isWrongClick: boolean; isRageClick: boolean; isDeadClick: boolean },
     hotspot?: PrototypeHotspotDto,
   ) => {
-    if (!config || !config.enableClickTracking || !currentScreenId) return;
-    const screen = screensById.get(currentScreenId);
-    const rect = stageRef.current?.getBoundingClientRect();
-    if (!rect || !screen) return;
+    if (!config || !config.enableClickTracking || !screenId) return;
+    const screen = screensById.get(screenId);
+    const rect = surfaceRect ?? stageRef.current?.getBoundingClientRect();
+    if (!rect || !screen || rect.width === 0 || rect.height === 0) return;
 
     const xPct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
     const yPct = Math.max(0, Math.min(100, ((clientY - rect.top) / rect.height) * 100));
 
     clickQueueRef.current.push({
       missionId: activeMission?.id ?? null,
-      pageUrl: screenPageUrl(currentScreenId),
+      pageUrl: screenPageUrl(screenId),
       viewportBucket: getViewportBucket(window.innerWidth),
       xPct,
       yPct,
@@ -939,89 +949,113 @@ export function PrototypePlayerPage() {
     });
   };
 
-  const handleHotspotClick = (e: React.MouseEvent, hs: PrototypeHotspotDto) => {
-    e.stopPropagation();
+  const handleTriggerHotspot = (hs: PrototypeHotspotDto, meta: HotspotTriggerMeta) => {
     if (!taskStarted || postModal || successBanner || singlePreviewDone || !activeMission || !activeCfg) {
       return;
     }
 
-    resetIdleTimer();
-    clickCountRef.current++;
+    const trig = hs.triggerType || 'on_click';
+    const isPassiveTrigger =
+      trig === 'after_timeout' ||
+      trig === 'on_hover' ||
+      trig === 'mouse_enter' ||
+      trig === 'mouse_leave';
 
-    // Strict Guard check
-    if (activeCfg.strictGuardEnabled) {
-      const isSuccessTarget =
-        activeMission.successType === 'hotspot_click' && activeMission.successValue === hs.id;
-      const blocked =
-        !isSuccessTarget &&
-        (activeCfg.strictGuardMode === 'block_list'
-          ? activeCfg.blockedSelectors.includes(hs.id)
-          : activeCfg.allowedSelectors.length > 0 && !activeCfg.allowedSelectors.includes(hs.id));
+    if (!isPassiveTrigger) {
+      resetIdleTimer();
+      clickCountRef.current++;
 
-      if (blocked) {
-        wrongClickCountRef.current++;
-        logStageClick(
-          e.clientX,
-          e.clientY,
-          { isWrongClick: true, isRageClick: false, isDeadClick: false },
-          hs,
-        );
-        showToast(activeCfg.strictGuardMessage || 'Ups, bukan tombol ini.');
-        recordHintOpened('auto_strict_guard');
-        return;
+      // Strict Guard check
+      if (activeCfg.strictGuardEnabled) {
+        const isSuccessTarget =
+          activeMission.successType === 'hotspot_click' && activeMission.successValue === hs.id;
+        const blocked =
+          !isSuccessTarget &&
+          (activeCfg.strictGuardMode === 'block_list'
+            ? activeCfg.blockedSelectors.includes(hs.id)
+            : activeCfg.allowedSelectors.length > 0 && !activeCfg.allowedSelectors.includes(hs.id));
+
+        if (blocked) {
+          wrongClickCountRef.current++;
+          logStageClick(
+            meta.sourceScreenId,
+            meta.clientX,
+            meta.clientY,
+            meta.surfaceRect,
+            { isWrongClick: true, isRageClick: false, isDeadClick: false },
+            hs,
+          );
+          showToast(activeCfg.strictGuardMessage || 'Ups, bukan tombol ini.');
+          recordHintOpened('auto_strict_guard');
+          return;
+        }
       }
+
+      logStageClick(
+        meta.sourceScreenId,
+        meta.clientX,
+        meta.clientY,
+        meta.surfaceRect,
+        { isWrongClick: false, isRageClick: false, isDeadClick: false },
+        hs,
+      );
     }
 
-    logStageClick(
-      e.clientX,
-      e.clientY,
-      { isWrongClick: false, isRageClick: false, isDeadClick: false },
-      hs,
-    );
+    // Snapshot variants before transient hover/press so release can revert cleanly
+    if (meta.transientKind) {
+      transientSnapshotsRef.current.set(hs.id, { ...runtime.activeVariants });
+    }
 
-    if (activeMission.successType === 'hotspot_click' && activeMission.successValue === hs.id) {
-      if (hs.actionType === 'navigate' && hs.targetScreenId && screensById.has(hs.targetScreenId)) {
-        setCurrentScreenId(hs.targetScreenId);
-      }
+    const { nextState, effects } = executeHotspotInRuntime(runtime, hs, {
+      screensById,
+      screensByFigmaId,
+      sectionFirstScreenId,
+      sourceScreenId: meta.sourceScreenId,
+      overrideInstanceNodeId: meta.overrideInstanceNodeId,
+      currentScrollTop: stageRef.current?.scrollTop ?? 0,
+      currentScrollLeft: stageRef.current?.scrollLeft ?? 0,
+      transientKind: meta.transientKind,
+    });
+    setRuntime(nextState);
+
+    if (
+      !isPassiveTrigger &&
+      activeMission.successType === 'hotspot_click' &&
+      activeMission.successValue === hs.id
+    ) {
       triggerTaskFinish('success');
       return;
     }
 
-    if (hs.actionType === 'navigate' && hs.targetScreenId) {
-      navigateToScreen(hs.targetScreenId, hs.transitionType);
-    } else if (hs.actionType === 'overlay' && hs.targetScreenId && screensById.has(hs.targetScreenId)) {
-      setOverlayPos(hs.overlayPosition || 'center');
-      setOverlayScreenId(hs.targetScreenId);
-      const checkpointsSatisfied = recordScreenCheckpoint(hs.targetScreenId);
-      if (
-        activeMission.successType === 'screen_reached' &&
-        activeMission.successValue === hs.targetScreenId
-      ) {
-        if (checkpointsSatisfied) triggerTaskFinish('success');
-        else showToast('Selesaikan langkah sebelumnya terlebih dahulu.');
-      }
-    } else if (hs.actionType === 'back') {
-      if (overlayScreenId) {
-        setOverlayScreenId(null);
-      } else if (historyStack.length > 0) {
-        const prevId = historyStack[historyStack.length - 1];
-        setHistoryStack((st) => st.slice(0, -1));
-        setCurrentScreenId(prevId);
-        const checkpointsSatisfied = recordScreenCheckpoint(prevId);
-        if (
-          activeMission.successType === 'screen_reached' &&
-          activeMission.successValue === prevId
-        ) {
-          if (checkpointsSatisfied) triggerTaskFinish('success');
-          else showToast('Selesaikan langkah sebelumnya terlebih dahulu.');
+    for (const eff of effects) {
+      if (eff.type === 'screen_entered') {
+        handleScreenEnteredEffects(eff.screenId, eff.isOverlay);
+        if (!eff.isOverlay && !eff.preserveScroll && stageRef.current) {
+          stageRef.current.scrollTo({ top: 0, left: 0 });
         }
+      } else if (eff.type === 'scroll_to' && stageRef.current) {
+        const el = stageRef.current;
+        el.scrollTo({
+          left: (eff.xPct / 100) * el.scrollWidth,
+          top: (eff.yPct / 100) * el.scrollHeight,
+          behavior: 'smooth',
+        });
+      } else if (eff.type === 'restore_scroll' && stageRef.current) {
+        stageRef.current.scrollTo({ top: eff.scrollTop, left: eff.scrollLeft });
+      } else if (eff.type === 'open_url') {
+        window.open(eff.url, '_blank', 'noopener,noreferrer');
+        pulseProtoActivity('Tautan dibuka di tab baru', 'info');
       }
-    } else if (hs.actionType === 'close_overlay') {
-      setOverlayScreenId(null);
     }
   };
 
-  const handleStageMissClick = (e: React.MouseEvent) => {
+  const handleRevertTransient = (hotspotId: string) => {
+    const snap = transientSnapshotsRef.current.get(hotspotId) ?? null;
+    transientSnapshotsRef.current.delete(hotspotId);
+    setRuntime((prev) => revertTransientState(prev, hotspotId, snap));
+  };
+
+  const handleStageMissClick = (meta: MissClickMeta) => {
     if (!taskStarted || postModal || successBanner || singlePreviewDone || !activeMission || !activeCfg) {
       return;
     }
@@ -1031,10 +1065,10 @@ export function PrototypePlayerPage() {
 
     const now = Date.now();
     recentMissClicksRef.current = recentMissClicksRef.current.filter((c) => now - c.ts <= 1000);
-    recentMissClicksRef.current.push({ x: e.clientX, y: e.clientY, ts: now });
+    recentMissClicksRef.current.push({ x: meta.clientX, y: meta.clientY, ts: now });
 
     const closeClicks = recentMissClicksRef.current.filter(
-      (c) => Math.hypot(c.x - e.clientX, c.y - e.clientY) <= 40,
+      (c) => Math.hypot(c.x - meta.clientX, c.y - meta.clientY) <= 40,
     );
     const isRage = closeClicks.length >= 3;
     if (isRage) {
@@ -1042,11 +1076,11 @@ export function PrototypePlayerPage() {
       recentMissClicksRef.current = [];
     }
 
-    const rect = stageRef.current?.getBoundingClientRect();
-    if (rect) {
+    const rect = meta.surfaceRect ?? stageRef.current?.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0 && meta.screenId === currentScreenId) {
       setMissRipple({
-        x: ((e.clientX - rect.left) / rect.width) * 100,
-        y: ((e.clientY - rect.top) / rect.height) * 100,
+        x: ((meta.clientX - rect.left) / rect.width) * 100,
+        y: ((meta.clientY - rect.top) / rect.height) * 100,
         key: now,
       });
       window.setTimeout(() => setMissRipple((prev) => (prev?.key === now ? null : prev)), 450);
@@ -1062,7 +1096,7 @@ export function PrototypePlayerPage() {
       hotspotFlashTimerRef.current = null;
     }, 650);
 
-    logStageClick(e.clientX, e.clientY, {
+    logStageClick(meta.screenId, meta.clientX, meta.clientY, meta.surfaceRect, {
       isWrongClick: false,
       isRageClick: isRage,
       isDeadClick: true,
@@ -1080,7 +1114,8 @@ export function PrototypePlayerPage() {
   };
 
   const startScreenId =
-    (activeMission && config?.screens.find((s) => s.id === activeMission.startUrl)?.id) ??
+    (activeMission && primaryScreens.find((s) => s.id === activeMission.startUrl)?.id) ??
+    primaryScreens[0]?.id ??
     config?.screens[0]?.id ??
     null;
 
@@ -1115,7 +1150,7 @@ export function PrototypePlayerPage() {
       if (e.key === 'Escape') {
         if (overlayScreenId) {
           e.preventDefault();
-          setOverlayScreenId(null);
+          setRuntime((prev) => ({ ...prev, overlayStack: prev.overlayStack.slice(0, -1) }));
         } else if (pinOpen) {
           e.preventDefault();
           setPinOpen(false);
@@ -1131,9 +1166,13 @@ export function PrototypePlayerPage() {
       const key = e.key.toLowerCase();
       if (key === 'r' && startScreenId) {
         e.preventDefault();
-        setCurrentScreenId(startScreenId);
-        setOverlayScreenId(null);
-        setHistoryStack([]);
+        setRuntime(
+          createInitialRuntimeState(
+            startScreenId,
+            config?.prototypeConfig?.initialVariables,
+            screensById,
+          ),
+        );
         setOffPathVisible(false);
         pulseProtoActivity('Kembali ke layar awal', 'info');
       } else if (key === 'h' && hasHint) {
@@ -1163,6 +1202,8 @@ export function PrototypePlayerPage() {
     hintOpen,
     recordHintOpened,
     pulseProtoActivity,
+    config?.prototypeConfig?.initialVariables,
+    screensById,
   ]);
 
   if (!sessionToken || isError) {
@@ -1195,9 +1236,6 @@ export function PrototypePlayerPage() {
   }
 
   const activeScreen = currentScreenId ? screensById.get(currentScreenId) ?? null : null;
-  const overlayScreen = overlayScreenId ? screensById.get(overlayScreenId) ?? null : null;
-  const activeHotspots = activeScreen ? hotspotsByScreen.get(activeScreen.id) ?? [] : [];
-  const overlayHotspots = overlayScreen ? hotspotsByScreen.get(overlayScreen.id) ?? [] : [];
   const isDesktopFrame =
     config.prototypeConfig.viewportPreset === 'desktop' ||
     (activeScreen ? activeScreen.width > activeScreen.height : false);
@@ -1516,7 +1554,11 @@ export function PrototypePlayerPage() {
           <button
             type="button"
             onClick={() => {
-              setCurrentScreenId(lastValidScreenId);
+              setRuntime((prev) => ({
+                ...prev,
+                currentScreenId: lastValidScreenId,
+                overlayStack: [],
+              }));
               setOffPathVisible(false);
             }}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-900 text-white text-[11px] font-medium cursor-pointer shrink-0 utest-pressable"
@@ -1605,9 +1647,13 @@ export function PrototypePlayerPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    setCurrentScreenId(startScreenId);
-                    setOverlayScreenId(null);
-                    setHistoryStack([]);
+                    setRuntime(
+                      createInitialRuntimeState(
+                        startScreenId,
+                        config.prototypeConfig?.initialVariables,
+                        screensById,
+                      ),
+                    );
                     setOffPathVisible(false);
                   }}
                   title="Kembali ke Screen Awal (R)"
@@ -1812,246 +1858,46 @@ export function PrototypePlayerPage() {
               </div>
             )}
 
-            <div
-              id="utest-proto-stage"
-              ref={stageRef}
-              onClick={handleStageMissClick}
-              className={`relative bg-white overflow-x-hidden ${
-                activeScreen.scrollDirection === 'vertical'
-                  ? 'overflow-y-auto max-h-[84dvh] max-md:max-h-full'
-                  : 'overflow-y-hidden'
+            <PrototypeInteractiveStage
+              screen={activeScreen}
+              runtime={runtime}
+              screensById={screensById}
+              hotspotsByScreen={hotspotsByScreen}
+              interactiveEnabled={
+                taskStarted && !postModal && !successBanner && !singlePreviewDone
+              }
+              mode="player"
+              hotspotFlash={hotspotFlash}
+              hintOpen={hintOpen}
+              hintText={activeMission?.hintText ?? ''}
+              spotlightHotspotId={spotlightHotspotId}
+              isHotspotBlocked={isHotspotBlockedByGuard}
+              missRipple={missRipple}
+              stageRef={stageRef}
+              decodedUrls={decodedUrlsRef.current}
+              scrollContainerClassName={`${
+                activeScreen.scrollDirection !== 'none'
+                  ? 'max-h-[84dvh] max-md:max-h-full'
+                  : ''
               } ${
                 isDesktopFrame
                   ? showDeviceFrame
-                    ? 'w-full md:rounded-none md:border-0 border border-mz-border rounded-lg shadow-xs md:shadow-none'
-                    : 'w-full rounded-xl border border-mz-border shadow-sm'
+                    ? 'w-full md:rounded-none md:border-0 border border-mz-border rounded-lg shadow-xs md:shadow-none overflow-hidden'
+                    : 'w-full rounded-xl border border-mz-border shadow-sm overflow-hidden'
                   : showDeviceFrame
-                    ? 'w-full md:rounded-[30px] md:border md:border-black/15 max-md:rounded-none max-md:border-0 max-md:shadow-none'
-                    : 'w-full rounded-2xl border border-mz-border shadow-sm max-md:rounded-none max-md:border-0 max-md:shadow-none'
-              } ${transitionClass}`}
-              style={{
-                aspectRatio:
-                  activeScreen.scrollDirection === 'vertical'
-                    ? undefined
-                    : `${activeScreen.width} / ${activeScreen.height}`,
-              }}
-            >
-              <div
-                className="relative w-full"
-                style={{ aspectRatio: `${activeScreen.width} / ${activeScreen.height}` }}
-              >
-                {screenImgFailed ? (
-                  <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-zinc-50 text-zinc-600 p-4 text-center">
-                    <ShieldAlert className="w-6 h-6 text-amber-500" aria-hidden="true" />
-                    <p className="text-xs font-medium">Gambar screen gagal dimuat</p>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setScreenImgFailed(false);
-                        setScreenImgRetry((r) => r + 1);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-mz-accent text-white text-xs font-medium cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                      Muat Ulang
-                    </button>
-                  </div>
-                ) : (
-                  <img
-                    src={
-                      screenImgRetry > 0
-                        ? `${activeScreen.imageUrl}${activeScreen.imageUrl.includes('?') ? '&' : '?'}r=${screenImgRetry}`
-                        : activeScreen.imageUrl
-                    }
-                    alt={activeScreen.name}
-                    width={activeScreen.width}
-                    height={activeScreen.height}
-                    fetchPriority="high"
-                    decoding={decodedUrlsRef.current.has(activeScreen.imageUrl) ? 'sync' : 'async'}
-                    draggable={false}
-                    onError={() => {
-                      if (screenImgRetry < 1) {
-                        window.setTimeout(() => setScreenImgRetry((r) => r + 1), 800);
-                      } else {
-                        setScreenImgFailed(true);
-                      }
-                    }}
-                    className="w-full h-full object-fill block select-none"
-                  />
-                )}
-
-                {activeHotspots.map((hs) => {
-                  const isSpotlit = taskStarted && spotlightHotspotId === hs.id;
-                  const showHintPulse =
-                    taskStarted &&
-                    !isSpotlit &&
-                    !isHotspotBlockedByGuard(hs) &&
-                    (hotspotFlash || (hintOpen && !spotlightHotspotId));
-                  const calloutBelow = hs.yPct < 22;
-                  const spotLabel = (
-                    activeMission?.hintText ||
-                    hs.label ||
-                    'Klik di sini'
-                  ).slice(0, 90);
-                  return (
-                    <div
-                      key={hs.id}
-                      className="absolute"
-                      style={{
-                        left: `${hs.xPct}%`,
-                        top: `${hs.yPct}%`,
-                        width: `${hs.wPct}%`,
-                        height: `${hs.hPct}%`,
-                      }}
-                    >
-                      <button
-                        type="button"
-                        tabIndex={taskStarted ? 0 : -1}
-                        aria-label={hs.label || 'Area interaktif'}
-                        onClick={(e) => handleHotspotClick(e, hs)}
-                        className={`w-full h-full cursor-pointer bg-transparent focus-visible:outline-2 focus-visible:outline-mz-accent transition-all duration-200 ${
-                          isSpotlit
-                            ? 'ring-4 ring-amber-400/80 bg-amber-300/20 rounded utest-ring-notice'
-                            : showHintPulse
-                              ? 'ring-2 ring-mz-accent/70 bg-mz-accent/14 rounded-md animate-pulse'
-                              : ''
-                        }`}
-                      />
-                      {isSpotlit && (
-                        <div
-                          className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 w-max max-w-[220px] ${
-                            calloutBelow
-                              ? 'top-[calc(100%+8px)] flex-col-reverse'
-                              : 'bottom-[calc(100%+8px)] flex-col'
-                          }`}
-                        >
-                          <span className="bg-zinc-900 text-white text-[11px] font-semibold leading-snug px-2.5 py-1 rounded-md shadow-md text-center">
-                            {spotLabel}
-                          </span>
-                          {calloutBelow ? (
-                            <ArrowUp
-                              className="w-4 h-4 text-amber-500 drop-shadow utest-nudge-down"
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <ArrowDown
-                              className="w-4 h-4 text-amber-500 drop-shadow utest-nudge-up"
-                              aria-hidden="true"
-                            />
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {missRipple && (
-                  <span
-                    key={missRipple.key}
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 border-mz-accent/60 bg-mz-accent/10 utest-ripple-once"
-                    style={{ left: `${missRipple.x}%`, top: `${missRipple.y}%` }}
-                  />
-                )}
-              </div>
-
-              {/* Overlay Screen Layer */}
-              {overlayScreen && (
-                <div
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setOverlayScreenId(null);
-                  }}
-                  className={`absolute inset-0 z-20 bg-zinc-950/45 flex p-3 ${
-                    overlayPos === 'bottom'
-                      ? 'items-end justify-center'
-                      : overlayPos === 'top_left'
-                        ? 'items-start justify-start'
-                        : 'items-center justify-center'
-                  }`}
-                >
-                  <div
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleStageMissClick(e);
-                    }}
-                    className="relative bg-white rounded-xl overflow-hidden shadow-lg max-w-full"
-                    style={{
-                      width: `${Math.min(100, Math.round((overlayScreen.width / activeScreen.width) * 100))}%`,
-                      aspectRatio: `${overlayScreen.width} / ${overlayScreen.height}`,
-                    }}
-                  >
-                    {overlayImgFailed ? (
-                      <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-zinc-50 text-zinc-600 p-4 text-center">
-                        <ShieldAlert className="w-5 h-5 text-amber-500" aria-hidden="true" />
-                        <p className="text-xs font-medium">Overlay gagal dimuat</p>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOverlayImgFailed(false);
-                            setOverlayImgRetry((r) => r + 1);
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-mz-accent text-white text-xs font-medium cursor-pointer"
-                        >
-                          <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                          Muat Ulang
-                        </button>
-                      </div>
-                    ) : (
-                      <img
-                        src={
-                          overlayImgRetry > 0
-                            ? `${overlayScreen.imageUrl}${overlayScreen.imageUrl.includes('?') ? '&' : '?'}r=${overlayImgRetry}`
-                            : overlayScreen.imageUrl
-                        }
-                        alt={overlayScreen.name}
-                        width={overlayScreen.width}
-                        height={overlayScreen.height}
-                        loading="lazy"
-                        decoding="async"
-                        draggable={false}
-                        onError={() => {
-                          if (overlayImgRetry < 1) {
-                            window.setTimeout(() => setOverlayImgRetry((r) => r + 1), 800);
-                          } else {
-                            setOverlayImgFailed(true);
-                          }
-                        }}
-                        className="w-full h-full object-fill block select-none"
-                      />
-                    )}
-                    {overlayHotspots.map((hs) => {
-                      const showOverlayPulse =
-                        taskStarted &&
-                        !isHotspotBlockedByGuard(hs) &&
-                        (hotspotFlash || (hintOpen && !spotlightHotspotId));
-                      return (
-                        <button
-                          key={hs.id}
-                          type="button"
-                          tabIndex={taskStarted ? 0 : -1}
-                          aria-label={hs.label || 'Area interaktif overlay'}
-                          onClick={(e) => handleHotspotClick(e, hs)}
-                          className={`absolute cursor-pointer bg-transparent focus-visible:outline-2 focus-visible:outline-mz-accent transition-all duration-200 ${
-                            showOverlayPulse
-                              ? 'ring-2 ring-mz-accent/70 bg-mz-accent/14 rounded-md animate-pulse'
-                              : ''
-                          }`}
-                          style={{
-                            left: `${hs.xPct}%`,
-                            top: `${hs.yPct}%`,
-                            width: `${hs.wPct}%`,
-                            height: `${hs.hPct}%`,
-                          }}
-                        />
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
+                    ? 'w-full md:rounded-[30px] md:border md:border-black/15 max-md:rounded-none max-md:border-0 max-md:shadow-none overflow-hidden'
+                    : 'w-full rounded-2xl border border-mz-border shadow-sm max-md:rounded-none max-md:border-0 max-md:shadow-none overflow-hidden'
+              }`}
+              onTriggerHotspot={handleTriggerHotspot}
+              onRevertTransient={handleRevertTransient}
+              onMissClick={handleStageMissClick}
+              onCloseTopOverlay={() =>
+                setRuntime((prev) => ({
+                  ...prev,
+                  overlayStack: prev.overlayStack.slice(0, -1),
+                }))
+              }
+            />
 
             {/* Mobile Device Bottom Home Indicator (desktop viewports only) */}
             {showDeviceFrame && !isDesktopFrame && (
@@ -2116,9 +1962,13 @@ export function PrototypePlayerPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    setCurrentScreenId(startScreenId);
-                    setOverlayScreenId(null);
-                    setHistoryStack([]);
+                    setRuntime(
+                      createInitialRuntimeState(
+                        startScreenId,
+                        config.prototypeConfig?.initialVariables,
+                        screensById,
+                      ),
+                    );
                     setOffPathVisible(false);
                     setMobileSheetExpanded(false);
                   }}

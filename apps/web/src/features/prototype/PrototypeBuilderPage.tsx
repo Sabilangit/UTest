@@ -172,7 +172,11 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
     enabled: Boolean(studyId),
   });
 
-  const screens = protoQuery.data?.screens ?? [];
+  const allScreens = protoQuery.data?.screens ?? [];
+  const screens = useMemo(
+    () => allScreens.filter((s) => !s.screenKind || s.screenKind === 'screen'),
+    [allScreens],
+  );
   const hotspots = protoQuery.data?.hotspots ?? [];
   const prototypeConfig = protoQuery.data?.prototypeConfig ?? {
     viewportPreset: 'auto' as PrototypeViewportPreset,
@@ -1020,7 +1024,11 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
                         yPct: input.yPct,
                         wPct: input.wPct,
                         hPct: input.hPct,
+                        zIndex: prevProto.hotspots.length,
+                        triggerType: 'on_click',
+                        triggerConfig: {},
                         actionType: input.actionType ?? 'navigate',
+                        actionPayload: {},
                         targetScreenId: input.targetScreenId ?? null,
                         transitionType: 'instant',
                         overlayPosition: 'center',
@@ -1073,7 +1081,9 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
         <div className="p-4">
           <PrototypeLiveWalk
             screens={screens}
+            allScreens={allScreens}
             hotspots={hotspots}
+            initialVariables={prototypeConfig.initialVariables}
             activeScreenId={activeScreenId}
             missionStartScreenId={missionDraft?.startUrl ?? ''}
             missionSuccessType={missionDraft?.successType ?? 'screen_reached'}

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   MissionCheckpoint,
   PrototypeHotspotDto,
   PrototypeScreenDto,
+  PrototypeVariableValue,
 } from '@utest/shared';
 import {
   ArrowLeft,
@@ -15,12 +16,24 @@ import {
   RotateCcw,
   Route,
   Square,
-  X,
 } from 'lucide-react';
+import {
+  buildScreenLookups,
+  createInitialRuntimeState,
+  executeHotspotInRuntime,
+  revertTransientState,
+  type PrototypeRuntimeState,
+} from '../engine/prototypeRuntime.js';
+import {
+  PrototypeInteractiveStage,
+  type HotspotTriggerMeta,
+} from './PrototypeInteractiveStage.js';
 
 interface PrototypeLiveWalkProps {
   screens: PrototypeScreenDto[];
+  allScreens?: PrototypeScreenDto[];
   hotspots: PrototypeHotspotDto[];
+  initialVariables?: Record<string, PrototypeVariableValue>;
   activeScreenId: string | null;
   missionStartScreenId: string;
   missionSuccessType: string;
@@ -40,7 +53,9 @@ interface PrototypeLiveWalkProps {
 
 export function PrototypeLiveWalk({
   screens,
+  allScreens,
   hotspots,
+  initialVariables,
   activeScreenId,
   missionStartScreenId,
   missionSuccessType,
@@ -52,57 +67,78 @@ export function PrototypeLiveWalk({
   onSetGoalHotspot,
   onApplyRecordedPath,
 }: PrototypeLiveWalkProps) {
-  const screenById = useMemo(() => new Map(screens.map((s) => [s.id, s])), [screens]);
-  const [currentId, setCurrentId] = useState<string | null>(
-    activeScreenId ?? screens[0]?.id ?? null,
+  const fullScreenPool = allScreens ?? screens;
+  const lookups = useMemo(() => buildScreenLookups(fullScreenPool), [fullScreenPool]);
+  const { screensById, screensByFigmaId, sectionFirstScreenId } = lookups;
+
+  const [runtime, setRuntime] = useState<PrototypeRuntimeState>(() =>
+    createInitialRuntimeState(activeScreenId ?? screens[0]?.id ?? null, initialVariables, screensById),
   );
-  const [history, setHistory] = useState<string[]>([]);
-  const [overlayId, setOverlayId] = useState<string | null>(null);
-  const [overlayPos, setOverlayPos] = useState<'center' | 'bottom' | 'top_left'>('center');
   const [showHotspots, setShowHotspots] = useState(true);
   const [recording, setRecording] = useState(false);
   const [recordedIds, setRecordedIds] = useState<string[]>([]);
   const [lastHotspot, setLastHotspot] = useState<PrototypeHotspotDto | null>(null);
   const [lastAutoSignal, setLastAutoSignal] = useState(0);
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const transientSnapshotsRef = useRef<Map<string, Record<string, string>>>(new Map());
+
   useEffect(() => {
     if (autoStartSignal > 0 && autoStartSignal !== lastAutoSignal) {
       setLastAutoSignal(autoStartSignal);
       const startTarget =
-        (missionStartScreenId && screenById.has(missionStartScreenId)
+        (missionStartScreenId && screensById.has(missionStartScreenId)
           ? missionStartScreenId
           : null) ??
-        (activeScreenId && screenById.has(activeScreenId) ? activeScreenId : null) ??
+        (activeScreenId && screensById.has(activeScreenId) ? activeScreenId : null) ??
         screens[0]?.id ??
         null;
       if (startTarget) {
-        setCurrentId(startTarget);
-        setOverlayId(null);
-        setHistory([]);
+        setRuntime(createInitialRuntimeState(startTarget, initialVariables, screensById));
         setRecording(true);
         setRecordedIds([startTarget]);
         setLastHotspot(null);
         onSelectScreen(startTarget);
       }
     }
-  }, [autoStartSignal, lastAutoSignal, missionStartScreenId, activeScreenId, screenById, screens, onSelectScreen]);
+  }, [
+    autoStartSignal,
+    lastAutoSignal,
+    missionStartScreenId,
+    activeScreenId,
+    screensById,
+    screens,
+    initialVariables,
+    onSelectScreen,
+  ]);
 
   useEffect(() => {
-    if (activeScreenId && screenById.has(activeScreenId) && activeScreenId !== currentId) {
-      setCurrentId(activeScreenId);
-      setOverlayId(null);
+    if (
+      activeScreenId &&
+      screensById.has(activeScreenId) &&
+      activeScreenId !== runtime.currentScreenId
+    ) {
+      setRuntime((prev) => ({
+        ...prev,
+        currentScreenId: activeScreenId,
+        overlayStack: [],
+      }));
       if (recording) {
         setRecordedIds((prev) =>
           prev[prev.length - 1] === activeScreenId ? prev : [...prev, activeScreenId],
         );
       }
-    } else if (!currentId && screens[0]) {
-      setCurrentId(screens[0].id);
+    } else if (!runtime.currentScreenId && screens[0]) {
+      setRuntime((prev) => ({ ...prev, currentScreenId: screens[0].id }));
     }
-  }, [activeScreenId, screenById, screens, currentId, recording]);
+  }, [activeScreenId, screensById, screens, runtime.currentScreenId, recording]);
 
-  const currentScreen = (currentId ? screenById.get(currentId) : null) ?? screens[0] ?? null;
-  const overlayScreen = overlayId ? screenById.get(overlayId) ?? null : null;
+  const currentScreen =
+    (runtime.currentScreenId ? screensById.get(runtime.currentScreenId) : null) ??
+    screens[0] ??
+    null;
+  const topOverlay = runtime.overlayStack[runtime.overlayStack.length - 1] ?? null;
+  const overlayScreen = topOverlay ? screensById.get(topOverlay.screenId) ?? null : null;
 
   const hotspotsByScreen = useMemo(() => {
     const map = new Map<string, PrototypeHotspotDto[]>();
@@ -127,14 +163,14 @@ export function PrototypeLiveWalk({
 
   const resetWalk = () => {
     const resetTarget =
-      (missionStartScreenId && screenById.has(missionStartScreenId) ? missionStartScreenId : null) ??
+      (missionStartScreenId && screensById.has(missionStartScreenId)
+        ? missionStartScreenId
+        : null) ??
       screens[0]?.id ??
       null;
-    setHistory([]);
-    setOverlayId(null);
+    setRuntime(createInitialRuntimeState(resetTarget, initialVariables, screensById));
     setLastHotspot(null);
     if (resetTarget) {
-      setCurrentId(resetTarget);
       onSelectScreen(resetTarget);
       setRecordedIds(recording ? [resetTarget] : []);
     } else {
@@ -142,48 +178,63 @@ export function PrototypeLiveWalk({
     }
   };
 
-  const pushRecorded = (screenId: string) => {
-    if (!recording) return;
-    setRecordedIds((prev) => (prev[prev.length - 1] === screenId ? prev : [...prev, screenId]));
-  };
+  const pushRecorded = useCallback(
+    (screenId: string) => {
+      if (!recording) return;
+      setRecordedIds((prev) => (prev[prev.length - 1] === screenId ? prev : [...prev, screenId]));
+    },
+    [recording],
+  );
 
-  const handleHotspotClick = (hs: PrototypeHotspotDto) => {
-    setLastHotspot(hs);
-    if (hs.actionType === 'close_overlay') {
-      setOverlayId(null);
-      return;
-    }
-    if (hs.actionType === 'back') {
-      if (overlayId) {
-        setOverlayId(null);
-        return;
-      }
-      if (history.length > 0) {
-        const prev = history[history.length - 1];
-        setHistory((h) => h.slice(0, -1));
-        setCurrentId(prev);
-        onSelectScreen(prev);
-        pushRecorded(prev);
-      }
-      return;
-    }
-    if (!hs.targetScreenId || !screenById.has(hs.targetScreenId)) return;
+  const handleTriggerHotspot = useCallback(
+    (hs: PrototypeHotspotDto, meta: HotspotTriggerMeta) => {
+      setLastHotspot(hs);
+      setRuntime((prev) => {
+        if (meta.transientKind) {
+          transientSnapshotsRef.current.set(hs.id, { ...prev.activeVariants });
+        }
+        const { nextState, effects } = executeHotspotInRuntime(prev, hs, {
+          screensById,
+          screensByFigmaId,
+          sectionFirstScreenId,
+          sourceScreenId: meta.sourceScreenId,
+          overrideInstanceNodeId: meta.overrideInstanceNodeId,
+          currentScrollTop: stageRef.current?.scrollTop ?? 0,
+          currentScrollLeft: stageRef.current?.scrollLeft ?? 0,
+          transientKind: meta.transientKind,
+        });
 
-    if (hs.actionType === 'overlay') {
-      setOverlayId(hs.targetScreenId);
-      setOverlayPos(hs.overlayPosition || 'center');
-      pushRecorded(hs.targetScreenId);
-      return;
-    }
+        for (const eff of effects) {
+          if (eff.type === 'screen_entered') {
+            if (!eff.isOverlay) onSelectScreen(eff.screenId);
+            pushRecorded(eff.screenId);
+            if (!eff.isOverlay && !eff.preserveScroll && stageRef.current) {
+              stageRef.current.scrollTo({ top: 0, left: 0 });
+            }
+          } else if (eff.type === 'scroll_to' && stageRef.current) {
+            const el = stageRef.current;
+            el.scrollTo({
+              left: (eff.xPct / 100) * el.scrollWidth,
+              top: (eff.yPct / 100) * el.scrollHeight,
+              behavior: 'smooth',
+            });
+          } else if (eff.type === 'restore_scroll' && stageRef.current) {
+            stageRef.current.scrollTo({ top: eff.scrollTop, left: eff.scrollLeft });
+          } else if (eff.type === 'open_url') {
+            window.open(eff.url, '_blank', 'noopener,noreferrer');
+          }
+        }
+        return nextState;
+      });
+    },
+    [screensById, screensByFigmaId, sectionFirstScreenId, onSelectScreen, pushRecorded],
+  );
 
-    if (currentScreen && hs.targetScreenId !== currentScreen.id) {
-      setHistory((h) => [...h, currentScreen.id]);
-    }
-    setOverlayId(null);
-    setCurrentId(hs.targetScreenId);
-    onSelectScreen(hs.targetScreenId);
-    pushRecorded(hs.targetScreenId);
-  };
+  const handleRevertTransient = useCallback((hotspotId: string) => {
+    const snap = transientSnapshotsRef.current.get(hotspotId) ?? null;
+    transientSnapshotsRef.current.delete(hotspotId);
+    setRuntime((prev) => revertTransientState(prev, hotspotId, snap));
+  }, []);
 
   if (!currentScreen) {
     return (
@@ -200,34 +251,6 @@ export function PrototypeLiveWalk({
     missionSuccessType === 'screen_reached' && missionSuccessValue === effectiveActiveId;
   const uniqueRecorded = Array.from(new Set(recordedIds));
 
-  const renderHotspots = (screen: PrototypeScreenDto) =>
-    (hotspotsByScreen.get(screen.id) ?? []).map((hs) => {
-      const broken =
-        (hs.actionType === 'navigate' || hs.actionType === 'overlay') &&
-        (!hs.targetScreenId || !screenById.has(hs.targetScreenId));
-      return (
-        <button
-          key={hs.id}
-          type="button"
-          title={broken ? `${hs.label || 'Hotspot'} (tanpa tujuan)` : hs.label || 'Hotspot'}
-          onClick={() => handleHotspotClick(hs)}
-          className={`absolute rounded-[3px] transition-colors cursor-pointer ${
-            showHotspots
-              ? broken
-                ? 'border border-dashed border-amber-500 bg-amber-400/20'
-                : 'border border-zinc-900/45 bg-zinc-900/10 hover:bg-zinc-900/25'
-              : 'border border-transparent bg-transparent hover:bg-zinc-900/10'
-          }`}
-          style={{
-            left: `${hs.xPct}%`,
-            top: `${hs.yPct}%`,
-            width: `${hs.wPct}%`,
-            height: `${hs.hPct}%`,
-          }}
-        />
-      );
-    });
-
   return (
     <div className="bg-ios-surface border border-ios-sep rounded-2xl overflow-hidden shadow-[var(--ios-shadow-card)]">
       {/* Live Walk Toolbar */}
@@ -235,18 +258,24 @@ export function PrototypeLiveWalk({
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
-            disabled={history.length === 0 && !overlayId}
+            disabled={runtime.historyStack.length === 0 && runtime.overlayStack.length === 0}
             onClick={() => {
-              if (overlayId) {
-                setOverlayId(null);
+              if (runtime.overlayStack.length > 0) {
+                setRuntime((prev) => ({
+                  ...prev,
+                  overlayStack: prev.overlayStack.slice(0, -1),
+                }));
                 return;
               }
-              const prev = history[history.length - 1];
-              if (!prev) return;
-              setHistory((h) => h.slice(0, -1));
-              setCurrentId(prev);
-              onSelectScreen(prev);
-              pushRecorded(prev);
+              const prevEntry = runtime.historyStack[runtime.historyStack.length - 1];
+              if (!prevEntry) return;
+              setRuntime((prev) => ({
+                ...prev,
+                currentScreenId: prevEntry.screenId,
+                historyStack: prev.historyStack.slice(0, -1),
+              }));
+              onSelectScreen(prevEntry.screenId);
+              pushRecorded(prevEntry.screenId);
             }}
             aria-label="Kembali ke screen sebelumnya"
             className="p-1 rounded-lg border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill disabled:opacity-40 cursor-pointer"
@@ -320,7 +349,7 @@ export function PrototypeLiveWalk({
           {recordedIds.length > 0 && (
             <div className="flex flex-wrap items-center gap-1 text-ios-secondary">
               {recordedIds.map((id, idx) => {
-                const s = screenById.get(id);
+                const s = screensById.get(id);
                 return (
                   <span key={`${id}-${idx}`} className="inline-flex items-center gap-1">
                     {idx > 0 && <span className="opacity-50">→</span>}
@@ -336,77 +365,32 @@ export function PrototypeLiveWalk({
       )}
 
       {/* Interactive Stage */}
-      <div className="utest-dot-grid p-4 flex justify-center overflow-auto max-h-[460px] relative">
-        <div
-          className={`relative border border-zinc-200 bg-white shadow-sm shrink-0 ${
-            currentScreen.scrollDirection === 'vertical' ? 'overflow-y-auto max-h-[420px]' : ''
+      <div className="utest-dot-grid p-4 flex justify-center overflow-auto max-h-[480px] relative">
+        <PrototypeInteractiveStage
+          screen={currentScreen}
+          runtime={runtime}
+          screensById={screensById}
+          hotspotsByScreen={hotspotsByScreen}
+          interactiveEnabled={true}
+          mode="live"
+          showHotspots={showHotspots}
+          stageRef={stageRef}
+          scrollContainerClassName={`border border-zinc-200 shadow-sm shrink-0 ${
+            currentScreen.scrollDirection !== 'none' ? 'max-h-[420px]' : ''
           }`}
-          style={{
+          stageStyle={{
             width: currentScreen.width > currentScreen.height ? '100%' : '260px',
             maxWidth: '100%',
-            aspectRatio:
-              currentScreen.scrollDirection === 'vertical'
-                ? undefined
-                : `${currentScreen.width} / ${currentScreen.height}`,
           }}
-        >
-          <div
-            className="relative w-full"
-            style={{
-              aspectRatio: `${currentScreen.width} / ${currentScreen.height}`,
-            }}
-          >
-            <img
-              src={currentScreen.imageUrl}
-              alt={currentScreen.name}
-              draggable={false}
-              className="w-full h-full object-fill block pointer-events-none"
-            />
-            {renderHotspots(currentScreen)}
-          </div>
-
-          {overlayScreen && (
-            <div
-              className={`absolute inset-0 bg-zinc-950/40 flex p-2 ${
-                overlayPos === 'bottom'
-                  ? 'items-end justify-center'
-                  : overlayPos === 'top_left'
-                    ? 'items-start justify-start'
-                    : 'items-center justify-center'
-              }`}
-              onClick={() => setOverlayId(null)}
-            >
-              <div
-                className="relative max-w-[92%] max-h-[90%] rounded-lg overflow-hidden shadow-lg bg-white"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  onClick={() => setOverlayId(null)}
-                  aria-label="Tutup overlay"
-                  className="absolute top-1 right-1 z-10 p-1 rounded-full bg-zinc-900/75 text-white cursor-pointer"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-                <div
-                  className="relative w-full"
-                  style={{
-                    width: overlayScreen.width > overlayScreen.height ? '280px' : '210px',
-                    aspectRatio: `${overlayScreen.width} / ${overlayScreen.height}`,
-                  }}
-                >
-                  <img
-                    src={overlayScreen.imageUrl}
-                    alt={overlayScreen.name}
-                    draggable={false}
-                    className="w-full h-full object-fill block pointer-events-none"
-                  />
-                  {renderHotspots(overlayScreen)}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
+          onTriggerHotspot={handleTriggerHotspot}
+          onRevertTransient={handleRevertTransient}
+          onCloseTopOverlay={() =>
+            setRuntime((prev) => ({
+              ...prev,
+              overlayStack: prev.overlayStack.slice(0, -1),
+            }))
+          }
+        />
       </div>
 
       {/* Quick Assign Actions */}
@@ -455,7 +439,7 @@ export function PrototypeLiveWalk({
             onClick={() => {
               const stepIds = uniqueRecorded.slice(1, 11);
               const checkpoints: MissionCheckpoint[] = stepIds.map((id, i) => {
-                const scr = screenById.get(id);
+                const scr = screensById.get(id);
                 return {
                   id: `cp_${Date.now()}_${i}`,
                   label: (scr ? `${scr.orderIndex}. ${scr.name}` : `Langkah ${i + 1}`).slice(0, 160),

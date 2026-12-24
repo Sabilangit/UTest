@@ -42,7 +42,13 @@ export function BrokenHotspotsModal({
   const screenById = new Map(screens.map((s) => [s.id, s]));
   const brokenHotspots = hotspots
     .filter((hs) => {
-      if (hs.actionType !== 'navigate' && hs.actionType !== 'overlay') return false;
+      if (
+        hs.actionType !== 'navigate' &&
+        hs.actionType !== 'overlay' &&
+        hs.actionType !== 'swap_overlay'
+      ) {
+        return false;
+      }
       if (!screenById.has(hs.screenId)) return false;
       const missingTarget = !hs.targetScreenId || !screenById.has(hs.targetScreenId);
       const isSelfLoop = hs.targetScreenId === hs.screenId;
@@ -149,6 +155,7 @@ export function BrokenHotspotsModal({
                     >
                       <option value="navigate">Pindah Screen</option>
                       <option value="overlay">Buka Overlay</option>
+                      <option value="swap_overlay">Ganti Overlay (Swap)</option>
                       <option value="back">Back</option>
                       <option value="close_overlay">Tutup Overlay</option>
                     </select>

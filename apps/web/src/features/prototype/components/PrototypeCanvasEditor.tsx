@@ -6,6 +6,7 @@ import type {
   PrototypeOverlayPosition,
   PrototypeScreenDto,
   PrototypeTransitionType,
+  PrototypeTriggerType,
 } from '@utest/shared';
 import {
   AlertTriangle,
@@ -54,6 +55,7 @@ interface PrototypeCanvasEditorProps {
       Pick<
         PrototypeHotspotDto,
         | 'label'
+        | 'triggerType'
         | 'actionType'
         | 'targetScreenId'
         | 'transitionType'
@@ -75,32 +77,64 @@ function isMissingHotspotTarget(
   screenMap: Map<string, PrototypeScreenDto>,
 ): boolean {
   return (
-    (hs.actionType === 'navigate' || hs.actionType === 'overlay') &&
+    (hs.actionType === 'navigate' ||
+      hs.actionType === 'overlay' ||
+      hs.actionType === 'swap_overlay') &&
     (!hs.targetScreenId || !screenMap.has(hs.targetScreenId))
   );
 }
 
 function isSelfLoopHotspot(hs: PrototypeHotspotDto): boolean {
   return (
-    (hs.actionType === 'navigate' || hs.actionType === 'overlay') &&
+    (hs.actionType === 'navigate' ||
+      hs.actionType === 'overlay' ||
+      hs.actionType === 'swap_overlay') &&
     Boolean(hs.targetScreenId) &&
     hs.targetScreenId === hs.screenId
   );
 }
 
+const TRIGGER_BADGES: Partial<Record<PrototypeTriggerType, string>> = {
+  after_timeout: '⏱ Delay',
+  on_hover: '◌ Hover',
+  mouse_enter: '→ Enter',
+  mouse_leave: '← Leave',
+  on_press: '◉ Press',
+  on_drag: '↔ Drag',
+  on_key_down: '⌨ Key',
+  mouse_down: '↓ Down',
+  mouse_up: '↑ Up',
+  touch_down: '↓ Touch',
+  touch_up: '↑ Touch',
+};
+
 function formatHotspotFlowTag(
   hs: PrototypeHotspotDto,
   screenMap: Map<string, PrototypeScreenDto>,
 ): string {
-  if (hs.actionType === 'back') return '↩ Back';
-  if (hs.actionType === 'close_overlay') return '× Tutup Overlay';
-  if (isSelfLoopHotspot(hs)) return '⚠ Self-loop';
+  const trigPrefix =
+    hs.triggerType && hs.triggerType !== 'on_click'
+      ? `${TRIGGER_BADGES[hs.triggerType] ?? hs.triggerType} · `
+      : '';
+  if (hs.actionType === 'back') return `${trigPrefix}↩ Back`;
+  if (hs.actionType === 'close_overlay') return `${trigPrefix}× Tutup Overlay`;
+  if (hs.actionType === 'change_to') return `${trigPrefix}⚡ Ubah State`;
+  if (hs.actionType === 'scroll_to') return `${trigPrefix}↓ Scroll`;
+  if (hs.actionType === 'open_url') return `${trigPrefix}↗ Link`;
+  if (hs.actionType === 'set_variable') return `${trigPrefix}ƒ Variabel`;
+  if (hs.actionType === 'conditional') return `${trigPrefix}⑂ Kondisi`;
+  if (hs.actionType === 'multi_action') {
+    const target = hs.targetScreenId ? screenMap.get(hs.targetScreenId) : null;
+    return target ? `${trigPrefix}⋯ → ${target.orderIndex}. ${target.name}` : `${trigPrefix}⋯ Multi-aksi`;
+  }
+  if (isSelfLoopHotspot(hs)) return `${trigPrefix}⚠ Self-loop`;
   if (isMissingHotspotTarget(hs, screenMap)) {
-    return hs.actionType === 'overlay' ? '⚠ Overlay tanpa tujuan' : '⚠ Pilih tujuan';
+    return `${trigPrefix}${hs.actionType === 'overlay' || hs.actionType === 'swap_overlay' ? '⚠ Overlay tanpa tujuan' : '⚠ Pilih tujuan'}`;
   }
   const target = screenMap.get(hs.targetScreenId!);
   const label = target ? `${target.orderIndex}. ${target.name}` : 'Screen';
-  return hs.actionType === 'overlay' ? `⊞ ${label}` : `→ ${label}`;
+  if (hs.actionType === 'swap_overlay') return `${trigPrefix}⇄ ${label}`;
+  return `${trigPrefix}${hs.actionType === 'overlay' ? `⊞ ${label}` : `→ ${label}`}`;
 }
 
 export function PrototypeCanvasEditor({
@@ -467,7 +501,7 @@ export function PrototypeCanvasEditor({
             <span className="inline-flex flex-wrap items-center gap-1">
               <span
                 className="font-medium"
-                title="Tidak punya hotspot keluar (bukan overlay, bukan tujuan Task). Cek apakah di Figma memakai trigger non-klik/Conditional atau belum diberi link."
+                title="Tidak punya hotspot keluar (bukan overlay, bukan tujuan Task). Periksa apakah screen ini memang akhir alur atau belum diberi link di Figma."
               >
                 Buntu:
               </span>
@@ -520,6 +554,40 @@ export function PrototypeCanvasEditor({
           ))}
         </div>
       )}
+      {(() => {
+        const meta = activeScreen.screenMeta;
+        const nComp = meta?.interactiveInstances?.length ?? 0;
+        const nVar = meta?.variableBindings?.length ?? 0;
+        const nScroll = meta?.nestedScrollLayers?.length ?? 0;
+        const nFixed = meta?.fixedLayers?.length ?? 0;
+        if (nComp + nVar + nScroll + nFixed === 0) return null;
+        return (
+          <div className="px-3.5 py-1.5 border-b border-ios-sep bg-ios-fill-secondary/70 flex flex-wrap items-center gap-1.5 text-[11px] text-ios-secondary tabular-nums">
+            <span className="font-medium text-ios-ink">Interaksi Figma aktif:</span>
+            {nComp > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-ios-surface border border-ios-sep">
+                Komponen: {nComp}
+              </span>
+            )}
+            {nVar > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-ios-surface border border-ios-sep">
+                Variabel: {nVar}
+              </span>
+            )}
+            {nScroll > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-ios-surface border border-ios-sep">
+                Scroll dalam: {nScroll}
+              </span>
+            )}
+            {nFixed > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-ios-surface border border-ios-sep">
+                Fixed bar: {nFixed}
+              </span>
+            )}
+            <span className="text-ios-tertiary ml-auto">Coba di tab Uji Live</span>
+          </div>
+        );
+      })()}
 
       {/* Dot-grid Viewport */}
       <div className="utest-dot-grid p-4 flex justify-center overflow-auto max-h-[540px]">
@@ -753,6 +821,29 @@ export function PrototypeCanvasEditor({
               className="px-2.5 py-1.5 border border-ios-sep rounded-lg bg-ios-surface text-ios-ink"
             />
             <select
+              aria-label="Trigger interaksi"
+              value={selectedHotspot.triggerType || 'on_click'}
+              onChange={(e) =>
+                void onUpdateHotspot(selectedHotspot.id, {
+                  triggerType: e.target.value as PrototypeTriggerType,
+                })
+              }
+              className="px-2.5 py-1.5 border border-ios-sep rounded-lg bg-ios-surface text-ios-ink"
+            >
+              <option value="on_click">On Click / Tap</option>
+              <option value="on_hover">While Hovering</option>
+              <option value="mouse_enter">Mouse Enter</option>
+              <option value="mouse_leave">Mouse Leave</option>
+              <option value="on_press">While Pressing</option>
+              <option value="on_drag">On Drag</option>
+              <option value="after_timeout">After Delay</option>
+              <option value="on_key_down">Key Press</option>
+              <option value="mouse_down">Mouse Down</option>
+              <option value="mouse_up">Mouse Up</option>
+              <option value="touch_down">Touch Down</option>
+              <option value="touch_up">Touch Up</option>
+            </select>
+            <select
               value={selectedHotspot.actionType}
               onChange={(e) =>
                 void onUpdateHotspot(selectedHotspot.id, {
@@ -763,12 +854,20 @@ export function PrototypeCanvasEditor({
             >
               <option value="navigate">Pindah Screen</option>
               <option value="overlay">Buka Overlay</option>
+              <option value="swap_overlay">Ganti Overlay (Swap)</option>
               <option value="back">Kembali (Back)</option>
               <option value="close_overlay">Tutup Overlay</option>
+              <option value="change_to">Ubah State (Variant)</option>
+              <option value="scroll_to">Scroll ke Area</option>
+              <option value="open_url">Buka Link Eksternal</option>
+              <option value="set_variable">Set Variabel</option>
+              <option value="conditional">Kondisional (If/Else)</option>
+              <option value="multi_action">Multi-Aksi</option>
             </select>
 
             {(selectedHotspot.actionType === 'navigate' ||
-              selectedHotspot.actionType === 'overlay') && (
+              selectedHotspot.actionType === 'overlay' ||
+              selectedHotspot.actionType === 'swap_overlay') && (
               <div className="space-y-1">
                 <select
                   value={selectedHotspot.targetScreenId ?? ''}
@@ -826,7 +925,8 @@ export function PrototypeCanvasEditor({
                 <option value="slide_up">Slide Atas</option>
                 <option value="slide_down">Slide Bawah</option>
               </select>
-            ) : selectedHotspot.actionType === 'overlay' ? (
+            ) : selectedHotspot.actionType === 'overlay' ||
+              selectedHotspot.actionType === 'swap_overlay' ? (
               <select
                 value={selectedHotspot.overlayPosition}
                 onChange={(e) =>
@@ -837,8 +937,13 @@ export function PrototypeCanvasEditor({
                 className="px-2.5 py-1.5 border border-ios-sep rounded-lg bg-ios-surface text-ios-ink"
               >
                 <option value="center">Tengah (Modal)</option>
-                <option value="bottom">Bawah (Sheet)</option>
+                <option value="bottom">Bawah Tengah (Sheet)</option>
+                <option value="bottom_left">Bawah Kiri</option>
+                <option value="bottom_right">Bawah Kanan</option>
                 <option value="top_left">Atas Kiri</option>
+                <option value="top_center">Atas Tengah</option>
+                <option value="top_right">Atas Kanan</option>
+                <option value="manual">Posisi Manual (Figma)</option>
               </select>
             ) : null}
           </div>

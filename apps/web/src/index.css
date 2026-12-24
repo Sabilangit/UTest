@@ -444,8 +444,44 @@
   to { opacity: 1; }
 }
 
+@keyframes utest-slide-left {
+  from { transform: translateX(18%); opacity: 0.72; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes utest-slide-right {
+  from { transform: translateX(-18%); opacity: 0.72; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes utest-slide-up {
+  from { transform: translateY(16%); opacity: 0.72; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+@keyframes utest-slide-down {
+  from { transform: translateY(-16%); opacity: 0.72; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
 .utest-dissolve {
-  animation: utest-dissolve 180ms var(--ease-out);
+  animation: utest-dissolve var(--utest-trans-ms, 200ms) var(--ease-out);
+}
+
+.utest-slide-left {
+  animation: utest-slide-left var(--utest-trans-ms, 240ms) var(--ease-out);
+}
+
+.utest-slide-right {
+  animation: utest-slide-right var(--utest-trans-ms, 240ms) var(--ease-out);
+}
+
+.utest-slide-up {
+  animation: utest-slide-up var(--utest-trans-ms, 240ms) var(--ease-out);
+}
+
+.utest-slide-down {
+  animation: utest-slide-down var(--utest-trans-ms, 240ms) var(--ease-out);
 }
 
 /* Purposeful Studio micro-choreography (disabled under prefers-reduced-motion) */
@@ -669,6 +705,10 @@
   .utest-nudge-up,
   .utest-ring-notice,
   .utest-dissolve,
+  .utest-slide-left,
+  .utest-slide-right,
+  .utest-slide-up,
+  .utest-slide-down,
   .mz-tab-enter,
   .mz-pop-enter,
   .mz-check-draw {

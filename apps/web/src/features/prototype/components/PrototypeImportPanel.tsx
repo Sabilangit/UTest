@@ -20,6 +20,16 @@ import {
   type FigmaPageFramesResult,
   type FigmaPlanFrame,
   type FigmaPlanHotspot,
+  type PrototypeActionPayload,
+  type PrototypeActionType,
+  type PrototypeOverlayPosition,
+  type PrototypeScreenKind,
+  type PrototypeScreenMeta,
+  type PrototypeScrollDirection,
+  type PrototypeTransitionType,
+  type PrototypeTriggerConfig,
+  type PrototypeTriggerType,
+  type PrototypeVariableValue,
 } from '@utest/shared';
 import { apiFetch, ApiError } from '../../../api/client.js';
 import { useToast } from '../../../components/ToastProvider.js';
@@ -37,6 +47,7 @@ interface OfflineSyncBundle {
   figmaFileKey?: string | null;
   figmaFileName?: string | null;
   flowStartFigmaNodeIds?: string[];
+  initialVariables?: Record<string, PrototypeVariableValue>;
   diagnostics?: FigmaImportDiagnostic[];
   screens: {
     figmaNodeId: string;
@@ -44,9 +55,11 @@ interface OfflineSyncBundle {
     orderIndex: number;
     width: number;
     height: number;
-    scrollDirection?: 'none' | 'vertical';
+    scrollDirection?: PrototypeScrollDirection;
     fixedTopPx?: number;
     fixedBottomPx?: number;
+    screenKind?: PrototypeScreenKind;
+    screenMeta?: PrototypeScreenMeta;
     mimeType?: 'image/png' | 'image/jpeg' | 'image/webp';
     imageBase64: string;
   }[];
@@ -58,10 +71,14 @@ interface OfflineSyncBundle {
     yPct: number;
     wPct: number;
     hPct: number;
-    actionType?: 'navigate' | 'overlay' | 'back' | 'close_overlay';
+    zIndex?: number;
+    triggerType?: PrototypeTriggerType;
+    triggerConfig?: PrototypeTriggerConfig;
+    actionType?: PrototypeActionType;
+    actionPayload?: PrototypeActionPayload;
     targetFigmaNodeId?: string | null;
-    transitionType?: 'instant' | 'dissolve' | 'slide_left' | 'slide_right' | 'slide_up' | 'slide_down';
-    overlayPosition?: 'center' | 'bottom' | 'top_left';
+    transitionType?: PrototypeTransitionType;
+    overlayPosition?: PrototypeOverlayPosition;
   }[];
 }
 
@@ -255,6 +272,7 @@ export function PrototypeImportPanel({
           flowStartFigmaNodeIds: Array.isArray(parsed.flowStartFigmaNodeIds)
             ? parsed.flowStartFigmaNodeIds
             : [],
+          initialVariables: parsed.initialVariables ?? {},
         }),
       });
       if (!initRes.ok) throw new Error('Gagal memulai sync bundle.');
@@ -330,6 +348,7 @@ export function PrototypeImportPanel({
             hotspots: [],
             finish: true,
             flowStartFigmaNodeIds: parsed.flowStartFigmaNodeIds ?? [],
+            initialVariables: parsed.initialVariables ?? {},
             diagnostics: baseDiagnostics,
           }),
         });
@@ -356,6 +375,7 @@ export function PrototypeImportPanel({
               hotspots: ch.hotspots,
               finish: isLast,
               flowStartFigmaNodeIds: isLast ? (parsed.flowStartFigmaNodeIds ?? []) : undefined,
+              initialVariables: isLast ? (parsed.initialVariables ?? {}) : undefined,
               diagnostics: isLast ? baseDiagnostics : undefined,
             }),
           });
@@ -501,9 +521,12 @@ export function PrototypeImportPanel({
     const failedNames: string[] = [];
 
     try {
-      // Phase 1 (0–20%): extract hotspots & detect overlay targets only for selected frames
+      // Phase 1 (0–20%): extract hotspots, cross-page targets, interactive component variants, scroll/fixed layers
       const allHotspots: FigmaPlanHotspot[] = [];
       const overlayTargetSet = new Set<string>();
+      const auxScreensMap = new Map<string, FigmaPlanFrame>();
+      const screenMetaUpdates: Record<string, PrototypeScreenMeta> = {};
+      let initialVariables: Record<string, PrototypeVariableValue> = {};
       let flowStartFigmaNodeIds: string[] = figmaPlan.flowStartFigmaNodeIds ?? [];
       let collectedDiagnostics: FigmaImportDiagnostic[] = figmaPlan.diagnostics ?? [];
       const hotspotChunks = Math.ceil(selectedFrames.length / HOTSPOT_CHUNK_SIZE);
@@ -516,6 +539,9 @@ export function PrototypeImportPanel({
           hotspots: FigmaPlanHotspot[];
           overlayTargetIds: string[];
           flowStartFigmaNodeIds?: string[];
+          auxiliaryScreens?: FigmaPlanFrame[];
+          screenMetaUpdates?: Record<string, PrototypeScreenMeta>;
+          initialVariables?: Record<string, PrototypeVariableValue>;
           diagnostics?: FigmaImportDiagnostic[];
         }>(`/api/studies/${studyId}/prototype/import/figma-hotspots`, {
           method: 'POST',
@@ -523,11 +549,21 @@ export function PrototypeImportPanel({
             fileKey: figmaPlan.fileKey,
             accessToken,
             pageId: selectedPageId || undefined,
+            allPageIds: figmaPlan.pages.map((p) => p.id),
             nodeIds: chunk.map((f) => f.figmaNodeId),
           }),
         });
         allHotspots.push(...res.hotspots);
         for (const id of res.overlayTargetIds) overlayTargetSet.add(id);
+        for (const aux of res.auxiliaryScreens ?? []) {
+          if (!auxScreensMap.has(aux.figmaNodeId)) auxScreensMap.set(aux.figmaNodeId, aux);
+        }
+        if (res.screenMetaUpdates) {
+          Object.assign(screenMetaUpdates, res.screenMetaUpdates);
+        }
+        if (res.initialVariables) {
+          initialVariables = { ...initialVariables, ...res.initialVariables };
+        }
         if (Array.isArray(res.flowStartFigmaNodeIds) && res.flowStartFigmaNodeIds.length > 0) {
           flowStartFigmaNodeIds = res.flowStartFigmaNodeIds;
         }
@@ -536,39 +572,50 @@ export function PrototypeImportPanel({
         const done = Math.min(selectedFrames.length, i + chunk.length);
         setImportProgress({
           pct: Math.round(2 + (done / selectedFrames.length) * 18),
-          label: `Mengekstrak hotspot ${done}/${selectedFrames.length}...`,
+          label: `Mengekstrak hotspot & komponen ${done}/${selectedFrames.length}...`,
         });
       }
 
-      // Phase 2 (20–40%): render image URLs (PNG for overlays, JPG for regular frames)
+      // Combine selected frames (enriched with screenMeta) + auxiliary screens (cross-page, variants, scroll/fixed layers)
+      const selectedIdSet = new Set(selectedFrames.map((f) => f.figmaNodeId));
+      const allFramesToImport: FigmaPlanFrame[] = [
+        ...selectedFrames.map((f) => ({
+          ...f,
+          screenKind: f.screenKind ?? ('screen' as const),
+          screenMeta: screenMetaUpdates[f.figmaNodeId] ?? f.screenMeta ?? {},
+        })),
+        ...Array.from(auxScreensMap.values())
+          .filter((aux) => !selectedIdSet.has(aux.figmaNodeId))
+          .map((aux) => ({
+            ...aux,
+            screenMeta: screenMetaUpdates[aux.figmaNodeId] ?? aux.screenMeta ?? {},
+          })),
+      ];
+
+      // Phase 2 (20–40%): render image URLs with automatic scale retry for failed frames
+      const needsPng = (f: FigmaPlanFrame) =>
+        f.screenKind === 'variant' || f.screenKind === 'layer' || overlayTargetSet.has(f.figmaNodeId);
+
       const buckets = [
         {
           format: 'png' as const,
           scale: 1,
-          frames: selectedFrames.filter(
-            (f) => overlayTargetSet.has(f.figmaNodeId) && f.width >= 900,
-          ),
+          frames: allFramesToImport.filter((f) => needsPng(f) && f.width >= 900),
         },
         {
           format: 'png' as const,
           scale: 1.5,
-          frames: selectedFrames.filter(
-            (f) => overlayTargetSet.has(f.figmaNodeId) && f.width < 900,
-          ),
+          frames: allFramesToImport.filter((f) => needsPng(f) && f.width < 900),
         },
         {
           format: 'jpg' as const,
           scale: 1,
-          frames: selectedFrames.filter(
-            (f) => !overlayTargetSet.has(f.figmaNodeId) && f.width >= 900,
-          ),
+          frames: allFramesToImport.filter((f) => !needsPng(f) && f.width >= 900),
         },
         {
           format: 'jpg' as const,
           scale: 1.5,
-          frames: selectedFrames.filter(
-            (f) => !overlayTargetSet.has(f.figmaNodeId) && f.width < 900,
-          ),
+          frames: allFramesToImport.filter((f) => !needsPng(f) && f.width < 900),
         },
       ];
 
@@ -577,7 +624,9 @@ export function PrototypeImportPanel({
         0,
       );
       const imageUrlMap = new Map<string, string>();
-      const frameNameByNodeId = new Map(selectedFrames.map((f) => [f.figmaNodeId, f.name]));
+      const frameByNodeId = new Map(allFramesToImport.map((f) => [f.figmaNodeId, f]));
+      const frameNameByNodeId = new Map(allFramesToImport.map((f) => [f.figmaNodeId, f.name]));
+      const failedRenderPool: FigmaPlanFrame[] = [];
       let renderedRequested = 0;
       let renderChunkSeq = 0;
 
@@ -606,35 +655,72 @@ export function PrototypeImportPanel({
           for (const [nodeId, url] of Object.entries(images)) {
             imageUrlMap.set(nodeId, url);
           }
-          if (Array.isArray(failedRenderIds) && failedRenderIds.length > 0) {
-            totalFailed += failedRenderIds.length;
-            const missedNames = failedRenderIds.map(
-              (id) => frameNameByNodeId.get(id) ?? id,
-            );
-            failedNames.push(...missedNames);
-            collectedDiagnostics = mergeFigmaDiagnostics(collectedDiagnostics, [
-              {
-                code: 'render_null',
-                severity: 'error',
-                count: failedRenderIds.length,
-                message:
-                  'Figma gagal merender sebagian frame (kemungkinan > 32 MP, vektor/font bermasalah, atau timeout di sisi Figma). Perkecil frame atau gunakan Plugin Figma.',
-                frames: missedNames.slice(0, 25),
-              },
-            ]);
+          for (const failedId of failedRenderIds ?? []) {
+            const f = frameByNodeId.get(failedId);
+            if (f) failedRenderPool.push(f);
           }
           renderedRequested += chunk.length;
           setImportProgress({
-            pct: Math.round(20 + (renderedRequested / selectedFrames.length) * 20),
-            label: `Merender gambar ${renderedRequested}/${selectedFrames.length}...`,
+            pct: Math.round(20 + (renderedRequested / Math.max(1, allFramesToImport.length)) * 18),
+            label: `Merender gambar ${renderedRequested}/${allFramesToImport.length}...`,
           });
         }
       }
 
-      // PAT is no longer needed once Figma signed image URLs are obtained
-      setAccessToken('');
+      // Auto-retry failed renders at lower scale (0.75x -> 0.5x JPG fallback)
+      if (failedRenderPool.length > 0) {
+        const retryIds = failedRenderPool.map((f) => f.figmaNodeId);
+        let recovered = 0;
+        for (let i = 0; i < retryIds.length; i += RENDER_CHUNK_SIZE) {
+          if (cancelImportRef.current) throw new CancelledImportError();
+          const slice = retryIds.slice(i, i + RENDER_CHUNK_SIZE);
+          const retryRes = await apiFetch<{ images: Record<string, string> }>(
+            `/api/studies/${studyId}/prototype/import/figma-render-urls`,
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                fileKey: figmaPlan.fileKey,
+                accessToken,
+                nodeIds: slice,
+                format: 'jpg',
+                scale: 0.75,
+              }),
+            },
+          );
+          for (const [nodeId, url] of Object.entries(retryRes.images)) {
+            imageUrlMap.set(nodeId, url);
+            recovered += 1;
+          }
+        }
+        if (recovered > 0) {
+          collectedDiagnostics = mergeFigmaDiagnostics(collectedDiagnostics, [
+            {
+              code: 'scale_retried',
+              severity: 'info',
+              count: recovered,
+              message: `${recovered} frame besar otomatis dirender ulang pada skala lebih kecil agar tidak gagal.`,
+            },
+          ]);
+        }
+        const stillFailed = retryIds.filter((id) => !imageUrlMap.has(id));
+        if (stillFailed.length > 0) {
+          totalFailed += stillFailed.length;
+          const missedNames = stillFailed.map((id) => frameNameByNodeId.get(id) ?? id);
+          failedNames.push(...missedNames);
+          collectedDiagnostics = mergeFigmaDiagnostics(collectedDiagnostics, [
+            {
+              code: 'render_null',
+              severity: 'error',
+              count: stillFailed.length,
+              message:
+                'Figma gagal merender sebagian frame (kemungkinan > 32 MP atau timeout di sisi Figma). Perkecil frame atau gunakan Plugin Figma.',
+              frames: missedNames.slice(0, 25),
+            },
+          ]);
+        }
+      }
 
-      const renderable = selectedFrames
+      const renderable = allFramesToImport
         .map((frame, idx) => ({
           frame,
           orderIndex: idx + 1,
@@ -649,10 +735,9 @@ export function PrototypeImportPanel({
         throw new Error('Tidak ada gambar frame yang berhasil dirender oleh Figma.');
       }
 
-      // Phase 3 (40–90%): init + save screen batches
+      // Phase 3 (40–90%): init + save screen batches (with oversize scale retry before clearing PAT)
       if (cancelImportRef.current) throw new CancelledImportError();
       if (syncMode === 'replace') {
-        // Once old screens are deleted in replace mode, cancelling mid-flight would leave a partial study
         setCanCancelImport(false);
       }
       setImportProgress({ pct: 41, label: 'Menyiapkan studi...' });
@@ -665,6 +750,7 @@ export function PrototypeImportPanel({
           figmaFileKey: figmaPlan.fileKey,
           figmaFileName: figmaPlan.fileName,
           flowStartFigmaNodeIds,
+          initialVariables,
         }),
       });
 
@@ -673,6 +759,7 @@ export function PrototypeImportPanel({
       ): Promise<{
         importedCount: number;
         failedNodeIds: string[];
+        oversizeNodeIds?: string[];
         failedFrameNames?: string[];
         diagnostics?: FigmaImportDiagnostic[];
       }> => {
@@ -685,6 +772,8 @@ export function PrototypeImportPanel({
             width: frame.width,
             height: frame.height,
             scrollDirection: frame.scrollDirection,
+            screenKind: frame.screenKind ?? 'screen',
+            screenMeta: frame.screenMeta ?? {},
             imageUrl,
           })),
         });
@@ -704,24 +793,87 @@ export function PrototypeImportPanel({
       };
 
       const batchFailedNodeIds = new Set<string>();
+      const oversizeRetryQueue: typeof renderable = [];
       for (let i = 0; i < renderable.length; i += BATCH_SAVE_SIZE) {
         if (syncMode === 'merge' && cancelImportRef.current) throw new CancelledImportError();
         const batch = renderable.slice(i, i + BATCH_SAVE_SIZE);
         const batchRes = await sendBatchWithRetry(batch);
         totalImported += batchRes.importedCount;
-        totalFailed += batchRes.failedNodeIds.length;
-        for (const id of batchRes.failedNodeIds) batchFailedNodeIds.add(id);
-        if (Array.isArray(batchRes.failedFrameNames)) {
-          failedNames.push(...batchRes.failedFrameNames);
+        const oversizeSet = new Set(batchRes.oversizeNodeIds ?? []);
+        for (const id of batchRes.failedNodeIds) {
+          if (oversizeSet.has(id)) {
+            const match = batch.find((b) => b.frame.figmaNodeId === id);
+            if (match) oversizeRetryQueue.push(match);
+          } else {
+            batchFailedNodeIds.add(id);
+            totalFailed += 1;
+          }
         }
-        collectedDiagnostics = mergeFigmaDiagnostics(collectedDiagnostics, batchRes.diagnostics);
+        if (Array.isArray(batchRes.failedFrameNames) && oversizeSet.size === 0) {
+          failedNames.push(...batchRes.failedFrameNames);
+          collectedDiagnostics = mergeFigmaDiagnostics(collectedDiagnostics, batchRes.diagnostics);
+        } else if (batchRes.failedNodeIds.length > oversizeSet.size) {
+          collectedDiagnostics = mergeFigmaDiagnostics(collectedDiagnostics, batchRes.diagnostics);
+        }
 
         const processed = Math.min(renderable.length, i + batch.length);
         setImportProgress({
-          pct: Math.round(42 + (processed / renderable.length) * 48),
+          pct: Math.round(42 + (processed / renderable.length) * 44),
           label: `Menyimpan screen ${processed}/${renderable.length}...`,
         });
       }
+
+      // Retry oversize (>4MB) frames at 0.5x JPG scale automatically
+      if (oversizeRetryQueue.length > 0) {
+        setImportProgress({
+          pct: 87,
+          label: `Mengompres ulang ${oversizeRetryQueue.length} frame besar...`,
+        });
+        const retryUrlRes = await apiFetch<{ images: Record<string, string> }>(
+          `/api/studies/${studyId}/prototype/import/figma-render-urls`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              fileKey: figmaPlan.fileKey,
+              accessToken,
+              nodeIds: oversizeRetryQueue.map((item) => item.frame.figmaNodeId),
+              format: 'jpg',
+              scale: 0.5,
+            }),
+          },
+        );
+        const retryBatch = oversizeRetryQueue
+          .map((item) => ({
+            ...item,
+            imageUrl: retryUrlRes.images[item.frame.figmaNodeId] ?? '',
+          }))
+          .filter((item) => Boolean(item.imageUrl));
+        let recoveredOversize = 0;
+        for (let i = 0; i < retryBatch.length; i += BATCH_SAVE_SIZE) {
+          const res = await sendBatchWithRetry(retryBatch.slice(i, i + BATCH_SAVE_SIZE));
+          recoveredOversize += res.importedCount;
+          totalImported += res.importedCount;
+          for (const id of res.failedNodeIds) {
+            batchFailedNodeIds.add(id);
+            totalFailed += 1;
+          }
+          if (Array.isArray(res.failedFrameNames)) failedNames.push(...res.failedFrameNames);
+          collectedDiagnostics = mergeFigmaDiagnostics(collectedDiagnostics, res.diagnostics);
+        }
+        if (recoveredOversize > 0) {
+          collectedDiagnostics = mergeFigmaDiagnostics(collectedDiagnostics, [
+            {
+              code: 'scale_retried',
+              severity: 'info',
+              count: recoveredOversize,
+              message: `${recoveredOversize} frame berukuran > 4 MB berhasil diimpor ulang pada skala 0.5x.`,
+            },
+          ]);
+        }
+      }
+
+      // Clear PAT now that all Figma render calls are complete
+      setAccessToken('');
 
       // Phase 4 (90–100%): finalize hotspots grouped by screen (UUID-safe merge & atomic chunks)
       const importedNodeIds = renderable
@@ -760,6 +912,7 @@ export function PrototypeImportPanel({
             hotspots: [],
             finish: true,
             flowStartFigmaNodeIds,
+            initialVariables,
             diagnostics: collectedDiagnostics,
           }),
         });
@@ -793,6 +946,7 @@ export function PrototypeImportPanel({
               hotspots: ch.hotspots,
               finish: isLast,
               flowStartFigmaNodeIds: isLast ? flowStartFigmaNodeIds : undefined,
+              initialVariables: isLast ? initialVariables : undefined,
               diagnostics: isLast ? collectedDiagnostics : undefined,
             }),
           });
@@ -1260,9 +1414,13 @@ export function PrototypeImportPanel({
                         <span className="flex-1 min-w-0 truncate font-medium text-ios-ink">
                           {f.name}
                         </span>
-                        {f.scrollDirection === 'vertical' && (
+                        {f.scrollDirection !== 'none' && (
                           <span className="px-1.5 py-0.5 text-[11px] rounded-md bg-ios-fill text-ios-secondary border border-ios-sep shrink-0">
-                            Scroll
+                            {f.scrollDirection === 'horizontal'
+                              ? 'Scroll X'
+                              : f.scrollDirection === 'both'
+                                ? 'Scroll XY'
+                                : 'Scroll'}
                           </span>
                         )}
                         <span className="text-[11px] text-ios-secondary tabular-nums shrink-0">
