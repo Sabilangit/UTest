@@ -29,6 +29,7 @@ import {
   type PrototypeTransitionType,
   type PrototypeTriggerConfig,
   type PrototypeTriggerType,
+  type PrototypeVariableModesMap,
   type PrototypeVariableValue,
 } from '@utest/shared';
 import { apiFetch, ApiError } from '../../../api/client.js';
@@ -48,6 +49,7 @@ interface OfflineSyncBundle {
   figmaFileName?: string | null;
   flowStartFigmaNodeIds?: string[];
   initialVariables?: Record<string, PrototypeVariableValue>;
+  variableModes?: PrototypeVariableModesMap;
   diagnostics?: FigmaImportDiagnostic[];
   screens: {
     figmaNodeId: string;
@@ -131,7 +133,7 @@ class CancelledImportError extends Error {}
 const HOTSPOT_CHUNK_SIZE = 200;
 const RENDER_CHUNK_SIZE = 20;
 const BATCH_SAVE_SIZE = 5;
-const FINALIZE_HOTSPOT_CHUNK = 500;
+const FINALIZE_HOTSPOT_CHUNK = 250;
 
 function pauseMs(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -273,6 +275,7 @@ export function PrototypeImportPanel({
             ? parsed.flowStartFigmaNodeIds
             : [],
           initialVariables: parsed.initialVariables ?? {},
+          variableModes: parsed.variableModes ?? {},
         }),
       });
       if (!initRes.ok) throw new Error('Gagal memulai sync bundle.');
@@ -349,6 +352,7 @@ export function PrototypeImportPanel({
             finish: true,
             flowStartFigmaNodeIds: parsed.flowStartFigmaNodeIds ?? [],
             initialVariables: parsed.initialVariables ?? {},
+            variableModes: parsed.variableModes ?? {},
             diagnostics: baseDiagnostics,
           }),
         });
@@ -376,6 +380,7 @@ export function PrototypeImportPanel({
               finish: isLast,
               flowStartFigmaNodeIds: isLast ? (parsed.flowStartFigmaNodeIds ?? []) : undefined,
               initialVariables: isLast ? (parsed.initialVariables ?? {}) : undefined,
+              variableModes: isLast ? (parsed.variableModes ?? {}) : undefined,
               diagnostics: isLast ? baseDiagnostics : undefined,
             }),
           });
@@ -1569,6 +1574,40 @@ export function PrototypeImportPanel({
           Impor REST memproses 1 halaman per aksi. Untuk alur lintas halaman, impor halaman lain memakai mode <strong>Perbarui</strong> agar hotspot otomatis tersambung ulang.
         </p>
       )}
+
+      {(() => {
+        const activeDiag = importDiagnostics ?? lastDiagnostics;
+        const redacted = activeDiag.find((d) => d.code === 'rest_api_string_vars_redacted');
+        if (!redacted) return null;
+        return (
+          <div
+            role="status"
+            className="p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-[11.5px] text-amber-950 dark:text-amber-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-semibold">
+                  Prototype ini memakai Variabel Teks ({redacted.count.toLocaleString('id-ID')} aksi)
+                </p>
+                <p className="text-[11px] text-amber-900/90 dark:text-amber-200/90">
+                  Figma REST API (Link + PAT) mengosongkan nilai teks variabel menjadi <code className="font-mono">null</code> dan tidak merender layer tersembunyi. Impor via <strong>Plugin Figma UTest</strong> agar 100% variabel &amp; kondisi berjalan.
+                </p>
+              </div>
+            </div>
+            {tab !== 'plugin' && (
+              <button
+                type="button"
+                onClick={() => setTab('plugin')}
+                className="shrink-0 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 text-[11px] font-medium cursor-pointer utest-pressable"
+              >
+                <Puzzle className="w-3.5 h-3.5" />
+                Gunakan Plugin Figma
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       <FigmaDiagnosticsBox
         diagnostics={importDiagnostics ?? lastDiagnostics}

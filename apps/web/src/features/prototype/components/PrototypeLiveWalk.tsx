@@ -3,6 +3,7 @@ import type {
   MissionCheckpoint,
   PrototypeHotspotDto,
   PrototypeScreenDto,
+  PrototypeVariableModesMap,
   PrototypeVariableValue,
 } from '@utest/shared';
 import {
@@ -34,6 +35,7 @@ interface PrototypeLiveWalkProps {
   allScreens?: PrototypeScreenDto[];
   hotspots: PrototypeHotspotDto[];
   initialVariables?: Record<string, PrototypeVariableValue>;
+  variableModes?: PrototypeVariableModesMap;
   activeScreenId: string | null;
   missionStartScreenId: string;
   missionSuccessType: string;
@@ -56,6 +58,7 @@ export function PrototypeLiveWalk({
   allScreens,
   hotspots,
   initialVariables,
+  variableModes,
   activeScreenId,
   missionStartScreenId,
   missionSuccessType,
@@ -202,6 +205,7 @@ export function PrototypeLiveWalk({
           currentScrollTop: stageRef.current?.scrollTop ?? 0,
           currentScrollLeft: stageRef.current?.scrollLeft ?? 0,
           transientKind: meta.transientKind,
+          variableModes,
         });
 
         for (const eff of effects) {

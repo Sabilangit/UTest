@@ -5,23 +5,28 @@ import type {
   PrototypeVariableValue,
 } from '../types/index.js';
 
-const SUPPORTED_OPS = new Set<PrototypeVariableOp>([
-  'ADD',
-  'SUBTRACT',
-  'MULTIPLY',
-  'DIVIDE',
-  'EQUALS',
-  'NOT_EQUAL',
-  'LESS_THAN',
-  'LESS_THAN_OR_EQUAL',
-  'GREATER_THAN',
-  'GREATER_THAN_OR_EQUAL',
-  'AND',
-  'OR',
-  'NOT',
-  'NEGATE',
-  'STRINGIFY',
-]);
+const FIGMA_OP_ALIASES: Record<string, PrototypeVariableOp> = {
+  ADD: 'ADD',
+  ADDITION: 'ADD',
+  SUBTRACT: 'SUBTRACT',
+  SUBTRACTION: 'SUBTRACT',
+  MULTIPLY: 'MULTIPLY',
+  MULTIPLICATION: 'MULTIPLY',
+  DIVIDE: 'DIVIDE',
+  DIVISION: 'DIVIDE',
+  EQUALS: 'EQUALS',
+  NOT_EQUAL: 'NOT_EQUAL',
+  NOT_EQUALS: 'NOT_EQUAL',
+  LESS_THAN: 'LESS_THAN',
+  LESS_THAN_OR_EQUAL: 'LESS_THAN_OR_EQUAL',
+  GREATER_THAN: 'GREATER_THAN',
+  GREATER_THAN_OR_EQUAL: 'GREATER_THAN_OR_EQUAL',
+  AND: 'AND',
+  OR: 'OR',
+  NOT: 'NOT',
+  NEGATE: 'NEGATE',
+  STRINGIFY: 'STRINGIFY',
+};
 
 /**
  * Normalizes a raw Figma REST API / Plugin API VariableData or Expression object
@@ -70,24 +75,25 @@ export function normalizeFigmaExpression(raw: unknown, depth = 0): PrototypeVari
       const g = Math.round(Number(c.g ?? 0) * 255);
       const b = Math.round(Number(c.b ?? 0) * 255);
       const a = typeof c.a === 'number' ? Math.round(c.a * 1000) / 1000 : 1;
-      return { kind: 'literal', value: `rgba(${r},${g},${b},${a})` };
+      return { kind: 'literal', value: `rgba(${r}, ${g}, ${b}, ${a})` };
     }
   }
 
-  // Expression object: { expressionFunction: 'EQUALS', expressionArguments: [...] }
+  // Expression object: { expressionFunction: 'EQUALS' | 'ADDITION' | ..., expressionArguments: [...] }
   if (typeof obj.expressionFunction === 'string') {
-    const fn = obj.expressionFunction.toUpperCase() as PrototypeVariableOp;
+    const rawFn = obj.expressionFunction.toUpperCase();
+    const mappedOp = FIGMA_OP_ALIASES[rawFn];
     const rawArgs = Array.isArray(obj.expressionArguments) ? obj.expressionArguments : [];
     const args: PrototypeVariableExpr[] = [];
     for (const arg of rawArgs) {
       const norm = normalizeFigmaExpression(arg, depth + 1);
       if (norm) args.push(norm);
     }
-    if (SUPPORTED_OPS.has(fn)) {
-      return { kind: 'expr', op: fn, args };
+    if (mappedOp) {
+      return { kind: 'expr', op: mappedOp, args };
     }
     // Graceful fallback: return first evaluable argument if unsupported function (e.g. IS_TRUTHY)
-    if (fn === ('IS_TRUTHY' as string) && args.length > 0) {
+    if (rawFn === 'IS_TRUTHY' && args.length > 0) {
       return args[0];
     }
     return args[0] ?? null;
@@ -142,17 +148,21 @@ export function evaluateVariableExpr(
       return v == null ? '' : String(v);
     }
     case 'ADD': {
-      const a = evalArg(0);
-      const b = evalArg(1);
-      if (typeof a === 'string' || typeof b === 'string') {
-        return `${a ?? ''}${b ?? ''}`;
+      const vals = expr.args.map((arg) => evaluateVariableExpr(arg, vars, depth + 1));
+      if (vals.some((v) => typeof v === 'string')) {
+        return vals.map((v) => (v == null ? '' : String(v))).join('');
       }
-      return toNumber(a) + toNumber(b);
+      return vals.reduce<number>((sum, v) => sum + toNumber(v), 0);
     }
     case 'SUBTRACT':
       return toNumber(evalArg(0)) - toNumber(evalArg(1));
-    case 'MULTIPLY':
-      return toNumber(evalArg(0)) * toNumber(evalArg(1));
+    case 'MULTIPLY': {
+      if (expr.args.length === 0) return 0;
+      return expr.args.reduce<number>(
+        (prod, arg, idx) => (idx === 0 ? toNumber(evaluateVariableExpr(arg, vars, depth + 1)) : prod * toNumber(evaluateVariableExpr(arg, vars, depth + 1))),
+        0,
+      );
+    }
     case 'DIVIDE': {
       const denom = toNumber(evalArg(1));
       return denom === 0 ? 0 : toNumber(evalArg(0)) / denom;

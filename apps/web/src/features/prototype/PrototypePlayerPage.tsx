@@ -1015,6 +1015,7 @@ export function PrototypePlayerPage() {
       currentScrollTop: stageRef.current?.scrollTop ?? 0,
       currentScrollLeft: stageRef.current?.scrollLeft ?? 0,
       transientKind: meta.transientKind,
+      variableModes: config?.prototypeConfig?.variableModes,
     });
     setRuntime(nextState);
 

@@ -313,7 +313,10 @@ export function analyzePrototypeFlow(
     screenId: string;
     actionType: string;
     targetScreenId: string | null;
-    actionPayload?: { actions?: { type?: string; targetScreenId?: string | null }[] } | null;
+    actionPayload?: {
+      actions?: { type?: string; targetScreenId?: string | null; conditionalBlocks?: { actions?: unknown[] }[] }[];
+      conditionalBlocks?: { actions?: { type?: string; targetScreenId?: string | null; conditionalBlocks?: { actions?: unknown[] }[] }[] }[];
+    } | null;
   }[],
   missions: { startUrl: string; successType: string; successValue: string }[],
   options?: PrototypeFlowOptions,
@@ -370,8 +373,31 @@ export function analyzePrototypeFlow(
     actionType === 'open_url' ||
     actionType === 'change_to' ||
     actionType === 'set_variable' ||
+    actionType === 'set_variable_mode' ||
     actionType === 'conditional' ||
     actionType === 'multi_action';
+
+  const recordStepTargets = (screenId: string, steps: { type?: string; targetScreenId?: string | null; conditionalBlocks?: { actions?: unknown[] }[] }[] | undefined, depth = 0) => {
+    if (!Array.isArray(steps) || depth > 5) return;
+    for (const step of steps) {
+      if (step?.targetScreenId && validScreenIds.has(step.targetScreenId) && step.targetScreenId !== screenId) {
+        incoming.add(step.targetScreenId);
+        outgoing.add(screenId);
+        if (step.type === 'overlay' || step.type === 'swap_overlay') {
+          overlayScreenIds.add(step.targetScreenId);
+        }
+      }
+      if (Array.isArray(step?.conditionalBlocks)) {
+        for (const blk of step.conditionalBlocks) {
+          recordStepTargets(
+            screenId,
+            blk?.actions as { type?: string; targetScreenId?: string | null; conditionalBlocks?: { actions?: unknown[] }[] }[] | undefined,
+            depth + 1,
+          );
+        }
+      }
+    }
+  };
 
   for (const h of hotspots) {
     if (!validScreenIds.has(h.screenId)) continue;
@@ -394,17 +420,11 @@ export function analyzePrototypeFlow(
         overlayScreenIds.add(h.targetScreenId);
       }
     }
-    // Also inspect multi-action chain targets
-    const chain = h.actionPayload?.actions;
-    if (Array.isArray(chain)) {
-      for (const step of chain) {
-        if (step?.targetScreenId && validScreenIds.has(step.targetScreenId) && step.targetScreenId !== h.screenId) {
-          incoming.add(step.targetScreenId);
-          outgoing.add(h.screenId);
-          if (step.type === 'overlay' || step.type === 'swap_overlay') {
-            overlayScreenIds.add(step.targetScreenId);
-          }
-        }
+    // Inspect multi-action chain and conditional branch targets
+    recordStepTargets(h.screenId, h.actionPayload?.actions);
+    if (Array.isArray(h.actionPayload?.conditionalBlocks)) {
+      for (const blk of h.actionPayload.conditionalBlocks) {
+        recordStepTargets(h.screenId, blk?.actions);
       }
     }
   }
@@ -440,7 +460,10 @@ export function findShortestScreenPath(
     screenId: string;
     actionType: string;
     targetScreenId: string | null;
-    actionPayload?: { actions?: { type?: string; targetScreenId?: string | null }[] } | null;
+    actionPayload?: {
+      actions?: { type?: string; targetScreenId?: string | null; conditionalBlocks?: { actions?: unknown[] }[] }[];
+      conditionalBlocks?: { actions?: { type?: string; targetScreenId?: string | null; conditionalBlocks?: { actions?: unknown[] }[] }[] }[];
+    } | null;
   }[],
   startScreenId: string,
   targetScreenId: string,

@@ -232,4 +232,78 @@ describe('Prototype Unified Runtime Engine', () => {
     ).nextState;
     assert.equal(state.currentScreenId, secB.id);
   });
+
+  it('executes role toggle (Aksi Mahasiswa -> role label + email alias) and SET_VARIABLE_MODE cleanly', () => {
+    const login = makeScreen({ id: 's-login', name: 'Masuk' });
+    const lookups = buildScreenLookups([login]);
+
+    const variableModes = {
+      'col:theme': {
+        'mode:dark': { 'var:bg': 'rgba(24,24,27,1)', 'var:label': 'Mode Gelap' },
+      },
+    };
+
+    let state = createInitialRuntimeState(
+      login.id,
+      {
+        'VariableID:259:241': 'Dosen',
+        'VariableID:176:874': 'dosen@univ.ac.id',
+        'VariableID:176:875': 'Masukkan email',
+        'var:label': 'Mode Terang',
+      },
+      lookups.screensById,
+    );
+
+    // 1. Click "Aksi · Mahasiswa" -> updates display label & demo email variable
+    const mhsBtn = makeHotspot({
+      id: 'hs-mhs',
+      screenId: login.id,
+      actionType: 'multi_action',
+      actionPayload: {
+        actions: [
+          {
+            type: 'set_variable',
+            variableId: 'VariableID:259:241',
+            variableValue: { kind: 'literal', value: 'Mahasiswa' },
+          },
+          {
+            type: 'set_variable',
+            variableId: 'VariableID:176:874',
+            variableValue: { kind: 'literal', value: 'mahasiswa@univ.ac.id' },
+          },
+        ],
+      },
+    });
+    state = executeHotspotInRuntime(state, mhsBtn, { ...lookups, sourceScreenId: login.id }).nextState;
+    assert.equal(state.variables['VariableID:259:241'], 'Mahasiswa');
+    assert.equal(state.variables['VariableID:176:874'], 'mahasiswa@univ.ac.id');
+
+    // 2. Click "Input · Email" -> copies demo email alias into email field variable
+    const emailInput = makeHotspot({
+      id: 'hs-email',
+      screenId: login.id,
+      actionType: 'set_variable',
+      actionPayload: {
+        variableId: 'VariableID:176:875',
+        variableValue: { kind: 'alias', variableId: 'VariableID:176:874' },
+      },
+    });
+    state = executeHotspotInRuntime(state, emailInput, { ...lookups, sourceScreenId: login.id }).nextState;
+    assert.equal(state.variables['VariableID:176:875'], 'mahasiswa@univ.ac.id');
+
+    // 3. Trigger SET_VARIABLE_MODE -> applies all variables for that mode
+    const modeBtn = makeHotspot({
+      id: 'hs-mode',
+      screenId: login.id,
+      actionType: 'set_variable_mode',
+      actionPayload: { variableCollectionId: 'col:theme', variableModeId: 'mode:dark' },
+    });
+    state = executeHotspotInRuntime(state, modeBtn, {
+      ...lookups,
+      sourceScreenId: login.id,
+      variableModes,
+    }).nextState;
+    assert.equal(state.variables['var:label'], 'Mode Gelap');
+    assert.equal(state.variables['var:bg'], 'rgba(24,24,27,1)');
+  });
 });

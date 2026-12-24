@@ -6,6 +6,7 @@ import {
   type PrototypeOverlayPosition,
   type PrototypeScreenDto,
   type PrototypeTransitionType,
+  type PrototypeVariableModesMap,
   type PrototypeVariableValue,
 } from '@utest/shared';
 
@@ -70,6 +71,7 @@ export interface RuntimeContext {
   currentScrollTop?: number;
   currentScrollLeft?: number;
   transientKind?: 'hover' | 'press';
+  variableModes?: PrototypeVariableModesMap;
 }
 
 export function createInitialRuntimeState(
@@ -139,6 +141,8 @@ export function hotspotToActionSteps(hs: PrototypeHotspotDto): PrototypeActionSt
       targetVariantScreenId: payload.targetVariantScreenId ?? null,
       variableId: payload.variableId,
       variableValue: payload.variableValue ?? null,
+      variableCollectionId: payload.variableCollectionId,
+      variableModeId: payload.variableModeId,
       conditionalBlocks: payload.conditionalBlocks,
     },
   ];
@@ -181,6 +185,20 @@ function executeStepsRecursive(
         ...next,
         variables: applyVariableAction(step, next.variables),
       };
+      continue;
+    }
+
+    if (step.type === 'set_variable_mode') {
+      const modeValues =
+        step.variableCollectionId && step.variableModeId
+          ? ctx.variableModes?.[step.variableCollectionId]?.[step.variableModeId]
+          : undefined;
+      if (modeValues && Object.keys(modeValues).length > 0) {
+        next = {
+          ...next,
+          variables: { ...next.variables, ...modeValues },
+        };
+      }
       continue;
     }
 

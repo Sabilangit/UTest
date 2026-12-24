@@ -122,6 +122,7 @@ function formatHotspotFlowTag(
   if (hs.actionType === 'scroll_to') return `${trigPrefix}↓ Scroll`;
   if (hs.actionType === 'open_url') return `${trigPrefix}↗ Link`;
   if (hs.actionType === 'set_variable') return `${trigPrefix}ƒ Variabel`;
+  if (hs.actionType === 'set_variable_mode') return `${trigPrefix}◐ Mode Variabel`;
   if (hs.actionType === 'conditional') return `${trigPrefix}⑂ Kondisi`;
   if (hs.actionType === 'multi_action') {
     const target = hs.targetScreenId ? screenMap.get(hs.targetScreenId) : null;
@@ -861,6 +862,7 @@ export function PrototypeCanvasEditor({
               <option value="scroll_to">Scroll ke Area</option>
               <option value="open_url">Buka Link Eksternal</option>
               <option value="set_variable">Set Variabel</option>
+              <option value="set_variable_mode">Set Mode Variabel</option>
               <option value="conditional">Kondisional (If/Else)</option>
               <option value="multi_action">Multi-Aksi</option>
             </select>

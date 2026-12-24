@@ -43,6 +43,8 @@ interface PluginAction {
   overlayRelativePosition?: { x: number; y: number } | null;
   variableId?: string | null;
   variableValue?: unknown;
+  variableCollectionId?: string | null;
+  variableModeId?: string | null;
   conditionalBlocks?: readonly PluginConditionalBlock[];
   transition?: {
     type?: string;
@@ -77,14 +79,24 @@ interface PluginSceneNode {
   getMainComponentAsync?: () => Promise<PluginSceneNode | null>;
   characters?: string;
   fills?: readonly PluginPaint[] | symbol;
+  strokes?: readonly PluginPaint[] | symbol;
+  cornerRadius?: number | symbol;
   fontSize?: number | symbol;
   fontWeight?: number | symbol;
   textAlignHorizontal?: string;
   boundVariables?: {
     characters?: { type?: string; id?: string };
     visible?: { type?: string; id?: string };
+    fills?: readonly ({ type?: string; id?: string } | null)[];
+    strokes?: readonly ({ type?: string; id?: string } | null)[];
+    width?: { type?: string; id?: string };
+    height?: { type?: string; id?: string };
+    size?: {
+      x?: { type?: string; id?: string };
+      y?: { type?: string; id?: string };
+    };
   };
-  parent?: { id: string; type: string } | null;
+  parent?: (PluginSceneNode | { id: string; type: string; visible?: boolean; parent?: unknown }) | null;
   reactions?: readonly PluginReaction[];
   children?: readonly PluginSceneNode[];
   exportAsync?: (settings: {
@@ -107,6 +119,21 @@ interface PluginPageNode {
   loadAsync?: () => Promise<void>;
 }
 
+interface PluginLocalVariable {
+  id: string;
+  name: string;
+  resolvedType: 'BOOLEAN' | 'FLOAT' | 'STRING' | 'COLOR';
+  variableCollectionId: string;
+  valuesByMode: Record<string, unknown>;
+}
+
+interface PluginVariableCollection {
+  id: string;
+  name: string;
+  defaultModeId: string;
+  modes: readonly { modeId: string; name: string }[];
+}
+
 declare const figma: {
   fileKey?: string;
   root: {
@@ -115,6 +142,10 @@ declare const figma: {
   };
   currentPage: PluginPageNode;
   loadAllPagesAsync?: () => Promise<void>;
+  variables?: {
+    getLocalVariablesAsync?: () => Promise<PluginLocalVariable[]>;
+    getLocalVariableCollectionsAsync?: () => Promise<PluginVariableCollection[]>;
+  };
   showUI: (html: string, options?: { width?: number; height?: number; title?: string }) => void;
   ui: {
     postMessage: (msg: unknown) => void;

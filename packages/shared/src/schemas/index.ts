@@ -38,6 +38,7 @@ export const prototypeActionTypeSchema = z.enum([
   'open_url',
   'change_to',
   'set_variable',
+  'set_variable_mode',
   'conditional',
   'multi_action',
 ]);
@@ -443,6 +444,7 @@ export const figmaDiagnosticCodeSchema = z.enum([
   'fixed_layers_imported',
   'section_target_mapped',
   'scale_retried',
+  'rest_api_string_vars_redacted',
 ]);
 
 export const figmaImportDiagnosticSchema = z.object({
@@ -453,6 +455,12 @@ export const figmaImportDiagnosticSchema = z.object({
   frames: z.array(z.string().max(240)).max(25).optional(),
 });
 
+export const prototypeVariableValueSchema = z.union([z.string(), z.number(), z.boolean()]);
+export const prototypeVariableModesSchema = z.record(
+  z.string(),
+  z.record(z.string(), z.record(z.string(), prototypeVariableValueSchema)),
+);
+
 export const prototypeConfigSchema = z.object({
   viewportPreset: prototypeViewportPresetSchema.default('auto'),
   figmaFileKey: z.string().max(120).nullable().optional(),
@@ -460,9 +468,8 @@ export const prototypeConfigSchema = z.object({
   lastSyncedAt: z.string().nullable().optional(),
   flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
   lastImportDiagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
-  initialVariables: z
-    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-    .optional(),
+  initialVariables: z.record(z.string(), prototypeVariableValueSchema).optional(),
+  variableModes: prototypeVariableModesSchema.optional(),
 });
 
 export const updateScreenSchema = z.object({
@@ -509,9 +516,8 @@ export const figmaImportInitSchema = z.object({
   figmaFileKey: z.string().min(1).max(120),
   figmaFileName: z.string().max(200).nullable().optional().default(null),
   flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
-  initialVariables: z
-    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-    .optional(),
+  initialVariables: z.record(z.string(), prototypeVariableValueSchema).optional(),
+  variableModes: prototypeVariableModesSchema.optional(),
 });
 
 export const figmaRenderUrlsSchema = z.object({
@@ -534,7 +540,7 @@ export const figmaHotspotsChunkSchema = z.object({
   accessToken: z.string().min(8).max(255),
   pageId: z.string().min(1).max(120).optional(),
   allPageIds: z.array(z.string().min(1).max(120)).max(80).optional(),
-  nodeIds: z.array(z.string().min(1).max(120)).min(1).max(250),
+  nodeIds: z.array(z.string().min(1).max(120)).min(1).max(500),
 });
 
 export const figmaImportBatchFrameSchema = z.object({
@@ -562,9 +568,8 @@ export const prototypeSyncInitSchema = z.object({
   figmaFileKey: z.string().max(120).nullable().optional().default(null),
   figmaFileName: z.string().max(200).nullable().optional().default(null),
   flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
-  initialVariables: z
-    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-    .optional(),
+  initialVariables: z.record(z.string(), prototypeVariableValueSchema).optional(),
+  variableModes: prototypeVariableModesSchema.optional(),
 });
 
 export const prototypeSyncScreenSchema = z.object({
@@ -603,25 +608,23 @@ export const prototypeSyncHotspotItemSchema = z.object({
 
 export const prototypeSyncHotspotsSchema = z.object({
   syncMode: prototypeSyncModeSchema.optional().default('replace'),
-  replaceHotspotScreenNodeIds: z.array(z.string().max(120)).max(2000).optional(),
-  hotspots: z.array(prototypeSyncHotspotItemSchema).max(1000),
+  replaceHotspotScreenNodeIds: z.array(z.string().max(120)).max(5000).optional(),
+  hotspots: z.array(prototypeSyncHotspotItemSchema).max(5000),
   finish: z.boolean().optional().default(true),
   flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
-  initialVariables: z
-    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-    .optional(),
+  initialVariables: z.record(z.string(), prototypeVariableValueSchema).optional(),
+  variableModes: prototypeVariableModesSchema.optional(),
   diagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
 });
 
 export const prototypeSyncHotspotsEnvelopeSchema = z.object({
   syncMode: prototypeSyncModeSchema.optional().default('replace'),
-  replaceHotspotScreenNodeIds: z.array(z.string().max(120)).max(2000).optional(),
-  hotspots: z.array(z.unknown()).max(1000),
+  replaceHotspotScreenNodeIds: z.array(z.string().max(120)).max(5000).optional(),
+  hotspots: z.array(z.unknown()).max(5000),
   finish: z.boolean().optional().default(true),
   flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
-  initialVariables: z
-    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-    .optional(),
+  initialVariables: z.record(z.string(), prototypeVariableValueSchema).optional(),
+  variableModes: prototypeVariableModesSchema.optional(),
   diagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
 });
 
@@ -629,13 +632,12 @@ export const figmaImportFinalizeSchema = z.object({
   figmaFileKey: z.string().min(1).max(120),
   figmaFileName: z.string().max(200).nullable().optional().default(null),
   syncMode: prototypeSyncModeSchema.optional().default('replace'),
-  replaceHotspotScreenNodeIds: z.array(z.string().max(120)).max(2000).optional(),
-  hotspots: z.array(prototypeSyncHotspotItemSchema).max(1000),
+  replaceHotspotScreenNodeIds: z.array(z.string().max(120)).max(5000).optional(),
+  hotspots: z.array(prototypeSyncHotspotItemSchema).max(5000),
   finish: z.boolean().optional().default(true),
   flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
-  initialVariables: z
-    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-    .optional(),
+  initialVariables: z.record(z.string(), prototypeVariableValueSchema).optional(),
+  variableModes: prototypeVariableModesSchema.optional(),
   diagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
 });
 
@@ -643,13 +645,12 @@ export const figmaImportFinalizeEnvelopeSchema = z.object({
   figmaFileKey: z.string().min(1).max(120),
   figmaFileName: z.string().max(200).nullable().optional().default(null),
   syncMode: prototypeSyncModeSchema.optional().default('replace'),
-  replaceHotspotScreenNodeIds: z.array(z.string().max(120)).max(2000).optional(),
-  hotspots: z.array(z.unknown()).max(1000),
+  replaceHotspotScreenNodeIds: z.array(z.string().max(120)).max(5000).optional(),
+  hotspots: z.array(z.unknown()).max(5000),
   finish: z.boolean().optional().default(true),
   flowStartFigmaNodeIds: z.array(z.string().max(120)).max(100).optional(),
-  initialVariables: z
-    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-    .optional(),
+  initialVariables: z.record(z.string(), prototypeVariableValueSchema).optional(),
+  variableModes: prototypeVariableModesSchema.optional(),
   diagnostics: z.array(figmaImportDiagnosticSchema).max(30).optional(),
 });
 

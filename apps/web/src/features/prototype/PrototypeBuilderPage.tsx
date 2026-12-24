@@ -1084,6 +1084,7 @@ export function PrototypeBuilderPage({ user }: { user: AuthUser }) {
             allScreens={allScreens}
             hotspots={hotspots}
             initialVariables={prototypeConfig.initialVariables}
+            variableModes={prototypeConfig.variableModes}
             activeScreenId={activeScreenId}
             missionStartScreenId={missionDraft?.startUrl ?? ''}
             missionSuccessType={missionDraft?.successType ?? 'screen_reached'}

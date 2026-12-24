@@ -246,6 +246,10 @@ publicPrototypeRoutes.post('/sync/init', async (c) => {
           parsed.data.initialVariables ??
           study.prototypeConfig?.initialVariables ??
           {},
+        variableModes:
+          parsed.data.variableModes ??
+          study.prototypeConfig?.variableModes ??
+          {},
       },
       updatedAt: new Date(),
     })
@@ -427,6 +431,10 @@ publicPrototypeRoutes.post('/sync/hotspots', async (c) => {
           initialVariables:
             parsed.data.initialVariables ??
             study?.prototypeConfig?.initialVariables ??
+            {},
+          variableModes:
+            parsed.data.variableModes ??
+            study?.prototypeConfig?.variableModes ??
             {},
         },
       })

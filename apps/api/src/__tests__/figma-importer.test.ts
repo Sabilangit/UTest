@@ -449,4 +449,99 @@ describe('Figma REST Importer — Universal Hotspot, Component, Variable, Overla
     // Root hotspots have lower zIndex than child hotspots
     assert.ok((delayHs.zIndex ?? 0) < (scrollHs.zIndex ?? 0));
   });
+
+  it('detects Figma REST API null string redaction, captures ancestor bgColor, fills/size bindings, and SET_VARIABLE_MODE', () => {
+    const page: FigmaPageNode = {
+      id: '0:1',
+      name: 'Login',
+      type: 'CANVAS',
+      children: [
+        {
+          id: '176:887',
+          name: 'Masuk · Akun belum memiliki password',
+          type: 'FRAME',
+          absoluteBoundingBox: { x: 0, y: 0, width: 1440, height: 900 },
+          fills: [{ type: 'SOLID', color: { r: 0.98, g: 0.96, b: 0.92, a: 1 } }],
+          children: [
+            {
+              id: '176:919',
+              name: 'Aksi · Mahasiswa',
+              type: 'FRAME',
+              absoluteBoundingBox: { x: 776, y: 247, width: 111, height: 46 },
+              interactions: [
+                {
+                  trigger: { type: 'ON_CLICK' },
+                  actions: [
+                    {
+                      type: 'SET_VARIABLE',
+                      variableId: 'VariableID:259:241',
+                      variableValue: { value: null, type: 'STRING', resolvedType: 'STRING' },
+                    },
+                    {
+                      type: 'SET_VARIABLE_MODE',
+                      variableCollectionId: 'Col:1',
+                      variableModeId: 'Mode:mhs',
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              id: '176:925',
+              name: 'Role Label',
+              type: 'TEXT',
+              characters: 'Dosen',
+              absoluteBoundingBox: { x: 863, y: 301, width: 41, height: 18 },
+              boundVariables: {
+                characters: { type: 'VARIABLE_ALIAS', id: 'VariableID:259:241' },
+                fills: [{ type: 'VARIABLE_ALIAS', id: 'VariableID:role_color' }],
+              },
+            },
+            {
+              id: '176:950',
+              name: 'Progress Fill',
+              type: 'FRAME',
+              absoluteBoundingBox: { x: 100, y: 400, width: 200, height: 8 },
+              fills: [{ type: 'SOLID', color: { r: 0.1, g: 0.5, b: 0.3, a: 1 } }],
+              boundVariables: {
+                size: { x: { type: 'VARIABLE_ALIAS', id: 'VariableID:prog_w' } },
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    const res = extractPrototypeDataFromPages({
+      pages: [page],
+      selectedNodeIds: ['176:887'],
+      activePageId: '0:1',
+    });
+
+    // Emits explicit warning about Figma REST API string literal null redaction
+    const redactedDiag = res.diagnostics.find((d) => d.code === 'rest_api_string_vars_redacted');
+    assert.ok(redactedDiag, 'expected rest_api_string_vars_redacted diagnostic');
+    assert.equal(redactedDiag.severity, 'warning');
+    assert.equal(redactedDiag.count, 1);
+
+    // Captures SET_VARIABLE_MODE in multi_action chain
+    const mhsHs = res.hotspots.find((h) => h.figmaNodeId === '176:919');
+    assert.equal(mhsHs?.actionType, 'multi_action');
+    assert.ok(
+      mhsHs?.actionPayload?.actions?.some(
+        (s) => s.type === 'set_variable_mode' && s.variableCollectionId === 'Col:1' && s.variableModeId === 'Mode:mhs',
+      ),
+    );
+
+    // Captures parent cream bgColor, colorVariableId, and width_px progress bar binding
+    const bindings = res.screenMetaUpdates['176:887']?.variableBindings ?? [];
+    const roleBinding = bindings.find((b) => b.kind === 'text' && b.variableId === 'VariableID:259:241');
+    assert.ok(roleBinding);
+    assert.equal(roleBinding.bgColor, 'rgba(250, 245, 235, 1)');
+    assert.equal(roleBinding.colorVariableId, 'VariableID:role_color');
+
+    const widthBinding = bindings.find((b) => b.kind === 'width_px' && b.variableId === 'VariableID:prog_w');
+    assert.ok(widthBinding);
+    assert.equal(widthBinding.defaultPx, 200);
+  });
 });

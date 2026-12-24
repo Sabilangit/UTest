@@ -28,6 +28,7 @@ export type PrototypeActionType =
   | 'open_url'
   | 'change_to'
   | 'set_variable'
+  | 'set_variable_mode'
   | 'conditional'
   | 'multi_action';
 export type PrototypeTransitionType =
@@ -90,6 +91,7 @@ export interface PrototypeActionStep {
     | 'open_url'
     | 'change_to'
     | 'set_variable'
+    | 'set_variable_mode'
     | 'conditional';
   targetScreenId?: string | null;
   targetFigmaNodeId?: string | null;
@@ -112,6 +114,8 @@ export interface PrototypeActionStep {
   targetVariantScreenId?: string | null;
   variableId?: string;
   variableValue?: PrototypeVariableExpr | null;
+  variableCollectionId?: string;
+  variableModeId?: string;
   conditionalBlocks?: {
     condition?: PrototypeVariableExpr | null;
     actions: PrototypeActionStep[];
@@ -136,6 +140,9 @@ export interface PrototypeActionPayload {
   targetVariantScreenId?: string | null;
   variableId?: string;
   variableValue?: PrototypeVariableExpr | null;
+  variableCollectionId?: string;
+  variableModeId?: string;
+  visibilityVariableId?: string;
   conditionalBlocks?: {
     condition?: PrototypeVariableExpr | null;
     actions: PrototypeActionStep[];
@@ -184,7 +191,14 @@ export interface PrototypeFixedLayerMeta {
 export interface PrototypeVariableBindingMeta {
   nodeId: string;
   variableId: string;
-  kind: 'text' | 'visible_text' | 'visible_layer';
+  kind:
+    | 'text'
+    | 'visible_text'
+    | 'visible_layer'
+    | 'fill_color'
+    | 'stroke_color'
+    | 'width_px'
+    | 'height_px';
   xPct: number;
   yPct: number;
   wPct: number;
@@ -196,7 +210,12 @@ export interface PrototypeVariableBindingMeta {
   fontSizePx?: number;
   fontWeight?: number;
   color?: string;
+  colorVariableId?: string;
   bgColor?: string;
+  defaultColor?: string;
+  borderRadiusPx?: number;
+  defaultPx?: number;
+  multiline?: boolean;
   textAlign?: 'left' | 'center' | 'right';
 }
 
@@ -239,7 +258,8 @@ export type FigmaDiagnosticCode =
   | 'nested_scroll_imported'
   | 'fixed_layers_imported'
   | 'section_target_mapped'
-  | 'scale_retried';
+  | 'scale_retried'
+  | 'rest_api_string_vars_redacted';
 
 export interface FigmaImportDiagnostic {
   code: FigmaDiagnosticCode;
@@ -249,6 +269,11 @@ export interface FigmaImportDiagnostic {
   frames?: string[];
 }
 
+export type PrototypeVariableModesMap = Record<
+  string,
+  Record<string, Record<string, PrototypeVariableValue>>
+>;
+
 export interface PrototypeConfig {
   viewportPreset: PrototypeViewportPreset;
   figmaFileKey: string | null;
@@ -257,6 +282,7 @@ export interface PrototypeConfig {
   flowStartFigmaNodeIds?: string[];
   lastImportDiagnostics?: FigmaImportDiagnostic[];
   initialVariables?: Record<string, PrototypeVariableValue>;
+  variableModes?: PrototypeVariableModesMap;
 }
 
 export interface PrototypeScreenDto {

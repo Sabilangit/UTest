@@ -547,6 +547,7 @@ prototypeRoutes.post('/:studyId/prototype/import/figma-finalize', async (c) => {
     finish: parsed.data.finish,
     flowStartFigmaNodeIds: parsed.data.flowStartFigmaNodeIds,
     initialVariables: parsed.data.initialVariables,
+    variableModes: parsed.data.variableModes,
     diagnostics: mergeFigmaDiagnostics(parsed.data.diagnostics, itemDiagnostics),
   });
   if (parsed.data.finish !== false) {

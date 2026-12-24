@@ -224,6 +224,70 @@ describe('Figma prototype shared helpers', () => {
     assert.equal(matchesFigmaKeyCodes({ key: 'Enter', keyCode: 13 }, [13]), true);
     assert.equal(matchesFigmaKeyCodes({ key: 'a' }, [65]), true);
     assert.equal(matchesFigmaKeyCodes({ key: 'b' }, [65]), false);
+
+    // Real Figma expressionFunction names: ADDITION, SUBTRACTION, MULTIPLICATION, DIVISION, STRINGIFY
+    const addExpr = normalizeFigmaExpression({
+      type: 'EXPRESSION',
+      value: {
+        expressionFunction: 'ADDITION',
+        expressionArguments: [
+          { type: 'FLOAT', value: 10 },
+          { type: 'FLOAT', value: 5 },
+          { type: 'FLOAT', value: 3 },
+        ],
+      },
+    });
+    assert.equal(evaluateVariableExpr(addExpr, {}), 18);
+
+    const concatExpr = normalizeFigmaExpression({
+      type: 'EXPRESSION',
+      value: {
+        expressionFunction: 'ADDITION',
+        expressionArguments: [
+          { type: 'STRING', value: 'Bab ' },
+          {
+            type: 'EXPRESSION',
+            value: {
+              expressionFunction: 'STRINGIFY',
+              expressionArguments: [
+                {
+                  type: 'EXPRESSION',
+                  value: {
+                    expressionFunction: 'SUBTRACTION',
+                    expressionArguments: [
+                      { type: 'FLOAT', value: 6 },
+                      { type: 'FLOAT', value: 2 },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    assert.equal(evaluateVariableExpr(concatExpr, {}), 'Bab 4');
+
+    const divExpr = normalizeFigmaExpression({
+      type: 'EXPRESSION',
+      value: {
+        expressionFunction: 'DIVISION',
+        expressionArguments: [
+          {
+            type: 'EXPRESSION',
+            value: {
+              expressionFunction: 'MULTIPLICATION',
+              expressionArguments: [
+                { type: 'FLOAT', value: 60 },
+                { type: 'FLOAT', value: 6.24 },
+              ],
+            },
+          },
+          { type: 'FLOAT', value: 100 },
+        ],
+      },
+    });
+    assert.equal(Math.round(Number(evaluateVariableExpr(divExpr, {})) * 100) / 100, 3.74);
   });
 
   it('handles overlays, self-loops, hotspot_click goals, and multiple flow starts in flow health', () => {

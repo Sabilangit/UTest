@@ -31,6 +31,7 @@ import {
   type PrototypeTriggerConfig,
   type PrototypeTriggerType,
   type PrototypeVariableBindingMeta,
+  type PrototypeVariableModesMap,
   type PrototypeVariableValue,
 } from '@utest/shared';
 import { db } from '../db/index.js';
@@ -100,6 +101,8 @@ export interface FigmaAction {
   overlayRelativePosition?: { x: number; y: number } | null;
   variableId?: string | null;
   variableValue?: unknown;
+  variableCollectionId?: string | null;
+  variableModeId?: string | null;
   conditionalBlocks?: FigmaConditionalBlock[];
   transition?: {
     type?: string;
@@ -134,6 +137,8 @@ export interface FigmaNode {
   transitionDuration?: number;
   characters?: string;
   fills?: FigmaPaint[];
+  strokes?: FigmaPaint[];
+  cornerRadius?: number;
   style?: {
     fontFamily?: string;
     fontSize?: number;
@@ -143,6 +148,14 @@ export interface FigmaNode {
   boundVariables?: {
     characters?: { type?: string; id?: string };
     visible?: { type?: string; id?: string };
+    fills?: ({ type?: string; id?: string } | null)[];
+    strokes?: ({ type?: string; id?: string } | null)[];
+    width?: { type?: string; id?: string };
+    height?: { type?: string; id?: string };
+    size?: {
+      x?: { type?: string; id?: string };
+      y?: { type?: string; id?: string };
+    };
   };
   children?: FigmaNode[];
   interactions?: FigmaInteraction[];
@@ -602,6 +615,26 @@ interface ExtractionContext {
   collectedStepsForVars: PrototypeActionStep[];
   seedVariables: Record<string, PrototypeVariableValue>;
   isAuxiliarySubtree?: boolean;
+  currentBgColor?: string;
+  activeVisibilityVarId?: string;
+}
+
+function countRedactedRestStrings(raw: unknown, depth = 0): number {
+  if (!raw || typeof raw !== 'object' || depth > 12) return 0;
+  const obj = raw as Record<string, unknown>;
+  if (obj.type === 'STRING' && (obj.value === null || obj.value === undefined)) {
+    return 1;
+  }
+  let count = 0;
+  if (obj.type === 'EXPRESSION' && obj.value) {
+    count += countRedactedRestStrings(obj.value, depth + 1);
+  }
+  if (Array.isArray(obj.expressionArguments)) {
+    for (const arg of obj.expressionArguments) {
+      count += countRedactedRestStrings(arg, depth + 1);
+    }
+  }
+  return count;
 }
 
 function findEnclosingInstanceForVariant(
@@ -661,6 +694,16 @@ function convertFigmaActionToStep(
   }
 
   if (action.type === 'SET_VARIABLE' && action.variableId) {
+    const redacted = countRedactedRestStrings(action.variableValue);
+    if (redacted > 0) {
+      diag?.add(
+        'rest_api_string_vars_redacted',
+        'warning',
+        'Figma REST API mengosongkan (null) nilai teks pada aksi Set variable / Conditional (keterbatasan API publik Figma). Untuk prototype berbasis Variabel Teks & layer tersembunyi, impor menggunakan Plugin Figma UTest agar 100% variabel berjalan.',
+        `${frameLabel}: ${nodeLabel}`,
+        redacted,
+      );
+    }
     const expr = normalizeFigmaExpression(action.variableValue);
     return {
       type: 'set_variable',
@@ -669,9 +712,27 @@ function convertFigmaActionToStep(
     };
   }
 
+  if (action.type === 'SET_VARIABLE_MODE' && action.variableCollectionId && action.variableModeId) {
+    return {
+      type: 'set_variable_mode',
+      variableCollectionId: action.variableCollectionId,
+      variableModeId: action.variableModeId,
+    };
+  }
+
   if (action.type === 'CONDITIONAL' && Array.isArray(action.conditionalBlocks)) {
     const blocks: { condition?: ReturnType<typeof normalizeFigmaExpression>; actions: PrototypeActionStep[] }[] = [];
     for (const blk of action.conditionalBlocks) {
+      const redacted = blk.condition ? countRedactedRestStrings(blk.condition) : 0;
+      if (redacted > 0) {
+        diag?.add(
+          'rest_api_string_vars_redacted',
+          'warning',
+          'Figma REST API mengosongkan (null) nilai teks pada aksi Set variable / Conditional (keterbatasan API publik Figma). Untuk prototype berbasis Variabel Teks & layer tersembunyi, impor menggunakan Plugin Figma UTest agar 100% variabel berjalan.',
+          `${frameLabel}: ${nodeLabel}`,
+          redacted,
+        );
+      }
       const cond = blk.condition ? normalizeFigmaExpression(blk.condition) : null;
       const subActions: PrototypeActionStep[] = [];
       for (const sub of blk.actions ?? []) {
@@ -905,6 +966,8 @@ function summarizeStepIntoHotspotFields(steps: PrototypeActionStep[]): {
       ...(s.targetVariantFigmaNodeId ? { targetVariantFigmaNodeId: s.targetVariantFigmaNodeId } : {}),
       ...(s.variableId ? { variableId: s.variableId } : {}),
       ...(s.variableValue !== undefined ? { variableValue: s.variableValue } : {}),
+      ...(s.variableCollectionId ? { variableCollectionId: s.variableCollectionId } : {}),
+      ...(s.variableModeId ? { variableModeId: s.variableModeId } : {}),
       ...(s.conditionalBlocks ? { conditionalBlocks: s.conditionalBlocks } : {}),
     };
     return {
@@ -945,10 +1008,20 @@ function recordVariableBindingIfAny(node: FigmaNode, ctx: ExtractionContext) {
   const bounds = clipHotspotBounds(box, ctx.frameBox, ctx.activeClipRects);
   if (!bounds) return;
 
-  const textColor = getSolidFillCss(node.fills);
+  const fillColor = getSolidFillCss(node.fills);
   const alignRaw = node.style?.textAlignHorizontal?.toLowerCase();
   const textAlign: 'left' | 'center' | 'right' =
     alignRaw === 'center' ? 'center' : alignRaw === 'right' ? 'right' : 'left';
+  const fontSizePx = node.style?.fontSize ?? 14;
+  const fontWeight = node.style?.fontWeight ?? 400;
+  const cornerRadiusPx =
+    typeof node.cornerRadius === 'number' && node.cornerRadius > 0
+      ? Math.round(node.cornerRadius)
+      : undefined;
+  const fillAlias = Array.isArray(bv.fills) ? bv.fills.find((f) => f && f.id) : undefined;
+  const strokeAlias = Array.isArray(bv.strokes) ? bv.strokes.find((f) => f && f.id) : undefined;
+  const widthVarId = bv.width?.id || bv.size?.x?.id || undefined;
+  const heightVarId = bv.height?.id || bv.size?.y?.id || undefined;
 
   if (bv.characters?.id && node.type === 'TEXT') {
     const varId = bv.characters.id;
@@ -956,50 +1029,123 @@ function recordVariableBindingIfAny(node: FigmaNode, ctx: ExtractionContext) {
     if (!Object.prototype.hasOwnProperty.call(ctx.seedVariables, varId)) {
       ctx.seedVariables[varId] = defaultText;
     }
+    const multiline = defaultText.includes('\n') || box.height > fontSizePx * 1.9;
     ctx.variableBindings.push({
       nodeId: sanitizeFigmaNodeId(node.id),
       variableId: varId,
       kind: 'text',
       ...bounds,
       defaultText,
-      fontSizePx: node.style?.fontSize ?? 14,
-      fontWeight: node.style?.fontWeight ?? 400,
-      color: textColor ?? '#111827',
+      fontSizePx,
+      fontWeight,
+      color: fillColor ?? '#111827',
+      ...(fillAlias?.id ? { colorVariableId: fillAlias.id } : {}),
+      ...(ctx.currentBgColor ? { bgColor: ctx.currentBgColor } : {}),
+      ...(multiline ? { multiline: true } : {}),
       textAlign,
     });
   }
 
-  if (bv.visible?.id) {
+  if (bv.visible?.id && node.id !== ctx.screenFigmaNodeId) {
     const varId = bv.visible.id;
     const initialVisible = node.visible !== false;
     if (!Object.prototype.hasOwnProperty.call(ctx.seedVariables, varId)) {
       ctx.seedVariables[varId] = initialVisible;
     }
     if (node.type === 'TEXT') {
+      const defaultText = node.characters ?? '';
+      const multiline = defaultText.includes('\n') || box.height > fontSizePx * 1.9;
       ctx.variableBindings.push({
         nodeId: sanitizeFigmaNodeId(node.id),
         variableId: varId,
         kind: 'visible_text',
         ...bounds,
-        defaultText: node.characters ?? '',
+        defaultText,
         initialVisible,
-        fontSizePx: node.style?.fontSize ?? 14,
-        fontWeight: node.style?.fontWeight ?? 400,
-        color: textColor ?? '#111827',
+        fontSizePx,
+        fontWeight,
+        color: fillColor ?? '#111827',
+        ...(ctx.currentBgColor ? { bgColor: ctx.currentBgColor } : {}),
+        ...(multiline ? { multiline: true } : {}),
         textAlign,
       });
     } else if (hasPositiveBounds(node)) {
       const safeLayerId = sanitizeFigmaNodeId(node.id);
-      ctx.auxiliaryLayerNodes.set(node.id, node);
+      // Note: initially-visible layers hide via bgColor mask (0 extra PNGs);
+      // Figma REST /v1/images returns null for visible:false nodes, so only Plugin can render hidden layers.
       ctx.variableBindings.push({
         nodeId: safeLayerId,
         variableId: varId,
         kind: 'visible_layer',
         ...bounds,
         initialVisible,
-        layerFigmaNodeId: safeLayerId,
+        ...(ctx.currentBgColor ? { bgColor: ctx.currentBgColor } : {}),
+        ...(cornerRadiusPx ? { borderRadiusPx: cornerRadiusPx } : {}),
       });
     }
+  }
+
+  if (node.type !== 'TEXT' && fillAlias?.id) {
+    if (!Object.prototype.hasOwnProperty.call(ctx.seedVariables, fillAlias.id) && fillColor) {
+      ctx.seedVariables[fillAlias.id] = fillColor;
+    }
+    ctx.variableBindings.push({
+      nodeId: sanitizeFigmaNodeId(node.id),
+      variableId: fillAlias.id,
+      kind: 'fill_color',
+      ...bounds,
+      ...(fillColor ? { defaultColor: fillColor } : {}),
+      ...(cornerRadiusPx ? { borderRadiusPx: cornerRadiusPx } : {}),
+    });
+  }
+
+  if (node.type !== 'TEXT' && strokeAlias?.id) {
+    const strokeColor = getSolidFillCss(node.strokes);
+    if (!Object.prototype.hasOwnProperty.call(ctx.seedVariables, strokeAlias.id) && strokeColor) {
+      ctx.seedVariables[strokeAlias.id] = strokeColor;
+    }
+    ctx.variableBindings.push({
+      nodeId: sanitizeFigmaNodeId(node.id),
+      variableId: strokeAlias.id,
+      kind: 'stroke_color',
+      ...bounds,
+      ...(strokeColor ? { defaultColor: strokeColor } : {}),
+      ...(cornerRadiusPx ? { borderRadiusPx: cornerRadiusPx } : {}),
+    });
+  }
+
+  if (widthVarId) {
+    const defPx = Math.round(box.width * 100) / 100;
+    if (!Object.prototype.hasOwnProperty.call(ctx.seedVariables, widthVarId)) {
+      ctx.seedVariables[widthVarId] = defPx;
+    }
+    ctx.variableBindings.push({
+      nodeId: sanitizeFigmaNodeId(node.id),
+      variableId: widthVarId,
+      kind: 'width_px',
+      ...bounds,
+      defaultPx: defPx,
+      ...(fillColor ? { color: fillColor } : {}),
+      ...(ctx.currentBgColor ? { bgColor: ctx.currentBgColor } : {}),
+      ...(cornerRadiusPx ? { borderRadiusPx: cornerRadiusPx } : {}),
+    });
+  }
+
+  if (heightVarId) {
+    const defPx = Math.round(box.height * 100) / 100;
+    if (!Object.prototype.hasOwnProperty.call(ctx.seedVariables, heightVarId)) {
+      ctx.seedVariables[heightVarId] = defPx;
+    }
+    ctx.variableBindings.push({
+      nodeId: sanitizeFigmaNodeId(node.id),
+      variableId: heightVarId,
+      kind: 'height_px',
+      ...bounds,
+      defaultPx: defPx,
+      ...(fillColor ? { color: fillColor } : {}),
+      ...(ctx.currentBgColor ? { bgColor: ctx.currentBgColor } : {}),
+      ...(cornerRadiusPx ? { borderRadiusPx: cornerRadiusPx } : {}),
+    });
   }
 }
 
@@ -1047,10 +1193,12 @@ export function collectHotspotsFromNode(
     collectedStepsForVars: ctx?.collectedStepsForVars ?? [],
     seedVariables: ctx?.seedVariables ?? {},
     isAuxiliarySubtree: ctx?.isAuxiliarySubtree ?? false,
+    currentBgColor: ctx?.currentBgColor,
+    activeVisibilityVarId: ctx?.activeVisibilityVarId,
   };
 
-  // Capture variable-bound visibility BEFORE skipping hidden nodes (hidden text/layers shown via SET_VARIABLE!)
-  if (node.boundVariables?.visible?.id || node.boundVariables?.characters?.id) {
+  // Capture variable bindings BEFORE skipping hidden nodes (hidden text/layers shown via SET_VARIABLE!)
+  if (node.boundVariables) {
     recordVariableBindingIfAny(node, fullCtx);
   }
 
@@ -1059,6 +1207,12 @@ export function collectHotspotsFromNode(
   const isRoot = node.id === screenFigmaNodeId;
   const box = node.absoluteBoundingBox;
   const nodeLabel = (node.name || 'Hotspot').slice(0, 160);
+  const nodeFillColor = getSolidFillCss(node.fills);
+  const nextBgColor = node.type !== 'TEXT' && nodeFillColor ? nodeFillColor : fullCtx.currentBgColor;
+  const nextVisVarId =
+    !isRoot && node.boundVariables?.visible?.id
+      ? node.boundVariables.visible.id
+      : fullCtx.activeVisibilityVarId;
 
   // Detect Fixed / Sticky bars on scrollable top-level screens (extract as separate pinned layer)
   if (
@@ -1240,6 +1394,9 @@ export function collectHotspotsFromNode(
       }
 
       const summary = summarizeStepIntoHotspotFields(steps);
+      const payloadWithVis = nextVisVarId
+        ? { ...summary.actionPayload, visibilityVariableId: nextVisVarId }
+        : summary.actionPayload;
 
       out.push({
         screenFigmaNodeId: sanitizeFigmaNodeId(screenFigmaNodeId),
@@ -1250,7 +1407,7 @@ export function collectHotspotsFromNode(
         triggerType: trigType,
         triggerConfig,
         actionType: summary.actionType,
-        actionPayload: summary.actionPayload,
+        actionPayload: payloadWithVis,
         targetFigmaNodeId: summary.targetFigmaNodeId,
         transitionType: summary.transitionType,
         overlayPosition: summary.overlayPosition,
@@ -1301,6 +1458,8 @@ export function collectHotspotsFromNode(
       collectHotspotsFromNode(child, screenFigmaNodeId, frameBox, out, {
         ...nodeCtx,
         activeClipRects: nextClips,
+        currentBgColor: nextBgColor,
+        activeVisibilityVarId: nextVisVarId,
       });
     }
   }
@@ -2096,6 +2255,7 @@ export async function initFigmaImport(params: {
   figmaFileName: string | null;
   flowStartFigmaNodeIds?: string[];
   initialVariables?: Record<string, PrototypeVariableValue>;
+  variableModes?: PrototypeVariableModesMap;
 }) {
   if (params.syncMode !== 'merge' && params.replaceExisting) {
     await db.delete(prototypeScreens).where(eq(prototypeScreens.studyId, params.studyId));
@@ -2121,6 +2281,8 @@ export async function initFigmaImport(params: {
         lastImportDiagnostics: currentStudy?.prototypeConfig?.lastImportDiagnostics ?? [],
         initialVariables:
           params.initialVariables ?? currentStudy?.prototypeConfig?.initialVariables ?? {},
+        variableModes:
+          params.variableModes ?? currentStudy?.prototypeConfig?.variableModes ?? {},
       },
       updatedAt: new Date(),
     })
@@ -2307,6 +2469,7 @@ export async function finalizeFigmaImport(params: {
   finish?: boolean;
   flowStartFigmaNodeIds?: string[];
   initialVariables?: Record<string, PrototypeVariableValue>;
+  variableModes?: PrototypeVariableModesMap;
   diagnostics?: FigmaImportDiagnostic[];
   preloadedScreens?: {
     id: string;
@@ -2372,6 +2535,8 @@ export async function finalizeFigmaImport(params: {
             [],
           lastImportDiagnostics: finalDiagnostics.slice(0, 30),
           initialVariables: mergedVars,
+          variableModes:
+            params.variableModes ?? currentStudy?.prototypeConfig?.variableModes ?? {},
         },
       })
       .where(eq(studies.id, params.studyId));

@@ -344,6 +344,15 @@ function SurfaceInteractiveLayer({
         if (hs.triggerType === 'after_timeout' || hs.triggerType === 'on_key_down') {
           return null;
         }
+        // Hide/disable hotspots nested inside a visibility-bound container that is currently hidden
+        const visVarId = hs.actionPayload?.visibilityVariableId;
+        if (
+          visVarId &&
+          Object.prototype.hasOwnProperty.call(runtime.variables, visVarId) &&
+          !runtime.variables[visVarId]
+        ) {
+          return null;
+        }
 
         const isSpotlit = mode === 'player' && interactiveEnabled && spotlightHotspotId === hs.id;
         const blocked = isHotspotBlocked ? isHotspotBlocked(hs) : false;
@@ -577,33 +586,52 @@ function SurfaceInteractiveLayer({
         );
       })}
 
-      {/* 4. Variable Text & Visibility Bindings (SET_VARIABLE live text/layer updates!) */}
+      {/* 4. Variable Text, Visibility, Fill/Stroke & Dynamic Size Bindings */}
       {variableBindings.map((b) => {
         const hasVal = Object.prototype.hasOwnProperty.call(runtime.variables, b.variableId);
         const currentVal: PrototypeVariableValue | undefined = hasVal
           ? runtime.variables[b.variableId]
           : undefined;
+        // Scale typography proportionally to the rendered stage width using container query units (cqw)
+        const cqwFontSize = b.fontSizePx
+          ? `${Math.max(0.5, (b.fontSizePx / Math.max(1, surfaceScreen.width)) * 100)}cqw`
+          : `${Math.max(0.7, (14 / Math.max(1, surfaceScreen.width)) * 100)}cqw`;
+        const maskBg = b.bgColor || '#ffffff';
+        const radiusPx = b.borderRadiusPx ? `${b.borderRadiusPx}px` : undefined;
 
         if (b.kind === 'text') {
-          if (currentVal === undefined) return null;
-          const displayText = String(currentVal);
-          if (displayText === (b.defaultText ?? '')) return null;
-          const scalePct = b.fontSizePx
-            ? Math.max(10, Math.min(36, Math.round(b.fontSizePx)))
-            : 14;
+          const dynColor =
+            b.colorVariableId &&
+            Object.prototype.hasOwnProperty.call(runtime.variables, b.colorVariableId) &&
+            typeof runtime.variables[b.colorVariableId] === 'string'
+              ? String(runtime.variables[b.colorVariableId])
+              : undefined;
+          const displayText = currentVal !== undefined ? String(currentVal) : (b.defaultText ?? '');
+          const textChanged = currentVal !== undefined && displayText !== (b.defaultText ?? '');
+          const colorChanged = Boolean(dynColor && dynColor !== (b.color ?? ''));
+          if (!textChanged && !colorChanged) return null;
+
+          const maxAvailWPct = Math.max(b.wPct, Math.min(100 - b.xPct - 0.5, 98));
           return (
             <div
               key={`${b.nodeId}-text`}
-              className="pointer-events-none absolute flex items-center bg-white/95 rounded px-1 overflow-hidden"
+              className={`pointer-events-none absolute flex ${b.multiline ? 'items-start' : 'items-center'}`}
               style={{
                 left: `${b.xPct}%`,
                 top: `${b.yPct}%`,
-                width: `${b.wPct}%`,
-                height: `${b.hPct}%`,
+                ...(b.multiline
+                  ? { width: `${b.wPct}%`, minHeight: `${b.hPct}%` }
+                  : {
+                      minWidth: `${b.wPct}%`,
+                      maxWidth: `${maxAvailWPct}%`,
+                      height: `${b.hPct}%`,
+                    }),
                 zIndex: 16,
-                fontSize: `${scalePct}px`,
+                backgroundColor: maskBg,
+                fontSize: cqwFontSize,
+                lineHeight: 1.25,
                 fontWeight: b.fontWeight ?? 400,
-                color: b.color ?? '#111827',
+                color: dynColor ?? b.color ?? '#111827',
                 justifyContent:
                   b.textAlign === 'center'
                     ? 'center'
@@ -612,7 +640,9 @@ function SurfaceInteractiveLayer({
                       : 'flex-start',
               }}
             >
-              <span className="truncate">{displayText}</span>
+              <span className={b.multiline ? 'whitespace-pre-wrap break-words w-full' : 'whitespace-nowrap'}>
+                {displayText}
+              </span>
             </div>
           );
         }
@@ -625,28 +655,36 @@ function SurfaceInteractiveLayer({
             return (
               <div
                 key={`${b.nodeId}-hide`}
-                className="pointer-events-none absolute bg-white"
+                className="pointer-events-none absolute"
                 style={{
                   left: `${b.xPct}%`,
                   top: `${b.yPct}%`,
                   width: `${b.wPct}%`,
                   height: `${b.hPct}%`,
                   zIndex: 16,
+                  backgroundColor: maskBg,
                 }}
               />
             );
           }
+          const maxAvailWPct = Math.max(b.wPct, Math.min(100 - b.xPct - 0.5, 98));
           return (
             <div
               key={`${b.nodeId}-show`}
-              className="pointer-events-none absolute flex items-center overflow-hidden"
+              className={`pointer-events-none absolute flex ${b.multiline ? 'items-start' : 'items-center'}`}
               style={{
                 left: `${b.xPct}%`,
                 top: `${b.yPct}%`,
-                width: `${b.wPct}%`,
-                height: `${b.hPct}%`,
+                ...(b.multiline
+                  ? { width: `${b.wPct}%`, minHeight: `${b.hPct}%` }
+                  : {
+                      minWidth: `${b.wPct}%`,
+                      maxWidth: `${maxAvailWPct}%`,
+                      height: `${b.hPct}%`,
+                    }),
                 zIndex: 16,
-                fontSize: `${Math.max(10, Math.min(36, Math.round(b.fontSizePx ?? 14)))}px`,
+                fontSize: cqwFontSize,
+                lineHeight: 1.25,
                 fontWeight: b.fontWeight ?? 400,
                 color: b.color ?? '#111827',
                 justifyContent:
@@ -657,7 +695,9 @@ function SurfaceInteractiveLayer({
                       : 'flex-start',
               }}
             >
-              <span className="truncate">{b.defaultText ?? ''}</span>
+              <span className={b.multiline ? 'whitespace-pre-wrap break-words w-full' : 'whitespace-nowrap'}>
+                {b.defaultText ?? ''}
+              </span>
             </div>
           );
         }
@@ -665,24 +705,177 @@ function SurfaceInteractiveLayer({
         if (b.kind === 'visible_layer') {
           const isNowVisible =
             currentVal !== undefined ? Boolean(currentVal) : Boolean(b.initialVisible);
-          if (!isNowVisible || isNowVisible === Boolean(b.initialVisible)) return null;
+          if (isNowVisible === Boolean(b.initialVisible)) return null;
+
+          // Initially visible -> now hidden: mask with parent background fill color
+          if (!isNowVisible) {
+            return (
+              <div
+                key={`${b.nodeId}-layer-hide`}
+                className="pointer-events-none absolute"
+                style={{
+                  left: `${b.xPct}%`,
+                  top: `${b.yPct}%`,
+                  width: `${b.wPct}%`,
+                  height: `${b.hPct}%`,
+                  zIndex: 15,
+                  backgroundColor: maskBg,
+                  borderRadius: radiusPx,
+                }}
+              />
+            );
+          }
+
+          // Initially hidden -> now visible: render exported PNG sprite WITH interactive hotspots & bindings!
           const layerScreen = b.layerScreenId ? screensById.get(b.layerScreenId) : null;
           if (!layerScreen) return null;
+          const layerHotspots = hotspotsByScreen.get(layerScreen.id) ?? [];
+          const hasInteractiveInside =
+            layerHotspots.length > 0 || (layerScreen.screenMeta?.variableBindings?.length ?? 0) > 0;
           return (
-            <img
+            <div
               key={`${b.nodeId}-layer`}
-              src={layerScreen.imageUrl}
-              alt={layerScreen.name}
-              draggable={false}
-              className="pointer-events-none absolute object-fill block select-none utest-dissolve"
+              onClick={hasInteractiveInside ? (e) => e.stopPropagation() : undefined}
+              className={`absolute utest-dissolve ${hasInteractiveInside ? '' : 'pointer-events-none'}`}
+              style={{
+                left: `${b.xPct}%`,
+                top: `${b.yPct}%`,
+                width: `${b.wPct}%`,
+                height: `${b.hPct}%`,
+                zIndex: 17,
+                containerType: 'inline-size',
+              }}
+            >
+              <img
+                src={layerScreen.imageUrl}
+                alt={layerScreen.name}
+                draggable={false}
+                className="w-full h-full object-fill block select-none pointer-events-none"
+              />
+              {hasInteractiveInside && (
+                <SurfaceInteractiveLayer
+                  surfaceScreen={layerScreen}
+                  hotspots={layerHotspots}
+                  runtime={runtime}
+                  screensById={screensById}
+                  hotspotsByScreen={hotspotsByScreen}
+                  interactiveEnabled={interactiveEnabled}
+                  mode={mode}
+                  showHotspots={showHotspots}
+                  hotspotFlash={hotspotFlash}
+                  hintOpen={hintOpen}
+                  hintText={hintText}
+                  spotlightHotspotId={spotlightHotspotId}
+                  isHotspotBlocked={isHotspotBlocked}
+                  isOverlaySurface={isOverlaySurface}
+                  surfaceRef={surfaceRef}
+                  onTriggerHotspot={onTriggerHotspot}
+                  onRevertTransient={onRevertTransient}
+                />
+              )}
+            </div>
+          );
+        }
+
+        if (b.kind === 'fill_color') {
+          if (typeof currentVal !== 'string' || !currentVal || currentVal === (b.defaultColor ?? '')) {
+            return null;
+          }
+          return (
+            <div
+              key={`${b.nodeId}-fill`}
+              className="pointer-events-none absolute mix-blend-multiply"
+              style={{
+                left: `${b.xPct}%`,
+                top: `${b.yPct}%`,
+                width: `${b.wPct}%`,
+                height: `${b.hPct}%`,
+                zIndex: 8,
+                backgroundColor: currentVal,
+                borderRadius: radiusPx,
+              }}
+            />
+          );
+        }
+
+        if (b.kind === 'stroke_color') {
+          if (typeof currentVal !== 'string' || !currentVal || currentVal === (b.defaultColor ?? '')) {
+            return null;
+          }
+          return (
+            <div
+              key={`${b.nodeId}-stroke`}
+              className="pointer-events-none absolute"
               style={{
                 left: `${b.xPct}%`,
                 top: `${b.yPct}%`,
                 width: `${b.wPct}%`,
                 height: `${b.hPct}%`,
                 zIndex: 16,
+                boxShadow: `inset 0 0 0 1.5px ${currentVal}`,
+                borderRadius: radiusPx,
               }}
             />
+          );
+        }
+
+        if (b.kind === 'width_px' && typeof currentVal === 'number') {
+          if (b.defaultPx !== undefined && Math.abs(currentVal - b.defaultPx) < 0.5) return null;
+          const newWPct = Math.max(0, Math.min(100 - b.xPct, (currentVal / Math.max(1, surfaceScreen.width)) * 100));
+          const maskWPct = Math.max(b.wPct, newWPct);
+          return (
+            <div
+              key={`${b.nodeId}-wpx`}
+              className="pointer-events-none absolute"
+              style={{
+                left: `${b.xPct}%`,
+                top: `${b.yPct}%`,
+                width: `${maskWPct}%`,
+                height: `${b.hPct}%`,
+                zIndex: 15,
+                backgroundColor: maskBg,
+                borderRadius: radiusPx,
+              }}
+            >
+              <div
+                className="h-full transition-[width] duration-200"
+                style={{
+                  width: `${maskWPct > 0 ? Math.min(100, (newWPct / maskWPct) * 100) : 0}%`,
+                  backgroundColor: b.color || '#18181b',
+                  borderRadius: radiusPx,
+                }}
+              />
+            </div>
+          );
+        }
+
+        if (b.kind === 'height_px' && typeof currentVal === 'number') {
+          if (b.defaultPx !== undefined && Math.abs(currentVal - b.defaultPx) < 0.5) return null;
+          const newHPct = Math.max(0, Math.min(100 - b.yPct, (currentVal / Math.max(1, surfaceScreen.height)) * 100));
+          const maskHPct = Math.max(b.hPct, newHPct);
+          return (
+            <div
+              key={`${b.nodeId}-hpx`}
+              className="pointer-events-none absolute"
+              style={{
+                left: `${b.xPct}%`,
+                top: `${b.yPct}%`,
+                width: `${b.wPct}%`,
+                height: `${maskHPct}%`,
+                zIndex: 15,
+                backgroundColor: maskBg,
+                borderRadius: radiusPx,
+              }}
+            >
+              <div
+                className="w-full transition-[height] duration-200"
+                style={{
+                  height: `${maskHPct > 0 ? Math.min(100, (newHPct / maskHPct) * 100) : 0}%`,
+                  backgroundColor: b.color || '#18181b',
+                  borderRadius: radiusPx,
+                }}
+              />
+            </div>
           );
         }
 
@@ -784,6 +977,7 @@ export function PrototypeInteractiveStage({
           className={`relative w-full ${transitionCls}`}
           style={{
             aspectRatio: `${screen.width} / ${screen.height}`,
+            containerType: 'inline-size',
             ...transDurationStyle,
           }}
         >
@@ -1051,6 +1245,7 @@ function OverlayStackLayer({
         style={{
           width: `${widthPct}%`,
           aspectRatio: `${overlayScreen.width} / ${overlayScreen.height}`,
+          containerType: 'inline-size',
           ...(isManual
             ? {
                 position: 'absolute',

@@ -25,6 +25,7 @@ import type {
   PrototypeTriggerConfig,
   PrototypeTriggerType,
   PrototypeVariableBindingMeta,
+  PrototypeVariableModesMap,
   PrototypeVariableValue,
 } from '../../shared/src/types/index.js';
 
@@ -364,6 +365,8 @@ function summarizeSteps(steps: PrototypeActionStep[]): {
       ...(s.targetVariantFigmaNodeId ? { targetVariantFigmaNodeId: s.targetVariantFigmaNodeId } : {}),
       ...(s.variableId ? { variableId: s.variableId } : {}),
       ...(s.variableValue !== undefined ? { variableValue: s.variableValue } : {}),
+      ...(s.variableCollectionId ? { variableCollectionId: s.variableCollectionId } : {}),
+      ...(s.variableModeId ? { variableModeId: s.variableModeId } : {}),
       ...(s.conditionalBlocks ? { conditionalBlocks: s.conditionalBlocks } : {}),
     };
     return {
@@ -478,9 +481,82 @@ async function extractCurrentPage() {
   const screenMetaByNodeId = new Map<string, PrototypeScreenMeta>();
   const discoveredVariants = new Map<string, PluginSceneNode>();
   const auxiliaryLayers = new Map<string, PluginSceneNode>();
+  const hiddenAuxiliaryLayers = new Map<string, { node: PluginSceneNode; variableId: string }>();
   const crossPageTargetIds = new Set<string>();
   const collectedStepsForVars: PrototypeActionStep[] = [];
   const seedVariables: Record<string, PrototypeVariableValue> = {};
+  const variableModes: PrototypeVariableModesMap = {};
+
+  // Read ALL real local variables & collection modes directly from Figma Plugin API (no Enterprise required!)
+  if (figma.variables && figma.variables.getLocalVariablesAsync) {
+    try {
+      const localVars = await figma.variables.getLocalVariablesAsync();
+      const localCols = figma.variables.getLocalVariableCollectionsAsync
+        ? await figma.variables.getLocalVariableCollectionsAsync()
+        : [];
+      const colById = new Map<string, PluginVariableCollection>();
+      for (let i = 0; i < localCols.length; i++) colById.set(localCols[i].id, localCols[i]);
+      const varById = new Map<string, PluginLocalVariable>();
+      for (let i = 0; i < localVars.length; i++) varById.set(localVars[i].id, localVars[i]);
+
+      const resolveVarVal = (rawVal: unknown, depth = 0): PrototypeVariableValue | null => {
+        if (rawVal === null || rawVal === undefined || depth > 8) return null;
+        if (typeof rawVal === 'string' || typeof rawVal === 'number' || typeof rawVal === 'boolean') {
+          return rawVal;
+        }
+        if (typeof rawVal === 'object') {
+          const obj = rawVal as Record<string, unknown>;
+          if (obj.type === 'VARIABLE_ALIAS' && typeof obj.id === 'string') {
+            const targetVar = varById.get(obj.id);
+            if (!targetVar) return null;
+            const targetCol = colById.get(targetVar.variableCollectionId);
+            const tMode =
+              (targetCol && targetCol.defaultModeId) || Object.keys(targetVar.valuesByMode || {})[0];
+            if (!tMode) return null;
+            return resolveVarVal(targetVar.valuesByMode[tMode], depth + 1);
+          }
+          if (typeof obj.r === 'number' && typeof obj.g === 'number' && typeof obj.b === 'number') {
+            return figmaRgbaToCss(
+              {
+                r: obj.r,
+                g: obj.g,
+                b: obj.b,
+                a: typeof obj.a === 'number' ? obj.a : 1,
+              },
+              1,
+            );
+          }
+        }
+        return null;
+      };
+
+      for (let i = 0; i < localVars.length; i++) {
+        const lv = localVars[i];
+        const col = colById.get(lv.variableCollectionId);
+        const modeIds = Object.keys(lv.valuesByMode || {});
+        const defaultModeId = (col && col.defaultModeId) || modeIds[0];
+        if (defaultModeId) {
+          const resolved = resolveVarVal(lv.valuesByMode[defaultModeId]);
+          if (resolved !== null) {
+            seedVariables[lv.id] = resolved;
+          }
+        }
+        if (col && col.modes && col.modes.length >= 2) {
+          if (!variableModes[col.id]) variableModes[col.id] = {};
+          for (let m = 0; m < col.modes.length; m++) {
+            const mid = col.modes[m].modeId;
+            const resolved = resolveVarVal(lv.valuesByMode[mid]);
+            if (resolved !== null) {
+              if (!variableModes[col.id][mid]) variableModes[col.id][mid] = {};
+              variableModes[col.id][mid][lv.id] = resolved;
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall back to binding/action inference if Figma denies variables API
+    }
+  }
 
   const getEffectiveReactions = (node: PluginSceneNode): readonly PluginReaction[] => {
     const own = node.reactions ? Array.from(node.reactions) : [];
@@ -567,6 +643,13 @@ async function extractCurrentPage() {
           type: 'set_variable',
           variableId: action.variableId,
           variableValue: normalizeFigmaExpression(action.variableValue),
+        };
+      }
+      if (action.type === 'SET_VARIABLE_MODE' && action.variableCollectionId && action.variableModeId) {
+        return {
+          type: 'set_variable_mode',
+          variableCollectionId: action.variableCollectionId,
+          variableModeId: action.variableModeId,
         };
       }
       if (action.type === 'CONDITIONAL' && Array.isArray(action.conditionalBlocks)) {
@@ -720,25 +803,53 @@ async function extractCurrentPage() {
       return null;
     };
 
-    const walkNode = (node: PluginSceneNode, instChain: InstanceChainEntry[], clipRects: PluginRect[]) => {
+    const walkNode = (
+      node: PluginSceneNode,
+      instChain: InstanceChainEntry[],
+      clipRects: PluginRect[],
+      currentBgColor?: string,
+      activeVisibilityVarId?: string,
+    ) => {
       if (!node) return;
       const box = node.absoluteBoundingBox;
+      const isRoot = node.id === rootNode.id;
+      const nodeFillColor = getSolidFillCss(node.fills);
+      const nextBgColor = node.type !== 'TEXT' && nodeFillColor ? nodeFillColor : currentBgColor;
+      const cornerRadiusPx =
+        typeof node.cornerRadius === 'number' && node.cornerRadius > 0
+          ? Math.round(node.cornerRadius)
+          : undefined;
 
       // Capture variable bindings even if node is initially hidden
       if (node.boundVariables && box && box.width > 0 && box.height > 0) {
         const bounds = clipHotspotBounds(box, frameBox, clipRects);
         if (bounds) {
-          const color = getSolidFillCss(node.fills);
+          const color = nodeFillColor;
           const alignRaw = (node.textAlignHorizontal || '').toLowerCase();
           const textAlign: 'left' | 'center' | 'right' =
             alignRaw === 'center' ? 'center' : alignRaw === 'right' ? 'right' : 'left';
           const fontSizePx = typeof node.fontSize === 'number' ? node.fontSize : 14;
           const fontWeight = typeof node.fontWeight === 'number' ? node.fontWeight : 400;
+          const fillAlias = Array.isArray(node.boundVariables.fills)
+            ? node.boundVariables.fills.find((f) => f && f.id)
+            : undefined;
+          const strokeAlias = Array.isArray(node.boundVariables.strokes)
+            ? node.boundVariables.strokes.find((f) => f && f.id)
+            : undefined;
+          const widthVarId =
+            (node.boundVariables.width && node.boundVariables.width.id) ||
+            (node.boundVariables.size && node.boundVariables.size.x && node.boundVariables.size.x.id) ||
+            undefined;
+          const heightVarId =
+            (node.boundVariables.height && node.boundVariables.height.id) ||
+            (node.boundVariables.size && node.boundVariables.size.y && node.boundVariables.size.y.id) ||
+            undefined;
 
           if (node.boundVariables.characters && node.boundVariables.characters.id && node.type === 'TEXT') {
             const vid = node.boundVariables.characters.id;
             const defaultText = node.characters || '';
             if (!Object.prototype.hasOwnProperty.call(seedVariables, vid)) seedVariables[vid] = defaultText;
+            const multiline = defaultText.indexOf('\n') !== -1 || box.height > fontSizePx * 1.9;
             variableBindings.push({
               nodeId: sanitizeFigmaNodeId(node.id),
               variableId: vid,
@@ -748,44 +859,119 @@ async function extractCurrentPage() {
               fontSizePx,
               fontWeight,
               color: color || '#111827',
+              ...(fillAlias && fillAlias.id ? { colorVariableId: fillAlias.id } : {}),
+              ...(currentBgColor ? { bgColor: currentBgColor } : {}),
+              ...(multiline ? { multiline: true } : {}),
               textAlign,
             });
           }
-          if (node.boundVariables.visible && node.boundVariables.visible.id) {
+          if (node.boundVariables.visible && node.boundVariables.visible.id && !isRoot) {
             const vid = node.boundVariables.visible.id;
             const initialVisible = Boolean(node.visible);
             if (!Object.prototype.hasOwnProperty.call(seedVariables, vid)) seedVariables[vid] = initialVisible;
             if (node.type === 'TEXT') {
+              const defaultText = node.characters || '';
+              const multiline = defaultText.indexOf('\n') !== -1 || box.height > fontSizePx * 1.9;
               variableBindings.push({
                 nodeId: sanitizeFigmaNodeId(node.id),
                 variableId: vid,
                 kind: 'visible_text',
                 ...bounds,
-                defaultText: node.characters || '',
+                defaultText,
                 initialVisible,
                 fontSizePx,
                 fontWeight,
                 color: color || '#111827',
+                ...(currentBgColor ? { bgColor: currentBgColor } : {}),
+                ...(multiline ? { multiline: true } : {}),
                 textAlign,
               });
             } else if (hasPositiveBounds(node)) {
               const safeLid = sanitizeFigmaNodeId(node.id);
-              auxiliaryLayers.set(node.id, node);
+              // Only initially-hidden layers need a separate PNG sprite; initially-visible layers hide via bgColor mask!
+              if (!initialVisible && !isAuxSubtree) {
+                hiddenAuxiliaryLayers.set(node.id, { node, variableId: vid });
+              }
               variableBindings.push({
                 nodeId: safeLid,
                 variableId: vid,
                 kind: 'visible_layer',
                 ...bounds,
                 initialVisible,
-                layerFigmaNodeId: safeLid,
+                ...(!initialVisible ? { layerFigmaNodeId: safeLid } : {}),
+                ...(currentBgColor ? { bgColor: currentBgColor } : {}),
+                ...(cornerRadiusPx ? { borderRadiusPx: cornerRadiusPx } : {}),
               });
             }
+          }
+          if (node.type !== 'TEXT' && fillAlias && fillAlias.id) {
+            if (!Object.prototype.hasOwnProperty.call(seedVariables, fillAlias.id) && color) {
+              seedVariables[fillAlias.id] = color;
+            }
+            variableBindings.push({
+              nodeId: sanitizeFigmaNodeId(node.id),
+              variableId: fillAlias.id,
+              kind: 'fill_color',
+              ...bounds,
+              ...(color ? { defaultColor: color } : {}),
+              ...(cornerRadiusPx ? { borderRadiusPx: cornerRadiusPx } : {}),
+            });
+          }
+          if (node.type !== 'TEXT' && strokeAlias && strokeAlias.id) {
+            const strokeColor = getSolidFillCss(node.strokes);
+            if (!Object.prototype.hasOwnProperty.call(seedVariables, strokeAlias.id) && strokeColor) {
+              seedVariables[strokeAlias.id] = strokeColor;
+            }
+            variableBindings.push({
+              nodeId: sanitizeFigmaNodeId(node.id),
+              variableId: strokeAlias.id,
+              kind: 'stroke_color',
+              ...bounds,
+              ...(strokeColor ? { defaultColor: strokeColor } : {}),
+              ...(cornerRadiusPx ? { borderRadiusPx: cornerRadiusPx } : {}),
+            });
+          }
+          if (widthVarId) {
+            const defPx = Math.round(box.width * 100) / 100;
+            if (!Object.prototype.hasOwnProperty.call(seedVariables, widthVarId)) {
+              seedVariables[widthVarId] = defPx;
+            }
+            variableBindings.push({
+              nodeId: sanitizeFigmaNodeId(node.id),
+              variableId: widthVarId,
+              kind: 'width_px',
+              ...bounds,
+              defaultPx: defPx,
+              ...(color ? { color } : {}),
+              ...(currentBgColor ? { bgColor: currentBgColor } : {}),
+              ...(cornerRadiusPx ? { borderRadiusPx: cornerRadiusPx } : {}),
+            });
+          }
+          if (heightVarId) {
+            const defPx = Math.round(box.height * 100) / 100;
+            if (!Object.prototype.hasOwnProperty.call(seedVariables, heightVarId)) {
+              seedVariables[heightVarId] = defPx;
+            }
+            variableBindings.push({
+              nodeId: sanitizeFigmaNodeId(node.id),
+              variableId: heightVarId,
+              kind: 'height_px',
+              ...bounds,
+              defaultPx: defPx,
+              ...(color ? { color } : {}),
+              ...(currentBgColor ? { bgColor: currentBgColor } : {}),
+              ...(cornerRadiusPx ? { borderRadiusPx: cornerRadiusPx } : {}),
+            });
           }
         }
       }
 
-      if (!node.visible) return;
-      const isRoot = node.id === rootNode.id;
+      // Allow walking into an auxiliary layer root even if its own node.visible is false
+      if (!node.visible && !(isAuxSubtree && isRoot)) return;
+      const nextVisVarId =
+        !isRoot && node.boundVariables && node.boundVariables.visible && node.boundVariables.visible.id && node.visible
+          ? node.boundVariables.visible.id
+          : activeVisibilityVarId;
       const nodeLabel = (node.name || 'Hotspot').slice(0, 160);
 
       // Fixed/Sticky bar detection on scrollable screens
@@ -907,6 +1093,9 @@ async function extractCurrentPage() {
           }
 
           const summary = summarizeSteps(steps);
+          const payloadWithVis = nextVisVarId
+            ? { ...summary.actionPayload, visibilityVariableId: nextVisVarId }
+            : summary.actionPayload;
           hotspots.push({
             screenFigmaNodeId: sanitizeFigmaNodeId(rootNode.id),
             figmaNodeId: sanitizeFigmaNodeId(node.id),
@@ -919,7 +1108,7 @@ async function extractCurrentPage() {
             triggerType: trigType,
             triggerConfig,
             actionType: summary.actionType,
-            actionPayload: summary.actionPayload,
+            actionPayload: payloadWithVis,
             targetFigmaNodeId: summary.targetFigmaNodeId,
             transitionType: summary.transitionType,
             overlayPosition: summary.overlayPosition,
@@ -934,12 +1123,12 @@ async function extractCurrentPage() {
 
       if (node.children) {
         for (let i = 0; i < node.children.length; i++) {
-          walkNode(node.children[i], nextChain, nextClips);
+          walkNode(node.children[i], nextChain, nextClips, nextBgColor, nextVisVarId);
         }
       }
     };
 
-    walkNode(rootNode, [], []);
+    walkNode(rootNode, [], [], getSolidFillCss(rootNode.fills), undefined);
 
     const ovMeta = extractOverlayMeta(rootNode);
     screenMetaByNodeId.set(sanitizeFigmaNodeId(rootNode.id), {
@@ -1013,7 +1202,7 @@ async function extractCurrentPage() {
     }
   }
 
-  // Pass 4: auxiliary layers (nested scroll & fixed bars)
+  // Pass 4: auxiliary layers (nested scroll & fixed bars FIRST, then initially-hidden visible_layer sprites)
   let layerCount = 0;
   for (const [, layerNode] of auxiliaryLayers) {
     if (layerCount >= 80) break;
@@ -1022,6 +1211,36 @@ async function extractCurrentPage() {
     if (!processedPrimary.has(layerNode.id)) {
       allExportTargets.push({ node: layerNode, kind: 'layer' });
     }
+  }
+
+  // Prioritize hidden layers whose visibility variable is actively mutated by SET_VARIABLE
+  const mutatedVarIds = new Set<string>();
+  const collectMutated = (steps: PrototypeActionStep[]) => {
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i];
+      if (s.type === 'set_variable' && s.variableId) mutatedVarIds.add(s.variableId);
+      if (s.type === 'conditional' && Array.isArray(s.conditionalBlocks)) {
+        for (let b = 0; b < s.conditionalBlocks.length; b++) {
+          collectMutated(s.conditionalBlocks[b].actions || []);
+        }
+      }
+    }
+  };
+  collectMutated(collectedStepsForVars);
+
+  const hiddenEntries = Array.from(hiddenAuxiliaryLayers.values()).sort((a, b) => {
+    const aActive = mutatedVarIds.has(a.variableId) ? 0 : 1;
+    const bActive = mutatedVarIds.has(b.variableId) ? 0 : 1;
+    return aActive - bActive;
+  });
+
+  let hiddenLayerCount = 0;
+  for (let i = 0; i < hiddenEntries.length && hiddenLayerCount < 300; i++) {
+    const { node: layerNode } = hiddenEntries[i];
+    if (auxiliaryLayers.has(layerNode.id) || processedPrimary.has(layerNode.id)) continue;
+    hiddenLayerCount++;
+    extractSubtree(layerNode, true);
+    allExportTargets.push({ node: layerNode, kind: 'layer' });
   }
 
   const overlayTargetMap: Record<string, boolean> = {};
@@ -1061,6 +1280,27 @@ async function extractCurrentPage() {
     }
 
     let bytes: Uint8Array | null = null;
+    // Temporarily reveal hidden layer (and any hidden parent up to top frame) during exportAsync, then restore!
+    const temporarilyRevealed: { visible: boolean }[] = [];
+    if (kind === 'layer') {
+      try {
+        let cur: unknown = frame;
+        let guard = 0;
+        while (cur && typeof cur === 'object' && guard < 20) {
+          guard++;
+          const nodeLike = cur as { type?: string; visible?: boolean; parent?: unknown };
+          if (nodeLike.type === 'PAGE' || nodeLike.type === 'DOCUMENT') break;
+          if (nodeLike.visible === false) {
+            nodeLike.visible = true;
+            temporarilyRevealed.push(nodeLike as { visible: boolean });
+          }
+          cur = nodeLike.parent;
+        }
+      } catch {
+        // Read-only / Dev Mode: skip toggling visibility
+      }
+    }
+
     try {
       for (let s = 0; s < exportScales.length; s++) {
         const candidate = await frame.exportAsync({
@@ -1087,6 +1327,14 @@ async function extractCurrentPage() {
     } catch {
       skippedFrames.push({ name: frame.name || `Screen ${i + 1}`, reason: 'gagal render di Figma' });
       continue;
+    } finally {
+      for (let r = temporarilyRevealed.length - 1; r >= 0; r--) {
+        try {
+          temporarilyRevealed[r].visible = false;
+        } catch {
+          // Ignore restore failure
+        }
+      }
     }
 
     if (!bytes || bytes.length === 0 || bytes.length > MAX_SCREEN_BYTES) {
@@ -1138,6 +1386,7 @@ async function extractCurrentPage() {
       figmaFileName: `${figma.root.name} (${page.name})`,
       flowStartFigmaNodeIds,
       initialVariables,
+      ...(Object.keys(variableModes).length > 0 ? { variableModes } : {}),
       diagnostics: diag.list() as FigmaImportDiagnostic[],
       screens,
       hotspots: exportedHotspots,

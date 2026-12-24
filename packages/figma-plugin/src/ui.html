@@ -90,7 +90,7 @@
     let lastJsonString = '';
     let lastFilename = 'prototype.utest-proto.json';
 
-    const HOTSPOT_CHUNK_SIZE = 500;
+    const HOTSPOT_CHUNK_SIZE = 250;
 
     function setStatus(msg, variant) {
       statusEl.textContent = msg;
@@ -353,6 +353,7 @@
                 ? bundle.flowStartFigmaNodeIds
                 : [],
               initialVariables: bundle.initialVariables || {},
+              variableModes: bundle.variableModes || {},
             }),
           });
           if (!initRes.ok) throw new Error('Token Sync tidak valid atau kedaluwarsa.');
@@ -403,6 +404,7 @@
                 finish: true,
                 flowStartFigmaNodeIds: bundle.flowStartFigmaNodeIds || [],
                 initialVariables: bundle.initialVariables || {},
+                variableModes: bundle.variableModes || {},
                 diagnostics: baseDiagnostics,
               }),
             });
@@ -429,6 +431,7 @@
                   finish: isLast,
                   flowStartFigmaNodeIds: isLast ? bundle.flowStartFigmaNodeIds || [] : undefined,
                   initialVariables: isLast ? (bundle.initialVariables || {}) : undefined,
+                  variableModes: isLast ? (bundle.variableModes || {}) : undefined,
                   diagnostics: isLast ? baseDiagnostics : undefined,
                 }),
               });
