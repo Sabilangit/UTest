@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   CornerUpLeft,
+  HelpCircle,
   KeyRound,
   Lightbulb,
   Monitor,
@@ -32,6 +33,13 @@ import {
 } from '@utest/shared';
 import { apiFetch } from '../../api/client.js';
 import { EmptyState } from '../../components/EmptyState.js';
+import {
+  PrototypePanelTourCard,
+  buildParticipantButtonGuideItems,
+  hasSeenProtoTour,
+  markProtoTourSeen,
+  type GuideButtonKey,
+} from '../../components/participant/ParticipantButtonGuide.js';
 import { PrototypePostTaskModal } from './components/PrototypePostTaskModal.js';
 import {
   getEffectiveScrollDirection,
@@ -265,6 +273,8 @@ export function PrototypePlayerPage() {
   const [showDeviceFrame, setShowDeviceFrame] = useState(true);
   const [skipConfirm, setSkipConfirm] = useState(false);
   const [copiedDemoField, setCopiedDemoField] = useState<'email' | 'pass' | null>(null);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourStepIdx, setTourStepIdx] = useState(0);
 
   const skipTimerRef = useRef<number | null>(null);
   const livePulseTimerRef = useRef<number | null>(null);
@@ -359,6 +369,8 @@ export function PrototypePlayerPage() {
     setFeedbackTags([]);
     setSinglePreviewDone(false);
     setSkipConfirm(false);
+    setTourOpen(idx === 0 && !hasSeenProtoTour());
+    setTourStepIdx(0);
     setHotspotFlash(false);
     if (hotspotFlashTimerRef.current !== null) {
       window.clearTimeout(hotspotFlashTimerRef.current);
@@ -382,6 +394,10 @@ export function PrototypePlayerPage() {
   }, []);
 
   const handleStartTask = () => {
+    if (tourOpen) {
+      setTourOpen(false);
+      markProtoTourSeen();
+    }
     missionStartMsRef.current = Date.now();
     missionEndedMsRef.current = null;
     setTaskStarted(true);
@@ -1150,7 +1166,11 @@ export function PrototypePlayerPage() {
           target.isContentEditable);
 
       if (e.key === 'Escape') {
-        if (overlayScreenId) {
+        if (tourOpen) {
+          e.preventDefault();
+          setTourOpen(false);
+          markProtoTourSeen();
+        } else if (overlayScreenId) {
           e.preventDefault();
           setRuntime((prev) => ({ ...prev, overlayStack: prev.overlayStack.slice(0, -1) }));
         } else if (pinOpen) {
@@ -1197,6 +1217,7 @@ export function PrototypePlayerPage() {
     successBanner,
     overlayScreenId,
     pinOpen,
+    tourOpen,
     mobileSheetExpanded,
     taskStarted,
     startScreenId,
@@ -1295,9 +1316,35 @@ export function PrototypePlayerPage() {
       : activeCfg.allowedSelectors.length > 0 && !activeCfg.allowedSelectors.includes(hs.id);
   };
 
+  const protoTourItems = useMemo(
+    () =>
+      buildParticipantButtonGuideItems({
+        targetType: 'prototype',
+        demoAccountEnabled: Boolean(config?.demoAccount.enabled),
+        hasAnyHint: hasHint,
+        hasManualMission: activeMission?.successType === 'manual',
+        hasContextText: Boolean(activeMission?.contextText.trim()),
+      }),
+    [config?.demoAccount.enabled, hasHint, activeMission?.successType, activeMission?.contextText],
+  );
+  const activeProtoTourItem = tourOpen
+    ? (protoTourItems[Math.min(tourStepIdx, Math.max(0, protoTourItems.length - 1))] ?? null)
+    : null;
+  const tourHighlightCls = (key: GuideButtonKey) =>
+    activeProtoTourItem?.id === key
+      ? 'ring-2 ring-mz-accent ring-offset-2 ring-offset-mz-surface border-mz-accent'
+      : '';
+  const closeProtoTour = () => {
+    setTourOpen(false);
+    setTourStepIdx(0);
+    markProtoTourSeen();
+  };
+
   const renderContextBlock = (keyPrefix: string) =>
     activeMission && activeMission.contextText.trim() !== '' ? (
-      <div className="bg-[#F8FAFC] dark:bg-zinc-900/70 border border-mz-border border-l-[3px] border-l-mz-accent rounded-r-xl px-3.5 py-2.5">
+      <div
+        className={`bg-[#F8FAFC] dark:bg-zinc-900/70 border border-mz-border border-l-[3px] border-l-mz-accent rounded-r-xl px-3.5 py-2.5 transition-shadow ${tourHighlightCls('context')}`}
+      >
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-mz-muted">
             Konteks Awal
@@ -1446,7 +1493,7 @@ export function PrototypePlayerPage() {
           <button
             type="button"
             onClick={() => triggerTaskFinish('success')}
-            className="min-h-[38px] md:min-h-[34px] px-4 py-1.5 rounded-lg text-xs font-semibold bg-mz-accent text-white hover:bg-mz-accent-hover cursor-pointer utest-pressable"
+            className={`min-h-[38px] md:min-h-[34px] px-4 py-1.5 rounded-lg text-xs font-semibold bg-mz-accent text-white hover:bg-mz-accent-hover cursor-pointer utest-pressable ${tourHighlightCls('done')}`}
           >
             Selesai
           </button>
@@ -1466,7 +1513,7 @@ export function PrototypePlayerPage() {
               hintOpen
                 ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-700'
                 : 'bg-ios-surface text-ios-ink border-ios-sep hover:bg-ios-fill'
-            }`}
+            } ${tourHighlightCls('hint')}`}
           >
             <Lightbulb className="w-3.5 h-3.5" aria-hidden="true" />
             Petunjuk
@@ -1477,7 +1524,7 @@ export function PrototypePlayerPage() {
           <button
             type="button"
             onClick={() => setDemoOpen((v) => !v)}
-            className="min-h-[38px] md:min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill cursor-pointer utest-pressable"
+            className={`min-h-[38px] md:min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-ios-sep bg-ios-surface text-ios-ink hover:bg-ios-fill cursor-pointer utest-pressable ${tourHighlightCls('demo')}`}
           >
             <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
             {config.demoAccount.label || 'Akun Demo'}
@@ -1499,7 +1546,7 @@ export function PrototypePlayerPage() {
             pinOpen
               ? 'bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border-violet-300 dark:border-violet-700'
               : 'bg-ios-surface text-ios-ink border-ios-sep hover:bg-ios-fill'
-          }`}
+          } ${tourHighlightCls('pin')}`}
         >
           <Pin className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Tandai</span>
@@ -1525,11 +1572,11 @@ export function PrototypePlayerPage() {
               triggerTaskFinish('give_up');
             }
           }}
-          className={`ml-auto min-h-[38px] md:min-h-[34px] px-2 text-xs cursor-pointer ${
+          className={`ml-auto min-h-[38px] md:min-h-[34px] px-2 rounded-lg text-xs cursor-pointer ${
             skipConfirm
               ? 'text-rose-600 dark:text-rose-400 font-semibold'
               : 'text-ios-secondary hover:text-ios-ink'
-          }`}
+          } ${tourHighlightCls('skip')}`}
         >
           {skipConfirm ? 'Yakin lewati?' : 'Lewati'}
         </button>
@@ -1650,27 +1697,53 @@ export function PrototypePlayerPage() {
                     </span>
                   )}
               </div>
-              {taskStarted && startScreenId && activeScreen && activeScreen.id !== startScreenId && (
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
-                    setRuntime(
-                      createInitialRuntimeState(
-                        startScreenId,
-                        config.prototypeConfig?.initialVariables,
-                        screensById,
-                      ),
-                    );
-                    setOffPathVisible(false);
+                    if (tourOpen) {
+                      closeProtoTour();
+                    } else {
+                      setTourStepIdx(0);
+                      setTourOpen(true);
+                    }
                   }}
-                  title="Kembali ke Screen Awal (R)"
-                  aria-label="Kembali ke Screen Awal"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-mz-border text-[11px] font-medium text-mz-muted hover:bg-mz-tile hover:text-mz-ink cursor-pointer utest-pressable shrink-0"
+                  title="Panduan fungsi tombol"
+                  aria-label="Panduan fungsi tombol"
+                  aria-expanded={tourOpen}
+                  className={`inline-flex items-center justify-center w-7 h-7 rounded-lg border text-xs cursor-pointer utest-pressable ${
+                    tourOpen
+                      ? 'bg-mz-accent-soft border-mz-accent-border text-mz-accent'
+                      : 'border-mz-border text-mz-muted hover:bg-mz-tile hover:text-mz-ink'
+                  }`}
                 >
-                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                  Ulang layar
+                  <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
-              )}
+                {((taskStarted && startScreenId && activeScreen && activeScreen.id !== startScreenId) ||
+                  (!taskStarted && tourOpen)) && (
+                  <button
+                    type="button"
+                    disabled={!taskStarted}
+                    onClick={() => {
+                      if (!startScreenId) return;
+                      setRuntime(
+                        createInitialRuntimeState(
+                          startScreenId,
+                          config.prototypeConfig?.initialVariables,
+                          screensById,
+                        ),
+                      );
+                      setOffPathVisible(false);
+                    }}
+                    title="Kembali ke Screen Awal (R)"
+                    aria-label="Kembali ke Screen Awal"
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-mz-border text-[11px] font-medium text-mz-muted hover:bg-mz-tile hover:text-mz-ink cursor-pointer utest-pressable shrink-0 disabled:opacity-75 disabled:cursor-default ${tourHighlightCls('reset')}`}
+                  >
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                    Ulang layar
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="space-y-4">
@@ -1698,7 +1771,7 @@ export function PrototypePlayerPage() {
                 <button
                   type="button"
                   onClick={() => setDemoOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-mz-border bg-mz-surface text-mz-ink hover:bg-mz-tile cursor-pointer"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-mz-border bg-mz-surface text-mz-ink hover:bg-mz-tile cursor-pointer ${tourHighlightCls('demo')}`}
                 >
                   <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
                   {config.demoAccount.label || 'Akun Demo'}
@@ -1706,18 +1779,69 @@ export function PrototypePlayerPage() {
                 {renderDemoPanel()}
               </div>
             )}
+
+            {tourOpen && (
+              <div className="pt-1">
+                <PrototypePanelTourCard
+                  items={protoTourItems}
+                  stepIndex={tourStepIdx}
+                  onStepChange={setTourStepIdx}
+                  onClose={closeProtoTour}
+                />
+              </div>
+            )}
           </div>
 
           <div className="sticky bottom-0 border-t border-mz-border bg-mz-surface px-6 md:px-10 lg:px-12 py-4 shrink-0 space-y-2.5">
             {!taskStarted ? (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={handleStartTask}
-                  className="w-full md:w-auto px-6 py-2.5 rounded-xl bg-mz-accent hover:bg-mz-accent-hover text-white text-sm font-semibold shadow-xs cursor-pointer utest-pressable"
-                >
-                  Mulai Task
-                </button>
+              <div className="space-y-3">
+                {tourOpen && (
+                  <div
+                    aria-hidden="true"
+                    className="rounded-xl border border-dashed border-mz-border bg-mz-canvas/70 px-3 py-2.5 space-y-2"
+                  >
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-mz-muted">
+                      Pratinjau tombol saat tugas berjalan
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 pointer-events-none">
+                      {activeMission.successType === 'manual' && (
+                        <span
+                          className={`inline-flex items-center px-3 py-1 rounded-lg bg-mz-accent text-white text-[11px] font-semibold ${tourHighlightCls('done')}`}
+                        >
+                          Selesai
+                        </span>
+                      )}
+                      {hasHint && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-mz-border bg-mz-surface text-[11px] font-medium text-mz-ink ${tourHighlightCls('hint')}`}
+                        >
+                          <Lightbulb className="w-3 h-3" aria-hidden="true" />
+                          Petunjuk
+                        </span>
+                      )}
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-mz-border bg-mz-surface text-[11px] font-medium text-mz-ink ${tourHighlightCls('pin')}`}
+                      >
+                        <Pin className="w-3 h-3" aria-hidden="true" />
+                        Tandai
+                      </span>
+                      <span
+                        className={`ml-auto px-2 py-1 rounded-lg text-[11px] text-mz-muted ${tourHighlightCls('skip')}`}
+                      >
+                        Lewati
+                      </span>
+                    </div>
+                  </div>
+                )}
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleStartTask}
+                    className="w-full md:w-auto px-6 py-2.5 rounded-xl bg-mz-accent hover:bg-mz-accent-hover text-white text-sm font-semibold shadow-xs cursor-pointer utest-pressable"
+                  >
+                    Mulai Task
+                  </button>
+                </div>
               </div>
             ) : (
               <>
@@ -1974,15 +2098,37 @@ export function PrototypePlayerPage() {
                   {activeMission.title}
                 </span>
               </div>
-              <button
-                type="button"
-                aria-label="Tutup detail tugas"
-                onClick={() => setMobileSheetExpanded(false)}
-                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-mz-border text-xs font-medium text-mz-ink hover:bg-mz-tile cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
-                Tutup
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  aria-label="Panduan fungsi tombol"
+                  aria-expanded={tourOpen}
+                  onClick={() => {
+                    if (tourOpen) {
+                      closeProtoTour();
+                    } else {
+                      setTourStepIdx(0);
+                      setTourOpen(true);
+                    }
+                  }}
+                  className={`inline-flex items-center justify-center w-7 h-7 rounded-lg border text-xs cursor-pointer ${
+                    tourOpen
+                      ? 'bg-mz-accent-soft border-mz-accent-border text-mz-accent'
+                      : 'border-mz-border text-mz-muted hover:bg-mz-tile hover:text-mz-ink'
+                  }`}
+                >
+                  <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Tutup detail tugas"
+                  onClick={() => setMobileSheetExpanded(false)}
+                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-mz-border text-xs font-medium text-mz-ink hover:bg-mz-tile cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  Tutup
+                </button>
+              </div>
             </div>
             <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3">
               {startScreenId && activeScreen && activeScreen.id !== startScreenId && (
@@ -1999,7 +2145,7 @@ export function PrototypePlayerPage() {
                     setOffPathVisible(false);
                     setMobileSheetExpanded(false);
                   }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-mz-border text-xs text-mz-muted hover:bg-mz-tile hover:text-mz-ink cursor-pointer"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-mz-border text-xs text-mz-muted hover:bg-mz-tile hover:text-mz-ink cursor-pointer ${tourHighlightCls('reset')}`}
                 >
                   <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                   Kembali ke layar awal
@@ -2012,6 +2158,14 @@ export function PrototypePlayerPage() {
               {renderFeedbackBanners()}
               {renderDemoPanel()}
               {renderPinPanel()}
+              {tourOpen && (
+                <PrototypePanelTourCard
+                  items={protoTourItems}
+                  stepIndex={tourStepIdx}
+                  onStepChange={setTourStepIdx}
+                  onClose={closeProtoTour}
+                />
+              )}
             </div>
             <div className="px-4 py-3 border-t border-mz-border bg-mz-surface shrink-0">
               {renderTaskActions()}

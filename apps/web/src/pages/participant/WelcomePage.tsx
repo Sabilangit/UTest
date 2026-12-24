@@ -25,8 +25,8 @@ import type {
   StudyStatus,
 } from '@utest/shared';
 import { apiFetch, ApiError } from '../../api/client.js';
-import { MazeBlockIcon } from '../../components/maze/index.js';
 import { ThemeToggleButton } from '../../components/ThemeProvider.js';
+import { WelcomeButtonGuideCard } from '../../components/participant/ParticipantButtonGuide.js';
 import { WarmupSandboxCard } from '../../components/participant/WarmupSandboxCard.js';
 import { Button, Input, Select } from '../../components/ui/index.js';
 import { UTestLogo } from '../../components/UTestLogo.js';
@@ -53,6 +53,10 @@ interface PublicStudyInfo {
   isQuotaReached: boolean;
   isPreview: boolean;
   missionCount: number;
+  demoAccountEnabled?: boolean;
+  hasAnyHint?: boolean;
+  hasManualMission?: boolean;
+  hasContextText?: boolean;
   enableSus: boolean;
   enableWarmup?: boolean;
   enableClickTracking?: boolean;
@@ -375,6 +379,19 @@ export function WelcomePage() {
               </ul>
             )}
 
+            {!blocked && !alreadyCompletedOnDevice && !deviceBlocked && (
+              <WelcomeButtonGuideCard
+                variant="mobile-inline"
+                studyTitle={study.title}
+                missionCount={study.missionCount}
+                targetType={study.targetType ?? 'web'}
+                demoAccountEnabled={study.demoAccountEnabled}
+                hasAnyHint={study.hasAnyHint}
+                hasManualMission={study.hasManualMission}
+                hasContextText={study.hasContextText}
+              />
+            )}
+
             {!blocked &&
               !alreadyCompletedOnDevice &&
               !study.isPreview &&
@@ -681,32 +698,21 @@ export function WelcomePage() {
         )}
       </main>
 
-      {/* Right Pane — Calm Neutral Preview Canvas (Maze Studio) */}
+      {/* Right Pane — Interactive First-Visit Button Guide & Miniature Task Preview */}
       <aside
-        aria-hidden="true"
-        className="hidden md:flex items-center justify-center bg-mz-canvas mz-dot-grid p-10"
+        aria-label="Panduan fungsi tombol panel tugas"
+        className="hidden md:flex items-center justify-center bg-mz-canvas mz-dot-grid p-8 lg:p-10"
       >
-        <div className="w-full max-w-xs bg-mz-surface/95 backdrop-blur-xs border border-mz-border rounded-2xl p-6 shadow-[0_12px_32px_rgba(15,23,42,0.05)] text-center space-y-3.5 select-none">
-          <div className="flex justify-center">
-            <MazeBlockIcon
-              kind={study.targetType === 'prototype' ? 'prototype_task' : 'web_task'}
-              size="lg"
-            />
-          </div>
-          <div className="space-y-1">
-            <p className="text-sm font-semibold text-mz-ink tracking-tight">
-              {study.title}
-            </p>
-            <p className="text-xs text-mz-muted tabular-nums">
-              {study.targetType === 'prototype' ? 'Prototype Interaktif' : 'Website Live'} ·{' '}
-              {study.missionCount} Task
-            </p>
-          </div>
-          <p className="text-xs text-mz-muted leading-relaxed pt-2 border-t border-mz-border">
-            Klik <span className="font-semibold text-mz-ink">Mulai Tes</span> di sebelah kiri untuk
-            membuka layar pertama.
-          </p>
-        </div>
+        <WelcomeButtonGuideCard
+          variant="desktop-pane"
+          studyTitle={study.title}
+          missionCount={study.missionCount}
+          targetType={study.targetType ?? 'web'}
+          demoAccountEnabled={study.demoAccountEnabled}
+          hasAnyHint={study.hasAnyHint}
+          hasManualMission={study.hasManualMission}
+          hasContextText={study.hasContextText}
+        />
       </aside>
     </div>
   );

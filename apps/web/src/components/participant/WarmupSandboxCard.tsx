@@ -5,6 +5,9 @@ import {
   ChevronUp,
   HelpCircle,
   MousePointerClick,
+  PanelLeft,
+  Pin,
+  RotateCcw,
   Sparkles,
 } from 'lucide-react';
 import { Button } from '../ui/index.js';
@@ -29,6 +32,7 @@ export function WarmupSandboxCard({
 }: WarmupSandboxCardProps) {
   const [contextOpen, setContextOpen] = useState(true);
   const [hintOpened, setHintOpened] = useState(false);
+  const [pinTried, setPinTried] = useState(false);
   const [clickedTarget, setClickedTarget] = useState(false);
 
   return (
@@ -83,8 +87,18 @@ export function WarmupSandboxCard({
                   <span className="px-2 py-0.5 rounded-full bg-mz-accent text-white text-[10px] font-semibold">
                     Contoh · Task 0/{missionCount}
                   </span>
-                  <span className="text-[10.5px] text-mz-muted">
-                    {targetType === 'prototype' ? 'Panel Samping' : 'Mission Bar'}
+                  <span className="inline-flex items-center gap-1 text-[10.5px] text-mz-muted">
+                    {targetType === 'prototype' ? (
+                      <>
+                        <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                        Panel Samping
+                      </>
+                    ) : (
+                      <>
+                        <PanelLeft className="w-3 h-3" aria-hidden="true" />
+                        Mission Bar · Auto-Ringkas
+                      </>
+                    )}
                   </span>
                 </div>
                 <div className="p-3.5 space-y-2.5">
@@ -125,22 +139,42 @@ export function WarmupSandboxCard({
                       <strong>Petunjuk:</strong> Tombol berwarna biru ada di kotak latihan sebelah kanan.
                     </div>
                   )}
+
+                  {pinTried && (
+                    <div className="rounded-lg border border-violet-200 dark:border-violet-500/30 bg-violet-50 dark:bg-violet-500/15 px-2.5 py-2 text-[11px] text-violet-900 dark:text-violet-200 mz-pop-enter">
+                      <strong>Tandai Kendala:</strong> Saat tes berlangsung, tombol ini mencatat bagian yang membingungkan ke peneliti.
+                    </div>
+                  )}
                 </div>
               </div>
 
-              <div className="px-3.5 py-2.5 border-t border-mz-border bg-mz-canvas/50 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => setHintOpened((v) => !v)}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
-                    hintOpened
-                      ? 'bg-amber-50 border-amber-300 text-amber-800 dark:bg-amber-500/15 dark:border-amber-500/40 dark:text-amber-300'
-                      : 'bg-mz-surface border-mz-border text-mz-ink hover:bg-mz-tile'
-                  }`}
-                >
-                  <HelpCircle className="w-3 h-3" aria-hidden="true" />
-                  {hintOpened ? 'Tutup Petunjuk' : 'Coba Petunjuk'}
-                </button>
+              <div className="px-3.5 py-2.5 border-t border-mz-border bg-mz-canvas/50 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setHintOpened((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
+                      hintOpened
+                        ? 'bg-amber-50 border-amber-300 text-amber-800 dark:bg-amber-500/15 dark:border-amber-500/40 dark:text-amber-300'
+                        : 'bg-mz-surface border-mz-border text-mz-ink hover:bg-mz-tile'
+                    }`}
+                  >
+                    <HelpCircle className="w-3 h-3" aria-hidden="true" />
+                    {hintOpened ? 'Tutup Petunjuk' : 'Coba Petunjuk'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPinTried((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
+                      pinTried
+                        ? 'bg-violet-50 border-violet-300 text-violet-800 dark:bg-violet-500/15 dark:border-violet-500/40 dark:text-violet-300'
+                        : 'bg-mz-surface border-mz-border text-mz-ink hover:bg-mz-tile'
+                    }`}
+                  >
+                    <Pin className="w-3 h-3" aria-hidden="true" />
+                    Tandai
+                  </button>
+                </div>
                 <span className="text-[10.5px] text-mz-muted">
                   {clickedTarget ? '✓ Siap!' : '1 langkah'}
                 </span>

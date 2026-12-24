@@ -1138,6 +1138,7 @@ async function fetchWithRetry(
     if (!stateLocked) traceReporter?.ready();
     if (stateLocked || !mState.briefingStarted) return;
     clickTracker.ensureStarted();
+    ui.recheckOverlays(200);
     const cpAdvanced = evaluateCheckpoints();
     guardrail.checkOffPath(nextUrl);
     checkUrlSuccess(nextUrl);

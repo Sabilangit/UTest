@@ -17,6 +17,19 @@ document.getElementById('btn-logout-trap')?.addEventListener('click', () => {
   navigate('/login');
 });
 
+const drawerEl = document.getElementById('demo-left-drawer');
+const drawerBackdrop = document.getElementById('demo-drawer-backdrop');
+function setDrawerOpen(open) {
+  drawerEl?.classList.toggle('open', open);
+  drawerBackdrop?.classList.toggle('open', open);
+}
+document.getElementById('btn-open-drawer')?.addEventListener('click', () => setDrawerOpen(true));
+document.getElementById('btn-close-drawer')?.addEventListener('click', () => setDrawerOpen(false));
+drawerBackdrop?.addEventListener('click', () => setDrawerOpen(false));
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') setDrawerOpen(false);
+});
+
 window.addEventListener('popstate', render);
 
 function render() {

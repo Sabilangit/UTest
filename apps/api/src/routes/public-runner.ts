@@ -151,6 +151,14 @@ publicRunnerRoutes.get('/studies/:shortCode', async (c) => {
       isQuotaReached,
       isPreview,
       missionCount: studyMissions.length,
+      demoAccountEnabled: Boolean(study.demoAccountEnabled),
+      hasAnyHint: studyMissions.some(
+        (m) =>
+          m.hintText.trim().length > 0 ||
+          normalizeGuardrailConfig(m.guardrailConfig).visualHintEnabled,
+      ),
+      hasManualMission: studyMissions.some((m) => m.successType === 'manual'),
+      hasContextText: studyMissions.some((m) => m.contextText.trim().length > 0),
       enableSus: study.enableSus,
       enableWarmup: study.enableWarmup,
       oneResponsePerDevice: study.oneResponsePerDevice,

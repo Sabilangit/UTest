@@ -5,6 +5,7 @@ import {
   FLOATING_MARGIN,
   PARTICIPANT_PIN_CHIPS,
   clampFloatingPoint,
+  computeDodgePosition,
   detectEdgePeekIntent,
   formatCompactInstruction,
   fromNormalizedPosition,
@@ -18,6 +19,7 @@ import {
   parseRichInstruction,
   projectMomentum,
   reanchorOnResize,
+  rectsOverlap,
   rubberbandOffset,
   snapFloatingPointToEdges,
   toNormalizedPosition,
@@ -39,8 +41,14 @@ import type { RunnerDemoAccount, RunnerMission } from '../modules/types.js';
 import { AdaptiveThemeWatcher, type SurfaceTone } from './adaptive-theme.js';
 import { AutoDodgeController } from './auto-dodge.js';
 import { ICONS } from './icons.js';
+import { SplitOverlayWatcher } from './split-overlay-watcher.js';
 import { SpotlightOverlay } from './spotlight.js';
 import { TopLayerHostManager } from './top-layer.js';
+import {
+  buildWebTourSteps,
+  hasSeenWebTour,
+  markWebTourSeen,
+} from './tutorial-tour.js';
 
 export interface MissionBarCallbacks {
   onHintOpened: (source: HintSource) => void;
@@ -102,6 +110,12 @@ export class MissionBarUI {
   private totalMissions = 1;
   private dockCorner: DockCorner = 'bottom-right';
   private layoutPref: BarLayoutPref = 'split';
+  private autoFloatActive = false;
+  private autoFloatCorner: DockCorner | null = null;
+  private autoFloatPos: FloatingPoint | null = null;
+  private pendingAutoReturn = false;
+  private tourOpen = false;
+  private tourStepIndex = 0;
   private appliedOffsetMode: PageOffsetMode = 'none';
   private appliedOffsetPx = 0;
   private savedHtmlStyles: {
@@ -174,6 +188,7 @@ export class MissionBarUI {
   private boundKeyDown: ((e: KeyboardEvent) => void) | null = null;
   private adaptiveTheme: AdaptiveThemeWatcher;
   private autoDodge: AutoDodgeController;
+  private splitOverlayWatcher: SplitOverlayWatcher;
 
   constructor(
     isPreview: boolean,
@@ -219,10 +234,12 @@ export class MissionBarUI {
       isEligible: () =>
         window.innerWidth >= 640 &&
         !this.isSplitActive() &&
+        !this.autoFloatActive &&
         !this.isDragging &&
         this.displayMode !== 'edge-tab' &&
         !this.modalVisible &&
         !this.pinOpen &&
+        !this.tourOpen &&
         !this.briefingPending &&
         !this.successFeedbackVisible &&
         Date.now() - this.lastManualMoveAt > 10000,
@@ -258,7 +275,34 @@ export class MissionBarUI {
     });
     this.autoDodge.start();
 
+    this.splitOverlayWatcher = new SplitOverlayWatcher({
+      isEnabled: () =>
+        this.mission !== null &&
+        this.layoutPref === 'split' &&
+        this.isSplitEligible() &&
+        !this.modalVisible &&
+        !this.briefingPending &&
+        !this.successFeedbackVisible &&
+        !this.singlePreviewDone &&
+        !this.isDragging,
+      isAutoFloated: () => this.autoFloatActive,
+      getVirtualRailWidthPx: () => this.getSplitRailWidthPx(),
+      onCollisionChange: (colliding, obstacleRect) => {
+        if (colliding) {
+          this.enterAutoFloat(obstacleRect);
+        } else {
+          this.exitAutoFloat();
+        }
+      },
+    });
+    this.splitOverlayWatcher.start();
+
     this.boundKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && this.tourOpen) {
+        ev.preventDefault();
+        this.closeTour(true);
+        return;
+      }
       if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
       if (ev.key.toLowerCase() !== 'm') return;
       const active = (this.shadow.activeElement || document.activeElement) as HTMLElement | null;
@@ -280,6 +324,12 @@ export class MissionBarUI {
       const splitEligible = this.isSplitEligible();
       if (splitEligible !== this.lastSplitEligible) {
         this.lastSplitEligible = splitEligible;
+        if (!splitEligible && this.autoFloatActive) {
+          this.autoFloatActive = false;
+          this.autoFloatCorner = null;
+          this.autoFloatPos = null;
+          this.pendingAutoReturn = false;
+        }
         this.syncPageOffset();
         this.render();
         return;
@@ -309,6 +359,17 @@ export class MissionBarUI {
       if (!isMobile) {
         if (this.displayMode === 'edge-tab') {
           this.applyDynamicStyles(this.getProgressPct(), null, null, this.getEdgeTabTopPx(rect.height));
+          return;
+        }
+        if (this.autoFloatActive) {
+          if (this.autoFloatPos) {
+            this.autoFloatPos = clampFloatingPoint(
+              this.autoFloatPos,
+              { width: rect.width, height: rect.height },
+              viewport,
+            );
+            this.applyDynamicStyles(this.getProgressPct(), this.autoFloatPos, null, null);
+          }
           return;
         }
         if (this.persistedNormPos) {
@@ -1479,6 +1540,152 @@ export class MissionBarUI {
         flex-shrink: 0;
       }
       .btn-detach:hover { background: var(--ut-btn-hover); color: var(--ut-ink); }
+      .icon-btn.help-active {
+        background: var(--ut-badge-bg);
+        border-color: var(--ut-badge-border);
+        color: var(--ut-badge-fg);
+      }
+
+      .compact-bar.is-auto-floated {
+        border-color: var(--ut-badge-border);
+        box-shadow: 0 12px 32px rgba(0, 104, 255, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08);
+      }
+      .auto-float-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--ut-btn-primary);
+        flex-shrink: 0;
+        box-shadow: 0 0 0 3px var(--ut-badge-bg);
+      }
+
+      @keyframes utest-tour-pulse {
+        0%, 100% { box-shadow: 0 0 0 2px var(--ut-btn-primary), 0 0 0 5px var(--ut-badge-bg); }
+        50% { box-shadow: 0 0 0 2px var(--ut-btn-primary), 0 0 0 8px var(--ut-badge-bg); }
+      }
+      .ut-tour-target {
+        position: relative;
+        z-index: 2;
+        border-color: var(--ut-btn-primary) !important;
+        animation: utest-tour-pulse 1.5s ease-in-out infinite;
+      }
+      .tour-card {
+        margin: 8px 12px 10px;
+        padding: 11px 12px;
+        border-radius: 12px;
+        background: var(--ut-ctx-bg);
+        border: 1px solid var(--ut-badge-border);
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        flex-shrink: 0;
+        animation: utest-coachmark-in 180ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      .wrap.split-side .tour-card {
+        margin: 0 24px 12px;
+      }
+      .tour-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .tour-step-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        color: var(--ut-badge-fg);
+        background: var(--ut-badge-bg);
+        border: 1px solid var(--ut-badge-border);
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-variant-numeric: tabular-nums;
+      }
+      .tour-skip-btn {
+        background: none;
+        border: none;
+        padding: 2px 4px;
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--ut-muted);
+        cursor: pointer;
+      }
+      .tour-skip-btn:hover { color: var(--ut-ink); }
+      .tour-title {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--ut-ink);
+        line-height: 1.3;
+      }
+      .tour-desc {
+        font-size: 12px;
+        color: var(--ut-muted);
+        line-height: 1.48;
+      }
+      .tour-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 2px;
+      }
+      .tour-dots {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .tour-dot {
+        width: 5px;
+        height: 5px;
+        border-radius: 999px;
+        background: var(--ut-divider);
+        transition: width 160ms ease, background-color 160ms ease;
+      }
+      .tour-dot.active {
+        width: 14px;
+        background: var(--ut-btn-primary);
+      }
+      .tour-nav {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .tour-nav .btn-secondary,
+      .tour-nav .btn-primary {
+        padding: 4px 10px;
+        font-size: 11.5px;
+        min-height: 28px;
+      }
+      .tour-action-preview {
+        margin-bottom: 10px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        border: 1px dashed var(--ut-divider);
+        background: var(--ut-subtle);
+      }
+      .tour-action-preview-label {
+        font-size: 10px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--ut-muted);
+        margin-bottom: 7px;
+      }
+      .tour-action-preview-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .tour-action-preview-row button {
+        pointer-events: none;
+        opacity: 0.92;
+      }
 
       @media (max-width: 1179px) {
         .split-toggle-btn { display: none !important; }
@@ -1790,7 +1997,143 @@ export class MissionBarUI {
   }
 
   private isSplitActive(): boolean {
-    return this.layoutPref === 'split' && this.isSplitEligible();
+    return this.layoutPref === 'split' && this.isSplitEligible() && !this.autoFloatActive;
+  }
+
+  recheckOverlays(delayMs = 200) {
+    this.splitOverlayWatcher.triggerCheck(delayMs);
+  }
+
+  private pickAutoFloatCorner(obstacleRect: RectBox | null): DockCorner {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const pillEst = { width: Math.min(390, viewport.width - 32), height: 48 };
+    const rightBottomRect: RectBox = {
+      left: viewport.width - pillEst.width - FLOATING_CORNER_MARGIN,
+      top: viewport.height - pillEst.height - FLOATING_CORNER_MARGIN,
+      right: viewport.width - FLOATING_CORNER_MARGIN,
+      bottom: viewport.height - FLOATING_CORNER_MARGIN,
+      width: pillEst.width,
+      height: pillEst.height,
+    };
+
+    if (!obstacleRect || !rectsOverlap(rightBottomRect, obstacleRect, 8)) {
+      return 'bottom-right';
+    }
+
+    const rightTopRect: RectBox = {
+      left: viewport.width - pillEst.width - FLOATING_CORNER_MARGIN,
+      top: FLOATING_CORNER_MARGIN,
+      right: viewport.width - FLOATING_CORNER_MARGIN,
+      bottom: FLOATING_CORNER_MARGIN + pillEst.height,
+      width: pillEst.width,
+      height: pillEst.height,
+    };
+    if (!rectsOverlap(rightTopRect, obstacleRect, 8)) {
+      return 'top-right';
+    }
+
+    const dodged = computeDodgePosition(rightBottomRect, obstacleRect, viewport);
+    return dodged?.corner ?? 'bottom-right';
+  }
+
+  private enterAutoFloat(obstacleRect: RectBox | null) {
+    if (
+      this.layoutPref !== 'split' ||
+      !this.isSplitEligible() ||
+      this.autoFloatActive ||
+      this.modalVisible ||
+      this.briefingPending ||
+      this.successFeedbackVisible ||
+      this.singlePreviewDone ||
+      this.isDragging
+    ) {
+      return;
+    }
+
+    const fromRect = this.getWrapRectBox();
+    this.autoFloatActive = true;
+    this.pendingAutoReturn = false;
+    this.autoFloatCorner = this.pickAutoFloatCorner(obstacleRect);
+    this.autoFloatPos = null;
+    this.displayMode = 'pill';
+    this.pinOpen = false;
+    this.tourOpen = false;
+    this.dismissCoachmark(false);
+    this.syncPageOffset();
+
+    this.livePulse = {
+      text: 'Auto-ringkas · kembali saat pop-up tutup',
+      tone: 'info',
+    };
+    if (this.livePulseTimer !== null) window.clearTimeout(this.livePulseTimer);
+    this.livePulseTimer = window.setTimeout(() => {
+      this.livePulse = null;
+      this.livePulseTimer = null;
+      this.render();
+    }, 2600);
+
+    this.render();
+    this.animateMorphFromCapture(fromRect);
+    this.adaptiveTheme.refresh(this.getWrapRectBox());
+  }
+
+  private exitAutoFloat() {
+    if (!this.autoFloatActive) return;
+    if (this.isDragging || this.pinOpen || this.tourOpen) {
+      this.pendingAutoReturn = true;
+      return;
+    }
+
+    const fromRect = this.getWrapRectBox();
+    this.autoFloatActive = false;
+    this.autoFloatCorner = null;
+    this.autoFloatPos = null;
+    this.pendingAutoReturn = false;
+    this.displayMode = 'card';
+    this.syncPageOffset();
+
+    this.livePulse = {
+      text: 'Panel kembali ke sisi kiri',
+      tone: 'info',
+    };
+    if (this.livePulseTimer !== null) window.clearTimeout(this.livePulseTimer);
+    this.livePulseTimer = window.setTimeout(() => {
+      this.livePulse = null;
+      this.livePulseTimer = null;
+      this.render();
+    }, 1800);
+
+    this.render();
+    this.animateMorphFromCapture(fromRect);
+  }
+
+  private flushPendingAutoReturn() {
+    if (!this.pendingAutoReturn || !this.autoFloatActive) return;
+    if (this.isDragging || this.pinOpen || this.tourOpen) return;
+    this.exitAutoFloat();
+  }
+
+  private openTour() {
+    this.dismissCoachmark(false);
+    this.pinOpen = false;
+    this.displayMode = 'card';
+    this.tourOpen = true;
+    this.tourStepIndex = 0;
+    this.render();
+  }
+
+  private closeTour(markSeen: boolean) {
+    if (!this.tourOpen) return;
+    this.tourOpen = false;
+    this.tourStepIndex = 0;
+    if (markSeen) {
+      markWebTourSeen();
+    }
+    if (this.pendingAutoReturn && this.autoFloatActive) {
+      this.exitAutoFloat();
+      return;
+    }
+    this.render();
   }
 
   private getSplitRailWidthPx(): number {
@@ -1899,6 +2242,22 @@ export class MissionBarUI {
 
   private toggleSplitLayout() {
     this.dismissCoachmark(false);
+    if (this.autoFloatActive) {
+      // User explicitly requested returning to split-screen left while an overlay is open
+      const fromRect = this.getWrapRectBox();
+      this.splitOverlayWatcher.ignoreCurrentOverlays();
+      this.autoFloatActive = false;
+      this.autoFloatCorner = null;
+      this.autoFloatPos = null;
+      this.pendingAutoReturn = false;
+      this.layoutPref = 'split';
+      this.displayMode = 'card';
+      this.lastManualMoveAt = Date.now();
+      this.syncPageOffset();
+      this.render();
+      this.animateMorphFromCapture(fromRect);
+      return;
+    }
     this.layoutPref = this.layoutPref === 'split' ? 'floating' : 'split';
     try {
       sessionStorage.setItem(LAYOUT_STORAGE_KEY, this.layoutPref);
@@ -1911,6 +2270,9 @@ export class MissionBarUI {
     this.render();
     this.adaptiveTheme.refresh(this.getWrapRectBox());
     this.autoDodge.checkTargets(250);
+    if (this.layoutPref === 'split') {
+      this.splitOverlayWatcher.triggerCheck(140);
+    }
   }
 
   private getContextOpen(missionId: string): boolean {
@@ -1961,6 +2323,14 @@ export class MissionBarUI {
     this.pinChip = '';
     this.pinNoteDraft = '';
     this.pinCount = 0;
+    this.autoFloatActive = false;
+    this.autoFloatCorner = null;
+    this.autoFloatPos = null;
+    this.pendingAutoReturn = false;
+    this.tourOpen = Boolean(
+      this.briefingPending && mission.orderIndex === 1 && !hasSeenWebTour(),
+    );
+    this.tourStepIndex = 0;
     this.livePulse = null;
     if (this.livePulseTimer !== null) {
       window.clearTimeout(this.livePulseTimer);
@@ -1968,6 +2338,7 @@ export class MissionBarUI {
     }
     this.spotlight.hide();
     this.autoDodge.resetMemory();
+    this.splitOverlayWatcher.reset();
     this.syncPageOffset();
     if (
       !this.isSplitActive() &&
@@ -2139,6 +2510,11 @@ export class MissionBarUI {
     const fromRect = this.captureWrapRect();
     this.spotlight.hide();
     this.spotlightTriggered = false;
+    this.autoFloatActive = false;
+    this.autoFloatCorner = null;
+    this.autoFloatPos = null;
+    this.pendingAutoReturn = false;
+    this.tourOpen = false;
     this.successFeedbackVisible = true;
     this.displayMode = 'card';
     this.pinOpen = false;
@@ -2148,6 +2524,11 @@ export class MissionBarUI {
 
   showPostMissionModal(retryOnly = false) {
     this.retryOnly = retryOnly;
+    this.autoFloatActive = false;
+    this.autoFloatCorner = null;
+    this.autoFloatPos = null;
+    this.pendingAutoReturn = false;
+    this.tourOpen = false;
     this.successFeedbackVisible = false;
     this.modalVisible = true;
     this.modalSubmitting = false;
@@ -2387,6 +2768,7 @@ export class MissionBarUI {
     this.spotlight.hide();
     this.adaptiveTheme.stop();
     this.autoDodge.stop();
+    this.splitOverlayWatcher.stop();
     this.activeMorphAnim?.cancel();
     this.activeMorphAnim = null;
     if (this.dragRafId !== null) {
@@ -2643,11 +3025,16 @@ export class MissionBarUI {
         : isMobile && this.displayMode === 'edge-tab'
           ? 'pill'
           : this.displayMode;
+    const activeCorner =
+      this.autoFloatActive && this.autoFloatCorner ? this.autoFloatCorner : this.dockCorner;
+    const activeDragPos = this.autoFloatActive ? this.autoFloatPos : this.dragPos;
+    const activePersistedNormPos = this.autoFloatActive ? null : this.persistedNormPos;
+
     const isDragged =
       !splitActive &&
       !isMobile &&
       effectiveMode !== 'edge-tab' &&
-      Boolean(this.dragPos || this.persistedNormPos);
+      Boolean(activeDragPos || activePersistedNormPos);
     const mobileCustomClass =
       !splitActive && isMobile && effectiveMode === 'pill' && this.mobileCompactY !== null
         ? 'mobile-compact-custom'
@@ -2671,7 +3058,7 @@ export class MissionBarUI {
         : '';
     const themeClass = !splitActive && !isMobile && this.surfaceTone === 'dark' ? 'theme-dark' : '';
     const ghostClass = !splitActive && !isMobile && this.ghosted ? 'is-ghosted' : '';
-    wrap.className = `wrap ${this.dockCorner} mobile-${this.mobileDock} ${
+    wrap.className = `wrap ${activeCorner} mobile-${this.mobileDock} ${
       !isMobile && effectiveMode === 'pill' ? 'minimized' : ''
     } ${edgeClass} ${splitClass} ${mobileModeClass} ${isDragged ? 'dragged' : ''} ${mobileCustomClass} ${themeClass} ${ghostClass}`
       .replace(/\s+/g, ' ')
@@ -2710,6 +3097,24 @@ export class MissionBarUI {
           if (!this.dynamicSheet) {
             wrap.style.top = `${edgeTop}px`;
             wrap.style.bottom = 'auto';
+          }
+          this.lastWrapSize = nextSize;
+          return;
+        }
+
+        if (this.autoFloatActive) {
+          if (this.autoFloatPos !== null) {
+            this.autoFloatPos = clampFloatingPoint(this.autoFloatPos, nextSize, viewport);
+            wrap.classList.add('dragged');
+            this.applyDynamicStyles(progressPct, this.autoFloatPos, null, null);
+            if (!this.dynamicSheet) {
+              wrap.style.left = `${this.autoFloatPos.x}px`;
+              wrap.style.top = `${this.autoFloatPos.y}px`;
+              wrap.style.right = 'auto';
+              wrap.style.bottom = 'auto';
+            }
+          } else {
+            this.applyDynamicStyles(progressPct, null, null, null);
           }
           this.lastWrapSize = nextSize;
           return;
@@ -2862,10 +3267,11 @@ export class MissionBarUI {
       const compactInstr = formatCompactInstruction(m.instruction) || m.title;
       const nearTop = this.isPanelNearTop();
       const compactBar = document.createElement('div');
-      compactBar.className = 'compact-bar';
+      compactBar.className = `compact-bar ${this.autoFloatActive ? 'is-auto-floated' : ''}`.trim();
       compactBar.id = 'utest-compact-bar';
       compactBar.innerHTML = `
         <span class="drag-grip" aria-hidden="true" title="Geser posisi">${ICONS.gripVertical}</span>
+        ${this.autoFloatActive ? '<span class="auto-float-dot" aria-hidden="true" title="Menyingkir otomatis sementara"></span>' : ''}
         <button type="button" class="compact-open-btn" id="utest-compact-open" title="${this.escapeHtml(compactInstr)}">
           <span class="badge-dark">Task ${m.orderIndex}/${this.totalMissions}</span>
           ${
@@ -2891,7 +3297,11 @@ export class MissionBarUI {
               ? `<button type="button" class="compact-icon-btn ${this.hintOpen ? 'hint-active' : ''}" id="utest-compact-hint-btn" title="Petunjuk" aria-label="Buka petunjuk">${ICONS.lightbulb}</button>`
               : ''
           }
-          <button type="button" class="compact-icon-btn split-toggle-btn" id="utest-compact-split-btn" title="Sematkan ke split-screen kiri" aria-label="Sematkan ke split-screen kiri">${ICONS.panelLeft}</button>
+          <button type="button" class="compact-icon-btn split-toggle-btn" id="utest-compact-split-btn" title="${
+            this.autoFloatActive ? 'Kembali ke panel kiri sekarang' : 'Sematkan ke split-screen kiri'
+          }" aria-label="${
+            this.autoFloatActive ? 'Kembali ke panel kiri sekarang' : 'Sematkan ke split-screen kiri'
+          }">${ICONS.panelLeft}</button>
           <button type="button" class="compact-icon-btn edge-tab-btn-desktop" id="utest-compact-edge-btn" title="Sematkan ke tepi layar" aria-label="Sematkan ke tepi layar">${
             this.dockCorner.endsWith('left') ? ICONS.panelLeft : ICONS.panelRight
           }</button>
@@ -3039,9 +3449,24 @@ export class MissionBarUI {
 
     const canVisualHint = this.canShowVisualHint(m, cfg);
 
-    const nextCorner = getNextDockCorner(this.dockCorner);
+    const nextCorner = getNextDockCorner(activeCorner);
     const nextCornerUi = getCornerLabelAndIcon(nextCorner);
-    const preferredEdge: SideTabEdge = this.dockCorner.endsWith('left') ? 'left' : 'right';
+    const preferredEdge: SideTabEdge = activeCorner.endsWith('left') ? 'left' : 'right';
+
+    const tourSteps = this.tourOpen
+      ? buildWebTourSteps({
+          isSplitActive: splitActive,
+          isMobile,
+          hasContext: hasCtx,
+          hasHint,
+          demoAccountEnabled: this.demoAccount.enabled,
+          isManualSuccess: m.successType === 'manual',
+        })
+      : [];
+    if (tourSteps.length > 0 && this.tourStepIndex >= tourSteps.length) {
+      this.tourStepIndex = tourSteps.length - 1;
+    }
+    const activeTourStep = tourSteps.length > 0 ? tourSteps[this.tourStepIndex] : null;
 
     card.innerHTML = `
       <div class="mobile-grab-handle" aria-hidden="true"></div>
@@ -3068,7 +3493,9 @@ export class MissionBarUI {
             }`
           : ''
       }
-      <div class="header" id="utest-drag-handle" title="${
+      <div class="header" id="utest-drag-handle" data-tour-id="${
+        isMobile && this.briefingPending ? 'mobile-min' : 'drag'
+      }" title="${
         splitActive ? 'Panel tugas tersemat di kiri' : 'Geser panel (klik 2x untuk reset posisi)'
       }">
         <div class="header-left">
@@ -3084,13 +3511,20 @@ export class MissionBarUI {
           }
           ${
             this.demoAccount.enabled
-              ? `<button type="button" class="icon-btn" id="utest-demo-btn" title="Akun Demo" aria-label="Akun Demo">${ICONS.key}</button>`
+              ? `<button type="button" class="icon-btn" id="utest-demo-btn" data-tour-id="demo" title="Akun Demo" aria-label="Akun Demo">${ICONS.key}</button>`
               : ''
           }
+          <button type="button" class="icon-btn ${this.tourOpen ? 'help-active' : ''}" id="utest-help-btn" title="Panduan fungsi tombol" aria-label="Panduan fungsi tombol" aria-expanded="${
+            this.tourOpen ? 'true' : 'false'
+          }">${ICONS.helpCircle}</button>
           ${
             splitActive
-              ? `<button type="button" class="btn-detach split-toggle-btn" id="utest-split-toggle-btn" title="Lepas ke panel mengambang" aria-label="Lepas ke panel mengambang">${ICONS.floatCard} Mengambang</button>`
-              : `<button type="button" class="icon-btn split-toggle-btn" id="utest-split-toggle-btn" title="Sematkan ke split-screen kiri" aria-label="Sematkan ke split-screen kiri">${ICONS.panelLeft}</button>`
+              ? `<button type="button" class="btn-detach split-toggle-btn" id="utest-split-toggle-btn" data-tour-id="split" title="Lepas ke panel mengambang" aria-label="Lepas ke panel mengambang">${ICONS.floatCard} Mengambang</button>`
+              : `<button type="button" class="icon-btn split-toggle-btn" id="utest-split-toggle-btn" data-tour-id="split" title="${
+                  this.autoFloatActive ? 'Kembali ke panel kiri sekarang' : 'Sematkan ke split-screen kiri'
+                }" aria-label="${
+                  this.autoFloatActive ? 'Kembali ke panel kiri sekarang' : 'Sematkan ke split-screen kiri'
+                }">${ICONS.panelLeft}</button>`
           }
           <button type="button" class="icon-btn dock-toggle" id="utest-dock-btn" title="${nextCornerUi.label}" aria-label="${nextCornerUi.label}">${nextCornerUi.icon}</button>
           ${
@@ -3107,7 +3541,7 @@ export class MissionBarUI {
           }">${this.mobileDock === 'bottom' ? ICONS.arrowUp : ICONS.arrowDown}</button>
           ${
             !this.briefingPending
-              ? `<button type="button" class="icon-btn" id="utest-min-btn" title="${
+              ? `<button type="button" class="icon-btn" id="utest-min-btn" data-tour-id="mobile-min" title="${
                   isMobile ? 'Tutup detail' : 'Ringkaskan (Alt+M)'
                 }" aria-label="${isMobile ? 'Tutup detail tugas' : 'Ringkaskan panel'}">${
                   isMobile ? ICONS.x : ICONS.minus
@@ -3125,7 +3559,7 @@ export class MissionBarUI {
         <div class="ctx-box">
           <div class="ctx-head">
             <span class="ctx-label">Konteks Awal</span>
-            <button type="button" class="ctx-toggle" id="utest-ctx-toggle">${
+            <button type="button" class="ctx-toggle" id="utest-ctx-toggle" data-tour-id="ctx">${
               ctxOpen ? `Tutup ${ICONS.chevronUp}` : `Buka ${ICONS.chevronDown}`
             }</button>
           </div>
@@ -3263,10 +3697,70 @@ export class MissionBarUI {
       </div>
       </div>
 
+      ${
+        activeTourStep
+          ? `
+        <div class="tour-card" id="utest-tour-card" role="dialog" aria-label="Panduan fungsi tombol">
+          <div class="tour-head">
+            <span class="tour-step-badge">${ICONS.helpCircle} Panduan ${this.tourStepIndex + 1}/${tourSteps.length}</span>
+            <button type="button" class="tour-skip-btn" id="utest-tour-skip">Tutup</button>
+          </div>
+          <div class="tour-title">${this.escapeHtml(activeTourStep.title)}</div>
+          <div class="tour-desc">${this.escapeHtml(activeTourStep.description)}</div>
+          <div class="tour-foot">
+            <div class="tour-dots" aria-hidden="true">
+              ${tourSteps
+                .map(
+                  (_s, idx) =>
+                    `<span class="tour-dot ${idx === this.tourStepIndex ? 'active' : ''}"></span>`,
+                )
+                .join('')}
+            </div>
+            <div class="tour-nav">
+              ${
+                this.tourStepIndex > 0
+                  ? `<button type="button" class="btn-secondary" id="utest-tour-prev">Sebelumnya</button>`
+                  : ''
+              }
+              <button type="button" class="btn-primary" id="utest-tour-next">${
+                this.tourStepIndex === tourSteps.length - 1 ? 'Mengerti' : 'Lanjut'
+              }</button>
+            </div>
+          </div>
+        </div>
+      `
+          : ''
+      }
+
       <div class="footer-dock">
         ${
           this.briefingPending
             ? `
+          ${
+            activeTourStep
+              ? `
+            <div class="tour-action-preview" aria-hidden="true">
+              <div class="tour-action-preview-label">Pratinjau tombol saat tugas berjalan</div>
+              <div class="tour-action-preview-row">
+                <div class="footer-left">
+                  ${
+                    m.successType === 'manual'
+                      ? `<button type="button" class="btn-primary" tabindex="-1" data-tour-id="done">Selesai</button>`
+                      : ''
+                  }
+                  ${
+                    hasHint
+                      ? `<button type="button" class="btn-secondary" tabindex="-1" data-tour-id="hint">${ICONS.lightbulb} Petunjuk</button>`
+                      : ''
+                  }
+                  <button type="button" class="btn-secondary" tabindex="-1" data-tour-id="pin">${ICONS.pin}<span>Tandai</span></button>
+                </div>
+                <button type="button" class="btn-link" tabindex="-1" data-tour-id="skip">Lewati</button>
+              </div>
+            </div>
+          `
+              : ''
+          }
           <div class="footer briefing-footer">
             <span class="briefing-note">Baca skenario dulu, lalu mulai.</span>
             <button type="button" class="btn-primary" id="utest-start-briefing">Mulai Task</button>
@@ -3277,19 +3771,19 @@ export class MissionBarUI {
             <div class="footer-left">
               ${
                 m.successType === 'manual'
-                  ? `<button type="button" class="btn-primary" id="utest-done-btn">Selesai</button>`
+                  ? `<button type="button" class="btn-primary" id="utest-done-btn" data-tour-id="done">Selesai</button>`
                   : ''
               }
               ${
                 hasHint
-                  ? `<button type="button" class="btn-secondary" id="utest-hint-btn">${ICONS.lightbulb} Petunjuk</button>`
+                  ? `<button type="button" class="btn-secondary" id="utest-hint-btn" data-tour-id="hint">${ICONS.lightbulb} Petunjuk</button>`
                   : ''
               }
-              <button type="button" class="btn-secondary ${this.pinOpen ? 'active-pin' : ''}" id="utest-pin-btn" title="Tandai momen membingungkan">
+              <button type="button" class="btn-secondary ${this.pinOpen ? 'active-pin' : ''}" id="utest-pin-btn" data-tour-id="pin" title="Tandai momen membingungkan">
                 ${ICONS.pin}<span>Tandai</span>${this.pinCount > 0 ? `<span class="pin-count-badge">${this.pinCount}</span>` : ''}
               </button>
             </div>
-            <button type="button" class="btn-link ${this.skipConfirm ? 'danger' : ''}" id="utest-skip-btn">
+            <button type="button" class="btn-link ${this.skipConfirm ? 'danger' : ''}" id="utest-skip-btn" data-tour-id="skip">
               ${this.skipConfirm ? 'Yakin lewati?' : 'Lewati'}
             </button>
           </div>
@@ -3300,7 +3794,13 @@ export class MissionBarUI {
 
     const toastBelow = this.isPanelNearTop();
     const coachmarkEl =
-      !splitActive && !isMobile && this.coachmarkVisible && !this.toastMessage && !this.briefingPending
+      !splitActive &&
+      !isMobile &&
+      !this.tourOpen &&
+      !this.autoFloatActive &&
+      this.coachmarkVisible &&
+      !this.toastMessage &&
+      !this.briefingPending
         ? document.createElement('button')
         : null;
     if (coachmarkEl) {
@@ -3343,6 +3843,48 @@ export class MissionBarUI {
     }
     this.shadow.appendChild(wrap);
     syncWrapPositionAfterMount('card');
+
+    if (activeTourStep) {
+      const targetEl = card.querySelector<HTMLElement>(
+        `[data-tour-id="${activeTourStep.tourTargetId}"]`,
+      );
+      if (targetEl) {
+        targetEl.classList.add('ut-tour-target');
+        try {
+          targetEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    card.querySelector('#utest-help-btn')?.addEventListener('click', () => {
+      if (this.tourOpen) {
+        this.closeTour(true);
+      } else {
+        this.openTour();
+      }
+    });
+
+    card.querySelector('#utest-tour-skip')?.addEventListener('click', () => {
+      this.closeTour(true);
+    });
+
+    card.querySelector('#utest-tour-prev')?.addEventListener('click', () => {
+      if (this.tourStepIndex > 0) {
+        this.tourStepIndex -= 1;
+        this.render();
+      }
+    });
+
+    card.querySelector('#utest-tour-next')?.addEventListener('click', () => {
+      if (this.tourStepIndex + 1 < tourSteps.length) {
+        this.tourStepIndex += 1;
+        this.render();
+      } else {
+        this.closeTour(true);
+      }
+    });
 
     if (
       mobileDrawerActive &&
@@ -3396,12 +3938,17 @@ export class MissionBarUI {
     card.querySelector('#utest-dock-btn')?.addEventListener('click', () => {
       this.dismissCoachmark(false);
       const fromRect = this.captureWrapRect();
-      this.dockCorner = getNextDockCorner(this.dockCorner);
-      this.dragPos = null;
-      this.persistedNormPos = null;
-      this.lastManualMoveAt = Date.now();
-      sessionStorage.setItem(DOCK_STORAGE_KEY, this.dockCorner);
-      sessionStorage.removeItem(POS_STORAGE_KEY);
+      if (this.autoFloatActive) {
+        this.autoFloatCorner = getNextDockCorner(this.autoFloatCorner ?? 'bottom-right');
+        this.autoFloatPos = null;
+      } else {
+        this.dockCorner = getNextDockCorner(this.dockCorner);
+        this.dragPos = null;
+        this.persistedNormPos = null;
+        this.lastManualMoveAt = Date.now();
+        sessionStorage.setItem(DOCK_STORAGE_KEY, this.dockCorner);
+        sessionStorage.removeItem(POS_STORAGE_KEY);
+      }
       this.render();
       this.animateMorphFromCapture(fromRect);
     });
@@ -3436,12 +3983,17 @@ export class MissionBarUI {
     });
 
     card.querySelector('#utest-start-briefing')?.addEventListener('click', () => {
+      if (this.tourOpen) {
+        this.tourOpen = false;
+        markWebTourSeen();
+      }
       this.briefingPending = false;
       if (window.innerWidth < 640) {
         this.displayMode = 'pill';
       }
       this.syncPageOffset();
       this.render();
+      this.splitOverlayWatcher.triggerCheck(160);
       this.callbacks.onStartBriefing();
     });
 
@@ -3521,6 +4073,10 @@ export class MissionBarUI {
       this.pinOpen = false;
       this.pinChip = '';
       this.pinNoteDraft = '';
+      if (this.pendingAutoReturn && this.autoFloatActive) {
+        this.exitAutoFloat();
+        return;
+      }
       this.pulseActivity('Momen ditandai ke replay', 'success');
     };
 
@@ -3528,6 +4084,9 @@ export class MissionBarUI {
       this.pinOpen = !this.pinOpen;
       if (this.pinOpen) {
         this.pinCapturedAtMs = Date.now();
+      } else if (this.pendingAutoReturn && this.autoFloatActive) {
+        this.exitAutoFloat();
+        return;
       }
       this.render();
       if (this.pinOpen) {
@@ -3538,6 +4097,10 @@ export class MissionBarUI {
 
     card.querySelector('#utest-pin-close')?.addEventListener('click', () => {
       this.pinOpen = false;
+      if (this.pendingAutoReturn && this.autoFloatActive) {
+        this.exitAutoFloat();
+        return;
+      }
       this.render();
     });
 
@@ -3673,6 +4236,7 @@ export class MissionBarUI {
           pill?.remove();
           this.isDragging = true;
           this.topLayer.setPaused(true);
+          this.splitOverlayWatcher.setPaused(true);
           wrap.classList.remove('snapping');
           wrap.classList.add('dragging');
           try {
@@ -3765,6 +4329,7 @@ export class MissionBarUI {
         wrap.classList.remove('dragging');
         this.isDragging = false;
         this.topLayer.setPaused(false);
+        this.splitOverlayWatcher.setPaused(false);
         this.lastManualMoveAt = Date.now();
 
         if (opts.isCompact) {
@@ -3870,19 +4435,35 @@ export class MissionBarUI {
         };
         const snapped = snapFloatingPointToEdges(projected, size, viewport);
         const didSnap = snapped.x !== latestTarget.x || snapped.y !== latestTarget.y;
-        this.dragPos = snapped;
-        wrap.classList.add('dragged');
-        this.applyDynamicStyles(this.getProgressPct(), this.dragPos, null, null);
-        if (!this.dynamicSheet) {
-          wrap.style.left = `${this.dragPos.x}px`;
-          wrap.style.top = `${this.dragPos.y}px`;
-          wrap.style.right = 'auto';
-          wrap.style.bottom = 'auto';
+        if (this.autoFloatActive) {
+          this.autoFloatPos = snapped;
+          wrap.classList.add('dragged');
+          this.applyDynamicStyles(this.getProgressPct(), this.autoFloatPos, null, null);
+          if (!this.dynamicSheet) {
+            wrap.style.left = `${this.autoFloatPos.x}px`;
+            wrap.style.top = `${this.autoFloatPos.y}px`;
+            wrap.style.right = 'auto';
+            wrap.style.bottom = 'auto';
+          }
+        } else {
+          this.dragPos = snapped;
+          wrap.classList.add('dragged');
+          this.applyDynamicStyles(this.getProgressPct(), this.dragPos, null, null);
+          if (!this.dynamicSheet) {
+            wrap.style.left = `${this.dragPos.x}px`;
+            wrap.style.top = `${this.dragPos.y}px`;
+            wrap.style.right = 'auto';
+            wrap.style.bottom = 'auto';
+          }
+          this.persistDesktopPosition(this.dragPos, size);
         }
-        this.persistDesktopPosition(this.dragPos, size);
         this.adaptiveTheme.refresh(this.getWrapRectBox());
         if (didSnap) {
           this.triggerSnapAnimation(wrap, latestTarget, snapped);
+        }
+        if (this.pendingAutoReturn && this.autoFloatActive) {
+          this.flushPendingAutoReturn();
+          return;
         }
         if (this.pendingRenderAfterDrag) {
           this.pendingRenderAfterDrag = false;
