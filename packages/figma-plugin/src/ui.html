@@ -352,6 +352,7 @@
               flowStartFigmaNodeIds: Array.isArray(bundle.flowStartFigmaNodeIds)
                 ? bundle.flowStartFigmaNodeIds
                 : [],
+              initialVariables: bundle.initialVariables || {},
             }),
           });
           if (!initRes.ok) throw new Error('Token Sync tidak valid atau kedaluwarsa.');
@@ -401,6 +402,7 @@
                 hotspots: [],
                 finish: true,
                 flowStartFigmaNodeIds: bundle.flowStartFigmaNodeIds || [],
+                initialVariables: bundle.initialVariables || {},
                 diagnostics: baseDiagnostics,
               }),
             });
@@ -426,6 +428,7 @@
                   hotspots: ch.hotspots,
                   finish: isLast,
                   flowStartFigmaNodeIds: isLast ? bundle.flowStartFigmaNodeIds || [] : undefined,
+                  initialVariables: isLast ? (bundle.initialVariables || {}) : undefined,
                   diagnostics: isLast ? baseDiagnostics : undefined,
                 }),
               });
