@@ -1229,6 +1229,18 @@ export function PrototypePlayerPage() {
     screensById,
   ]);
 
+  const protoTourItems = useMemo(
+    () =>
+      buildParticipantButtonGuideItems({
+        targetType: 'prototype',
+        demoAccountEnabled: Boolean(config?.demoAccount?.enabled),
+        hasAnyHint: hasHint,
+        hasManualMission: activeMission?.successType === 'manual',
+        hasContextText: Boolean(activeMission?.contextText.trim()),
+      }),
+    [config?.demoAccount?.enabled, hasHint, activeMission?.successType, activeMission?.contextText],
+  );
+
   if (!sessionToken || isError) {
     return (
       <main className="mz-workspace min-h-dvh bg-mz-canvas flex items-center justify-center p-4">
@@ -1316,17 +1328,6 @@ export function PrototypePlayerPage() {
       : activeCfg.allowedSelectors.length > 0 && !activeCfg.allowedSelectors.includes(hs.id);
   };
 
-  const protoTourItems = useMemo(
-    () =>
-      buildParticipantButtonGuideItems({
-        targetType: 'prototype',
-        demoAccountEnabled: Boolean(config?.demoAccount.enabled),
-        hasAnyHint: hasHint,
-        hasManualMission: activeMission?.successType === 'manual',
-        hasContextText: Boolean(activeMission?.contextText.trim()),
-      }),
-    [config?.demoAccount.enabled, hasHint, activeMission?.successType, activeMission?.contextText],
-  );
   const activeProtoTourItem = tourOpen
     ? (protoTourItems[Math.min(tourStepIdx, Math.max(0, protoTourItems.length - 1))] ?? null)
     : null;
