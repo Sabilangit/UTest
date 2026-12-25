@@ -973,3 +973,293 @@ export function buildBeforeAfterComparison(
     summaryText,
   };
 }
+
+// =========================================================================
+// 8. Statistical Significance Tests (Fisher's Exact / N-1 Chi-Sq & Welch's t)
+// =========================================================================
+
+export interface ProportionSignificanceResult {
+  rate1Pct: number;
+  rate2Pct: number;
+  diffPct: number;
+  pValue: number | null;
+  significant: boolean;
+  method: 'fisher_exact' | 'two_proportion_z' | 'insufficient';
+  label: string;
+}
+
+const LOG_FACT_CACHE: number[] = [0, 0];
+function logFactorial(n: number): number {
+  if (n <= 1) return 0;
+  for (let i = LOG_FACT_CACHE.length; i <= n; i += 1) {
+    LOG_FACT_CACHE[i] = LOG_FACT_CACHE[i - 1] + Math.log(i);
+  }
+  return LOG_FACT_CACHE[n];
+}
+
+function logChoose(n: number, k: number): number {
+  if (k < 0 || k > n) return -Infinity;
+  return logFactorial(n) - logFactorial(k) - logFactorial(n - k);
+}
+
+function erfcApprox(x: number): number {
+  const z = Math.abs(x);
+  const t = 1 / (1 + 0.5 * z);
+  const ans =
+    t *
+    Math.exp(
+      -z * z -
+        1.26551223 +
+        t *
+          (1.00002368 +
+            t *
+              (0.37409196 +
+                t *
+                  (0.09678418 +
+                    t *
+                      (-0.18628806 +
+                        t *
+                          (0.27886807 +
+                            t *
+                              (-1.13520398 +
+                                t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))),
+    );
+  return x >= 0 ? ans : 2 - ans;
+}
+
+/**
+ * Two-tailed significance test comparing two proportions (s1/n1 vs s2/n2).
+ * Uses Fisher's exact test for small-to-medium UX samples (N <= 200) and N-1 two-proportion z-test otherwise.
+ */
+export function computeTwoProportionSignificance(
+  s1Raw: number,
+  n1Raw: number,
+  s2Raw: number,
+  n2Raw: number,
+): ProportionSignificanceResult {
+  const n1 = Math.max(0, Math.round(n1Raw));
+  const n2 = Math.max(0, Math.round(n2Raw));
+  const s1 = Math.max(0, Math.min(n1, Math.round(s1Raw)));
+  const s2 = Math.max(0, Math.min(n2, Math.round(s2Raw)));
+
+  const rate1Pct = n1 > 0 ? roundTo((s1 / n1) * 100, 1) : 0;
+  const rate2Pct = n2 > 0 ? roundTo((s2 / n2) * 100, 1) : 0;
+  const diffPct = roundTo(rate2Pct - rate1Pct, 1);
+
+  if (n1 < 2 || n2 < 2) {
+    return {
+      rate1Pct,
+      rate2Pct,
+      diffPct,
+      pValue: null,
+      significant: false,
+      method: 'insufficient',
+      label: 'Sampel belum cukup',
+    };
+  }
+
+  const totalN = n1 + n2;
+  const totalS = s1 + s2;
+  const totalF = totalN - totalS;
+
+  if (totalS === 0 || totalF === 0) {
+    return {
+      rate1Pct,
+      rate2Pct,
+      diffPct,
+      pValue: 1,
+      significant: false,
+      method: totalN <= 200 ? 'fisher_exact' : 'two_proportion_z',
+      label: 'Tidak berbeda (p = 1,00)',
+    };
+  }
+
+  let pValue: number;
+  let method: 'fisher_exact' | 'two_proportion_z';
+
+  if (totalN <= 200) {
+    method = 'fisher_exact';
+    const denom = logChoose(totalN, totalS);
+    const hyperProb = (a: number) => Math.exp(logChoose(n1, a) + logChoose(n2, totalS - a) - denom);
+    const pObs = hyperProb(s1);
+    const minA = Math.max(0, totalS - n2);
+    const maxA = Math.min(n1, totalS);
+    let sumP = 0;
+    for (let a = minA; a <= maxA; a += 1) {
+      const p = hyperProb(a);
+      if (p <= pObs + 1e-12) {
+        sumP += p;
+      }
+    }
+    pValue = Math.min(1, Math.max(0, sumP));
+  } else {
+    method = 'two_proportion_z';
+    const pPool = totalS / totalN;
+    const se = Math.sqrt(pPool * (1 - pPool) * (1 / n1 + 1 / n2));
+    if (se <= 1e-12) {
+      pValue = 1;
+    } else {
+      const z = Math.abs(s2 / n2 - s1 / n1) / se;
+      pValue = Math.min(1, Math.max(0, erfcApprox(z / Math.SQRT2)));
+    }
+  }
+
+  const roundedP = roundTo(pValue, 4);
+  const significant = pValue < 0.05;
+  const pStr = roundedP < 0.001 ? '< 0,001' : `= ${roundedP.toFixed(3).replace('.', ',')}`;
+
+  return {
+    rate1Pct,
+    rate2Pct,
+    diffPct,
+    pValue: roundedP,
+    significant,
+    method,
+    label: significant ? `Signifikan (p ${pStr})` : `Belum signifikan (p ${pStr})`,
+  };
+}
+
+export interface MeanSignificanceResult {
+  mean1: number | null;
+  mean2: number | null;
+  diff: number | null;
+  tStat: number | null;
+  df: number | null;
+  pValue: number | null;
+  significant: boolean;
+  label: string;
+}
+
+function logGamma(z: number): number {
+  const g = 7;
+  const c = [
+    0.99999999999980993,
+    676.5203681218851,
+    -1259.1392167224028,
+    771.32342877765313,
+    -176.61502916214059,
+    12.507343278686905,
+    -0.13857109526572012,
+    9.9843695780195716e-6,
+    1.5056327351493116e-7,
+  ];
+  if (z < 0.5) {
+    return Math.log(Math.PI / Math.sin(Math.PI * z)) - logGamma(1 - z);
+  }
+  const zm = z - 1;
+  let x = c[0];
+  for (let i = 1; i < g + 2; i += 1) {
+    x += c[i] / (zm + i);
+  }
+  const t = zm + g + 0.5;
+  return 0.5 * Math.log(2 * Math.PI) + (zm + 0.5) * Math.log(t) - t + Math.log(x);
+}
+
+function betacf(a: number, b: number, x: number): number {
+  const maxIter = 200;
+  const eps = 3e-7;
+  const fpMin = 1e-30;
+  const qab = a + b;
+  const qap = a + 1;
+  const qam = a - 1;
+  let c = 1;
+  let d = 1 - (qab * x) / qap;
+  if (Math.abs(d) < fpMin) d = fpMin;
+  d = 1 / d;
+  let h = d;
+  for (let m = 1; m <= maxIter; m += 1) {
+    const m2 = 2 * m;
+    let aa = (m * (b - m) * x) / ((qam + m2) * (a + m2));
+    d = 1 + aa * d;
+    if (Math.abs(d) < fpMin) d = fpMin;
+    c = 1 + aa / c;
+    if (Math.abs(c) < fpMin) c = fpMin;
+    d = 1 / d;
+    h *= d * c;
+    aa = (-(a + m) * (qab + m) * x) / ((a + m2) * (qap + m2));
+    d = 1 + aa * d;
+    if (Math.abs(d) < fpMin) d = fpMin;
+    c = 1 + aa / c;
+    if (Math.abs(c) < fpMin) c = fpMin;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) < eps) break;
+  }
+  return h;
+}
+
+function regularizedIncompleteBeta(a: number, b: number, x: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const bt = Math.exp(
+    logGamma(a + b) - logGamma(a) - logGamma(b) + a * Math.log(x) + b * Math.log(1 - x),
+  );
+  if (x < (a + 1) / (a + b + 2)) {
+    return (bt * betacf(a, b, x)) / a;
+  }
+  return 1 - (bt * betacf(b, a, 1 - x)) / b;
+}
+
+/**
+ * Two-tailed Welch's t-test for comparing continuous UX metrics (e.g. SUS score or task duration).
+ */
+export function computeWelchTTest(rawA: number[], rawB: number[]): MeanSignificanceResult {
+  const a = rawA.filter((v) => Number.isFinite(v));
+  const b = rawB.filter((v) => Number.isFinite(v));
+  if (a.length < 2 || b.length < 2) {
+    return {
+      mean1: a.length > 0 ? roundTo(a.reduce((x, y) => x + y, 0) / a.length, 2) : null,
+      mean2: b.length > 0 ? roundTo(b.reduce((x, y) => x + y, 0) / b.length, 2) : null,
+      diff: null,
+      tStat: null,
+      df: null,
+      pValue: null,
+      significant: false,
+      label: 'Sampel belum cukup',
+    };
+  }
+  const mean1 = a.reduce((x, y) => x + y, 0) / a.length;
+  const mean2 = b.reduce((x, y) => x + y, 0) / b.length;
+  const var1 = a.reduce((acc, v) => acc + Math.pow(v - mean1, 2), 0) / (a.length - 1);
+  const var2 = b.reduce((acc, v) => acc + Math.pow(v - mean2, 2), 0) / (b.length - 1);
+  const seSq = var1 / a.length + var2 / b.length;
+  const diff = roundTo(mean2 - mean1, 2);
+
+  if (seSq <= 1e-12) {
+    const pValue = Math.abs(mean2 - mean1) <= 1e-9 ? 1 : 0;
+    return {
+      mean1: roundTo(mean1, 2),
+      mean2: roundTo(mean2, 2),
+      diff,
+      tStat: null,
+      df: a.length + b.length - 2,
+      pValue,
+      significant: pValue < 0.05,
+      label: pValue < 0.05 ? 'Signifikan (p < 0,001)' : 'Tidak berbeda (p = 1,00)',
+    };
+  }
+
+  const tStat = (mean2 - mean1) / Math.sqrt(seSq);
+  const dfNum = seSq * seSq;
+  const dfDen =
+    Math.pow(var1 / a.length, 2) / (a.length - 1) +
+    Math.pow(var2 / b.length, 2) / (b.length - 1);
+  const df = Math.max(1, dfNum / Math.max(1e-12, dfDen));
+  const x = df / (df + tStat * tStat);
+  const pValue = Math.min(1, Math.max(0, regularizedIncompleteBeta(df / 2, 0.5, x)));
+  const roundedP = roundTo(pValue, 4);
+  const significant = pValue < 0.05;
+  const pStr = roundedP < 0.001 ? '< 0,001' : `= ${roundedP.toFixed(3).replace('.', ',')}`;
+
+  return {
+    mean1: roundTo(mean1, 2),
+    mean2: roundTo(mean2, 2),
+    diff,
+    tStat: roundTo(tStat, 3),
+    df: roundTo(df, 1),
+    pValue: roundedP,
+    significant,
+    label: significant ? `Signifikan (p ${pStr})` : `Belum signifikan (p ${pStr})`,
+  };
+}

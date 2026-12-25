@@ -505,7 +505,9 @@ export async function buildXlsxExport(data: ReportBundle): Promise<Buffer> {
     'Judul Isu',
     'Tag',
     'Task',
-    'Deskripsi',
+    'Akar Masalah / Deskripsi',
+    'Rekomendasi',
+    'Responden Terdampak',
     'Jumlah Bukti',
     'Bukti Timestamp Replay',
   ]);
@@ -515,6 +517,10 @@ export async function buildXlsxExport(data: ReportBundle): Promise<Buffer> {
     const evidenceText = iss.evidence
       .map((ev) => `${ev.participantCode} (${formatOffsetClock(ev.offsetMs)}): ${ev.note}`)
       .join(' | ');
+    const impacted =
+      typeof iss.affectedRespondentCount === 'number' && typeof iss.totalRespondents === 'number' && iss.totalRespondents > 0
+        ? `${iss.affectedRespondentCount}/${iss.totalRespondents} (${iss.affectedPct ?? 0}%)`
+        : String(iss.affectedRespondentCount ?? 0);
     issueSheet.addRow([
       meta.code,
       meta.shortLabel,
@@ -523,6 +529,8 @@ export async function buildXlsxExport(data: ReportBundle): Promise<Buffer> {
       iss.tag,
       iss.missionOrderIndex ? `Task ${iss.missionOrderIndex} — ${iss.missionTitle}` : 'Umum',
       iss.description,
+      iss.recommendation ?? '',
+      impacted,
       iss.evidenceCount,
       evidenceText,
     ]);

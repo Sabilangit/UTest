@@ -668,6 +668,7 @@ export const createStudyIssueSchema = z.object({
   missionId: z.string().uuid().nullable().optional().default(null),
   title: z.string().trim().min(1).max(200),
   description: z.string().trim().max(2000).optional().default(''),
+  recommendation: z.string().trim().max(2000).optional().default(''),
   severity: nielsenSeveritySchema.optional().default(2),
   status: studyIssueStatusSchema.optional().default('open'),
   tag: z.string().trim().max(64).optional().default(''),
@@ -677,6 +678,7 @@ export const updateStudyIssueSchema = z.object({
   missionId: z.string().uuid().nullable().optional(),
   title: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().max(2000).optional(),
+  recommendation: z.string().trim().max(2000).optional(),
   severity: nielsenSeveritySchema.optional(),
   status: studyIssueStatusSchema.optional(),
   tag: z.string().trim().max(64).optional(),
@@ -713,6 +715,11 @@ export const excludeSessionSchema = z.object({
   excluded: z.boolean(),
 });
 
+export const bulkExcludeSessionsSchema = z.object({
+  sessionIds: z.array(z.string().uuid()).min(1).max(500),
+  excluded: z.boolean(),
+});
+
 export const reportMarginPresetSchema = z.enum(['standard', 'kampus_4433']);
 export const reportDefaultFormatSchema = z.enum(['executive', 'academic', 'summary']);
 
@@ -743,6 +750,8 @@ export const updateReportShareSchema = z.object({
   clearPin: z.boolean().optional(),
   anonymizeParticipants: z.boolean().optional().default(true),
   defaultFormat: reportDefaultFormatSchema.optional().default('executive'),
+  expiresAt: z.string().datetime().nullable().optional(),
+  allowInteractiveExplore: z.boolean().optional().default(true),
   regenerateToken: z.boolean().optional(),
 });
 

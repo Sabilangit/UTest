@@ -1,10 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, ExternalLink, Lock, RefreshCw, ShieldCheck, Unlock } from 'lucide-react';
+import {
+  CalendarClock,
+  Check,
+  Compass,
+  Copy,
+  ExternalLink,
+  Eye,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
+  Unlock,
+} from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client.js';
 import type { ReportFormatMode } from '../utils/academicReportMeta.js';
 import { Modal } from './Modal.js';
 import { useToast } from './ToastProvider.js';
-import { Button, Input } from './ui/index.js';
+import { Button, Input, Select } from './ui/index.js';
 
 export interface ReportShareState {
   enabled: boolean;
@@ -12,7 +23,24 @@ export interface ReportShareState {
   hasPin: boolean;
   anonymizeParticipants: boolean;
   defaultFormat: ReportFormatMode;
+  expiresAt?: string | null;
+  viewCount?: number;
+  lastViewedAt?: string | null;
+  allowInteractiveExplore?: boolean;
   shareUrl: string | null;
+}
+
+type ExpiryMode = 'none' | '7d' | '30d' | '90d' | 'custom';
+
+function computeExpiresAtIso(mode: ExpiryMode, customDate: string): string | null {
+  if (mode === 'none') return null;
+  if (mode === 'custom') {
+    if (!customDate) return null;
+    const parsed = new Date(`${customDate}T23:59:59.999Z`);
+    return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+  }
+  const days = mode === '7d' ? 7 : mode === '30d' ? 30 : 90;
+  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
 }
 
 export function ReportShareModal({
@@ -31,8 +59,17 @@ export function ReportShareModal({
   const { toast } = useToast();
   const [enabled, setEnabled] = useState(initialShare?.enabled ?? false);
   const [anonymize, setAnonymize] = useState(initialShare?.anonymizeParticipants ?? true);
+  const [allowInteractive, setAllowInteractive] = useState(
+    initialShare?.allowInteractiveExplore !== false,
+  );
   const [defaultFormat, setDefaultFormat] = useState<ReportFormatMode>(
     initialShare?.defaultFormat ?? 'executive',
+  );
+  const [expiryMode, setExpiryMode] = useState<ExpiryMode>(
+    initialShare?.expiresAt ? 'custom' : 'none',
+  );
+  const [customExpiryDate, setCustomExpiryDate] = useState(
+    initialShare?.expiresAt ? initialShare.expiresAt.slice(0, 10) : '',
   );
   const [pinInput, setPinInput] = useState('');
   const [clearPin, setClearPin] = useState(false);
@@ -43,7 +80,15 @@ export function ReportShareModal({
     if (!open || !initialShare) return;
     setEnabled(initialShare.enabled);
     setAnonymize(initialShare.anonymizeParticipants);
+    setAllowInteractive(initialShare.allowInteractiveExplore !== false);
     setDefaultFormat(initialShare.defaultFormat);
+    if (initialShare.expiresAt) {
+      setExpiryMode('custom');
+      setCustomExpiryDate(initialShare.expiresAt.slice(0, 10));
+    } else {
+      setExpiryMode('none');
+      setCustomExpiryDate('');
+    }
     setPinInput('');
     setClearPin(false);
   }, [open, initialShare]);
@@ -53,13 +98,22 @@ export function ReportShareModal({
       ? `${window.location.origin}/r/${initialShare.shareToken}`
       : initialShare?.shareUrl ?? null;
 
+  const isCurrentlyExpired = Boolean(
+    initialShare?.expiresAt && Date.parse(initialShare.expiresAt) < Date.now(),
+  );
+
   const saveShare = async (opts?: { regenerateToken?: boolean }) => {
     if (pinInput.trim() && pinInput.trim().length < 4) {
       toast('PIN minimal 4 karakter', 'error');
       return;
     }
+    if (expiryMode === 'custom' && !customExpiryDate) {
+      toast('Pilih tanggal kedaluwarsa tautan', 'error');
+      return;
+    }
     setSaving(true);
     try {
+      const expiresAt = computeExpiresAtIso(expiryMode, customExpiryDate);
       const res = await apiFetch<{ share: ReportShareState }>(
         `/api/studies/${studyId}/report-share`,
         {
@@ -67,7 +121,9 @@ export function ReportShareModal({
           body: JSON.stringify({
             enabled,
             anonymizeParticipants: anonymize,
+            allowInteractiveExplore: allowInteractive,
             defaultFormat,
+            expiresAt,
             pin: pinInput.trim() ? pinInput.trim() : undefined,
             clearPin: clearPin || undefined,
             regenerateToken: opts?.regenerateToken,
@@ -118,8 +174,30 @@ export function ReportShareModal({
         </label>
 
         {initialShare?.enabled && effectiveUrl && (
-          <div className="space-y-1.5">
-            <div className="font-medium text-mz-ink">Tautan Laporan Aktif</div>
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-mz-ink">Tautan Laporan Aktif</span>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-mz-tile border border-mz-border text-mz-muted">
+                  <Eye className="w-3 h-3" aria-hidden="true" />
+                  {initialShare.viewCount ?? 0}x dilihat
+                </span>
+                {initialShare.lastViewedAt && (
+                  <span className="text-mz-muted">
+                    · terakhir{' '}
+                    {new Date(initialShare.lastViewedAt).toLocaleDateString('id-ID', {
+                      day: 'numeric',
+                      month: 'short',
+                    })}
+                  </span>
+                )}
+                {isCurrentlyExpired && (
+                  <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
+                    Kedaluwarsa
+                  </span>
+                )}
+              </div>
+            </div>
             <div className="flex items-center gap-1.5">
               <input
                 type="text"
@@ -149,7 +227,7 @@ export function ReportShareModal({
           <div className="grid grid-cols-3 gap-2">
             {(
               [
-                { id: 'executive', label: 'Eksekutif', desc: 'Ringkas ala Maze' },
+                { id: 'executive', label: 'Eksekutif', desc: 'Ringkas & Visual' },
                 { id: 'academic', label: 'Akademik', desc: 'Skripsi / ISO' },
                 { id: 'summary', label: 'Ringkas', desc: 'Tabel & Funnel' },
               ] as const
@@ -171,23 +249,74 @@ export function ReportShareModal({
           </div>
         </div>
 
-        <label className="flex items-start gap-2.5 p-3 rounded-xl border border-mz-border bg-mz-surface cursor-pointer">
-          <input
-            type="checkbox"
-            checked={anonymize}
-            onChange={(e) => setAnonymize(e.target.checked)}
-            className="mt-0.5 accent-mz-accent shrink-0"
-          />
-          <div className="space-y-0.5">
-            <div className="font-medium text-mz-ink inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-              Samarkan Nama Responden (Anonim)
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <label className="flex items-start gap-2.5 p-3 rounded-xl border border-mz-border bg-mz-surface cursor-pointer">
+            <input
+              type="checkbox"
+              checked={anonymize}
+              onChange={(e) => setAnonymize(e.target.checked)}
+              className="mt-0.5 accent-mz-accent shrink-0"
+            />
+            <div className="space-y-0.5">
+              <div className="font-medium text-mz-ink inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                Samarkan Responden
+              </div>
+              <p className="text-[11px] text-mz-muted">
+                Tampilkan kode R1, R2 tanpa nama asli.
+              </p>
             </div>
-            <p className="text-[11px] text-mz-muted">
-              Menampilkan kode R1, R2, dst. tanpa nama asli demi privasi responden.
-            </p>
+          </label>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-xl border border-mz-border bg-mz-surface cursor-pointer">
+            <input
+              type="checkbox"
+              checked={allowInteractive}
+              onChange={(e) => setAllowInteractive(e.target.checked)}
+              className="mt-0.5 accent-mz-accent shrink-0"
+            />
+            <div className="space-y-0.5">
+              <div className="font-medium text-mz-ink inline-flex items-center gap-1.5">
+                <Compass className="w-3.5 h-3.5 text-mz-accent" aria-hidden="true" />
+                Eksplorasi Interaktif
+              </div>
+              <p className="text-[11px] text-mz-muted">
+                Izinkan filter segmen, Cross-Tab, Path &amp; kutipan.
+              </p>
+            </div>
+          </label>
+        </div>
+
+        <div className="space-y-2 p-3 rounded-xl border border-mz-border bg-mz-surface">
+          <div className="font-medium text-mz-ink inline-flex items-center gap-1.5">
+            <CalendarClock className="w-3.5 h-3.5 text-mz-muted" aria-hidden="true" />
+            Masa Berlaku Tautan
           </div>
-        </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              controlSize="sm"
+              aria-label="Masa berlaku tautan"
+              value={expiryMode}
+              onChange={(e) => setExpiryMode(e.target.value as ExpiryMode)}
+              className="flex-1 min-w-[160px]"
+            >
+              <option value="none">Tanpa batas waktu</option>
+              <option value="7d">7 hari dari sekarang</option>
+              <option value="30d">30 hari dari sekarang</option>
+              <option value="90d">90 hari dari sekarang</option>
+              <option value="custom">Tanggal tertentu</option>
+            </Select>
+            {expiryMode === 'custom' && (
+              <Input
+                type="date"
+                aria-label="Tanggal kedaluwarsa"
+                value={customExpiryDate}
+                onChange={(e) => setCustomExpiryDate(e.target.value)}
+                className="w-40"
+              />
+            )}
+          </div>
+        </div>
 
         <div className="space-y-2 p-3 rounded-xl border border-mz-border bg-mz-surface">
           <div className="flex items-center justify-between gap-2">

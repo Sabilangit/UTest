@@ -4,6 +4,7 @@ export type ReplayMarkerType =
   | 'wrong_click'
   | 'off_path'
   | 'rage_click'
+  | 'dead_click'
   | 'task_end'
   | 'note';
 
@@ -13,40 +14,47 @@ export interface ReplayMarkerInput {
   timestampMs: number;
 }
 
+export type FrictionMarkerType =
+  | 'rage_click'
+  | 'wrong_click'
+  | 'dead_click'
+  | 'off_path'
+  | 'hint_opened';
+
 export interface FrictionHighlightSegment {
   index: number;
   startOffsetMs: number;
   endOffsetMs: number;
   focusOffsetMs: number;
-  primaryType: 'rage_click' | 'wrong_click' | 'off_path' | 'hint_opened';
+  primaryType: FrictionMarkerType;
   primaryLabel: string;
   markerCount: number;
-  types: ('rage_click' | 'wrong_click' | 'off_path' | 'hint_opened')[];
+  types: FrictionMarkerType[];
 }
 
 const FRICTION_MARKER_TYPES = new Set<ReplayMarkerType>([
   'rage_click',
   'wrong_click',
+  'dead_click',
   'off_path',
   'hint_opened',
 ]);
 
-const FRICTION_PRIORITY: Record<'rage_click' | 'wrong_click' | 'off_path' | 'hint_opened', number> = {
-  rage_click: 4,
-  wrong_click: 3,
+const FRICTION_PRIORITY: Record<FrictionMarkerType, number> = {
+  rage_click: 5,
+  wrong_click: 4,
+  dead_click: 3,
   off_path: 2,
   hint_opened: 1,
 };
 
-export function isFrictionMarkerType(
-  type: ReplayMarkerType,
-): type is 'rage_click' | 'wrong_click' | 'off_path' | 'hint_opened' {
+export function isFrictionMarkerType(type: ReplayMarkerType): type is FrictionMarkerType {
   return FRICTION_MARKER_TYPES.has(type);
 }
 
 /**
  * Builds merged playback highlight windows (default [-3s .. +4s]) around every
- * friction marker (`rage_click`, `wrong_click`, `off_path`, `hint_opened`) so
+ * friction marker (`rage_click`, `wrong_click`, `dead_click`, `off_path`, `hint_opened`) so
  * researchers can watch only the problematic moments of a long session replay.
  */
 export function buildFrictionHighlightWindows(
@@ -61,7 +69,7 @@ export function buildFrictionHighlightWindows(
   const maxDur = Math.max(1000, totalDurationMs);
 
   const frictionMarkers = markers
-    .filter((m): m is ReplayMarkerInput & { type: 'rage_click' | 'wrong_click' | 'off_path' | 'hint_opened' } =>
+    .filter((m): m is ReplayMarkerInput & { type: FrictionMarkerType } =>
       isFrictionMarkerType(m.type),
     )
     .map((m) => ({
@@ -76,10 +84,10 @@ export function buildFrictionHighlightWindows(
     startOffsetMs: number;
     endOffsetMs: number;
     focusOffsetMs: number;
-    primaryType: 'rage_click' | 'wrong_click' | 'off_path' | 'hint_opened';
+    primaryType: FrictionMarkerType;
     primaryLabel: string;
     markerCount: number;
-    typesSet: Set<'rage_click' | 'wrong_click' | 'off_path' | 'hint_opened'>;
+    typesSet: Set<FrictionMarkerType>;
   }[] = [];
 
   for (const m of frictionMarkers) {

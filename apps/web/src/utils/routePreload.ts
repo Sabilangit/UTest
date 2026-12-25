@@ -80,6 +80,14 @@ export const loadSusReportTables = () =>
 export const loadShareKitModal = () =>
   import('../components/ShareKitModal.js').then((m) => ({ default: m.ShareKitModal }));
 
+export const loadReportShareModal = () =>
+  import('../components/ReportShareModal.js').then((m) => ({ default: m.ReportShareModal }));
+
+export const loadRespondentDetailDrawer = () =>
+  import('../components/analytics/RespondentDetailDrawer.js').then((m) => ({
+    default: m.RespondentDetailDrawer,
+  }));
+
 const warmedChunks = new Set<string>();
 const injectedHints = new Set<string>();
 
@@ -170,7 +178,7 @@ export function prefetchStudyAnalytics(queryClient: QueryClient, studyId: string
   if (!studyId) return;
   warmOnce('analytics', loadStudyAnalyticsPage);
   void queryClient.prefetchQuery({
-    queryKey: ['analytics-bundle', studyId, 'all', '', ''],
+    queryKey: ['analytics-bundle', studyId, ''],
     queryFn: () => apiFetch(`/api/studies/${studyId}/analytics-bundle`),
     staleTime: 15_000,
   });
@@ -180,7 +188,7 @@ export function prefetchStudyReportPrint(queryClient: QueryClient, studyId: stri
   if (!studyId) return;
   warmOnce('report-print', loadReportPrintPage);
   void queryClient.prefetchQuery({
-    queryKey: ['analytics-bundle', studyId, 'all', '', ''],
+    queryKey: ['analytics-bundle', studyId, ''],
     queryFn: () => apiFetch(`/api/studies/${studyId}/analytics-bundle`),
     staleTime: 15_000,
   });

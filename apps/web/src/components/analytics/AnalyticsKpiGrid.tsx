@@ -1,6 +1,22 @@
 import { useState } from 'react';
-import { AlertTriangle, Award, ChevronRight, Clock, Layers, Trophy } from 'lucide-react';
-import type { SusInterpretation, UsabilityMetricsSummary } from '@utest/shared';
+import {
+  AlertTriangle,
+  Award,
+  BarChart3,
+  ChevronRight,
+  Clock,
+  Info,
+  Layers,
+  Target,
+  Trophy,
+} from 'lucide-react';
+import {
+  computeAdjustedWaldCI,
+  getSauroLewisCgs,
+  type ResponseTimelinePoint,
+  type SusInterpretation,
+  type UsabilityMetricsSummary,
+} from '@utest/shared';
 import {
   MazeBlockIcon,
   MazeHeroMetricStrip,
@@ -20,6 +36,17 @@ export interface FunnelItem {
   dropOff: number;
 }
 
+export interface TaskQuadrantDatum {
+  orderIndex: number;
+  title: string;
+  successRatePct: number;
+  medianDurationSec: number;
+  avgDurationSec: number;
+  avgSeqScore: number | null;
+  errorCount: number;
+  totalAttempts: number;
+}
+
 interface AnalyticsKpiGridProps {
   studyTitle?: string;
   targetType?: 'web' | 'prototype';
@@ -33,9 +60,20 @@ interface AnalyticsKpiGridProps {
   susInterpretation: SusInterpretation | null;
   usabilityMetrics?: UsabilityMetricsSummary;
   funnel: FunnelItem[];
+  quadrantTasks?: TaskQuadrantDatum[];
+  responseTimeline?: ResponseTimelinePoint[];
+  inviteSources?: { source: 'direct' | 'whatsapp' | 'qr' | 'unknown'; started: number; completed: number }[];
+  segmentQuotas?: { segment: string; limit: number; completed: number; active: number; remaining: number }[] | null;
   onOpenSusTab: () => void;
   onOpenTaskTab: (taskIdx: number) => void;
 }
+
+const INVITE_SOURCE_LABEL: Record<'direct' | 'whatsapp' | 'qr' | 'unknown', string> = {
+  direct: 'Tautan langsung',
+  whatsapp: 'WhatsApp',
+  qr: 'QR Code',
+  unknown: 'Tidak diketahui',
+};
 
 export function AnalyticsKpiGrid({
   studyTitle,
@@ -50,32 +88,33 @@ export function AnalyticsKpiGrid({
   susInterpretation,
   usabilityMetrics,
   funnel,
+  quadrantTasks = [],
+  responseTimeline = [],
+  inviteSources = [],
+  segmentQuotas = null,
   onOpenSusTab,
   onOpenTaskTab,
 }: AnalyticsKpiGridProps) {
   const [hoveredFunnelIdx, setHoveredFunnelIdx] = useState<number | null>(null);
+  const [hoveredQuadIdx, setHoveredQuadIdx] = useState<number | null>(null);
+
   const quotaPct = maxRespondents
     ? Math.min(100, Math.round((completedCount / maxRespondents) * 100))
     : null;
 
-  const completionLevel =
-    overallCompletionRate >= 80
-      ? {
-          bar: 'bg-emerald-600 dark:bg-emerald-400',
-          text: 'text-emerald-700 dark:text-emerald-300',
-          label: 'Baik',
-        }
-      : overallCompletionRate >= 50
-        ? {
-            bar: 'bg-amber-500 dark:bg-amber-400',
-            text: 'text-amber-800 dark:text-amber-300',
-            label: 'Cukup',
-          }
-        : {
-            bar: 'bg-rose-600 dark:bg-rose-400',
-            text: 'text-rose-700 dark:text-rose-300',
-            label: 'Rendah',
-          };
+  const learnabilityCI = usabilityMetrics
+    ? computeAdjustedWaldCI(usabilityMetrics.totalSuccesses, usabilityMetrics.totalOpportunities)
+    : null;
+
+  const susCgs = avgSusScore !== null ? getSauroLewisCgs(avgSusScore) : null;
+  const lowSampleWarning = totalSessions > 0 && totalSessions < 5;
+
+  const medianOfTasksSec = (() => {
+    const valid = quadrantTasks.filter((t) => t.totalAttempts > 0 && t.medianDurationSec > 0);
+    if (valid.length === 0) return null;
+    const avg = valid.reduce((acc, t) => acc + t.medianDurationSec, 0) / valid.length;
+    return Math.round(avg * 10) / 10;
+  })();
 
   // Identify highest-friction task for immediate researcher triage
   const bottleneck = funnel.reduce<{
@@ -97,10 +136,17 @@ export function AnalyticsKpiGrid({
     return best;
   }, null);
 
+  const populatedQuadrantTasks = quadrantTasks.filter((t) => t.totalAttempts > 0);
+  const showQuadrant = populatedQuadrantTasks.length >= 2;
+  const showRecruitmentPanel =
+    responseTimeline.length > 0 ||
+    inviteSources.some((i) => i.started > 0) ||
+    Boolean(segmentQuotas && segmentQuotas.length > 0);
+
   return (
     <div className="space-y-5">
-      {/* Maze Report Intro & Overview Header Card (17.png & 18.png) */}
-      <div className="bg-mz-surface border border-mz-border rounded-xl p-5 space-y-5">
+      {/* Unified Overview Header & Non-Redundant 4-Metric Strip */}
+      <div className="bg-mz-surface border border-mz-border rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3.5 min-w-0">
             <MazeBlockIcon kind="overview" size="lg" />
@@ -110,7 +156,7 @@ export function AnalyticsKpiGrid({
               </h2>
               <div className="text-xs text-mz-muted mt-0.5 tabular-nums">
                 {targetType === 'prototype' ? 'Figma Prototype Study' : 'Web Usability Study'} ·{' '}
-                {funnel.length} task
+                {funnel.length} task · {totalSessions} sesi masuk ({overallCompletionRate}% selesai)
               </div>
             </div>
           </div>
@@ -125,63 +171,63 @@ export function AnalyticsKpiGrid({
                   ) : null}
                 </>
               }
-              label="Responses"
+              label="Selesai"
             />
-            <MazeStatTile
-              value={`${avgTaskDurationSec}s`}
-              label="Avg. duration"
-            />
-            <MazeStatTile
-              value={funnel.length}
-              label="Tasks"
-            />
+            <MazeStatTile value={`${overallCompletionRate}%`} label="Completion" />
+            <MazeStatTile value={funnel.length} label="Tasks" />
           </div>
         </div>
+
+        {lowSampleWarning && (
+          <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50/75 dark:bg-amber-500/10 text-[11.5px] text-amber-900 dark:text-amber-200">
+            <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              Ukuran sampel masih kecil (n = {totalSessions}). Persentase dan interval kepercayaan 95% akan jauh lebih stabil setelah minimal 5 responden.
+            </span>
+          </div>
+        )}
 
         <MazeHeroMetricStrip
           items={[
             {
-              id: 'completion',
+              id: 'learnability',
               icon: Trophy,
-              value: `${overallCompletionRate}%`,
-              label: 'Completion rate',
-              sublabel: totalSessions > 0 ? `${completionLevel.label} · ${totalSessions} sesi masuk` : 'Belum ada sesi',
+              value: usabilityMetrics
+                ? `${usabilityMetrics.learnabilityPct.toFixed(1)}%`
+                : `${overallCompletionRate}%`,
+              label: 'Learnability (Sukses Task)',
+              sublabel:
+                usabilityMetrics && learnabilityCI && usabilityMetrics.totalOpportunities > 0
+                  ? `${usabilityMetrics.totalSuccesses}/${usabilityMetrics.totalOpportunities} · 95% CI ${learnabilityCI.lowPct}%–${learnabilityCI.highPct}%`
+                  : 'Belum ada percobaan task',
               tone:
-                totalSessions === 0
+                !usabilityMetrics || usabilityMetrics.totalOpportunities === 0
                   ? 'default'
-                  : overallCompletionRate >= 80
+                  : usabilityMetrics.learnabilityPct >= 80
                     ? 'emerald'
-                    : overallCompletionRate >= 50
-                      ? 'amber'
-                      : 'rose',
-            },
-            {
-              id: 'sus',
-              icon: Award,
-              value: avgSusScore !== null ? avgSusScore.toFixed(1) : '—',
-              label: 'Skor SUS',
-              sublabel: susInterpretation
-                ? `Grade ${susInterpretation.grade} · ${susInterpretation.acceptability}`
-                : 'Belum ada data SUS',
-              tone:
-                avgSusScore === null
-                  ? 'default'
-                  : avgSusScore > 70
-                    ? 'emerald'
-                    : avgSusScore >= 50
+                    : usabilityMetrics.learnabilityPct >= 50
                       ? 'amber'
                       : 'rose',
             },
             {
               id: 'efficiency',
-              icon: usabilityMetrics ? Layers : Clock,
-              value: usabilityMetrics
-                ? `${usabilityMetrics.errorRatePct.toFixed(1)}%`
-                : `${avgTaskDurationSec}s`,
-              label: usabilityMetrics ? 'Error rate' : 'Durasi rata-rata',
+              icon: Clock,
+              value: `${(medianOfTasksSec ?? usabilityMetrics?.efficiencyAvgSec ?? avgTaskDurationSec).toFixed(1)}s`,
+              label: medianOfTasksSec !== null ? 'Efficiency (Median)' : 'Efficiency (Rata-rata)',
+              sublabel:
+                medianOfTasksSec !== null
+                  ? `Rata-rata ${(usabilityMetrics?.efficiencyAvgSec ?? avgTaskDurationSec).toFixed(1)} dtk per task`
+                  : `Rata-rata lintas ${usabilityMetrics?.attemptedTaskCount ?? funnel.length} task`,
+              tone: 'default',
+            },
+            {
+              id: 'error_rate',
+              icon: Layers,
+              value: usabilityMetrics ? `${usabilityMetrics.errorRatePct.toFixed(1)}%` : '0%',
+              label: 'Error Rate',
               sublabel: usabilityMetrics
                 ? `${usabilityMetrics.totalErrorAttempts}/${usabilityMetrics.totalOpportunities} percobaan ada error`
-                : 'Per task',
+                : 'Belum ada data error',
               tone:
                 !usabilityMetrics || usabilityMetrics.totalOpportunities === 0
                   ? 'default'
@@ -217,9 +263,7 @@ export function AnalyticsKpiGrid({
                   <AlertTriangle className="w-4 h-4" aria-hidden="true" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[11px] font-semibold text-mz-muted">
-                    Titik Friksi Utama
-                  </div>
+                  <div className="text-[11px] font-semibold text-mz-muted">Titik Friksi Utama</div>
                   <div className="text-sm font-semibold text-mz-ink truncate mt-0.5">
                     Task {bottleneck.item.orderIndex}: {bottleneck.item.title}
                   </div>
@@ -244,7 +288,7 @@ export function AnalyticsKpiGrid({
           )}
         </div>
 
-        {/* Unified Study Health Scorecard */}
+        {/* SUS Health & Quota Card */}
         <Card className="lg:col-span-5 overflow-hidden rounded-xl border-mz-border">
           <button
             type="button"
@@ -254,7 +298,7 @@ export function AnalyticsKpiGrid({
             <div className="flex items-center justify-between text-xs text-mz-muted mb-2">
               <span className="inline-flex items-center gap-1.5 font-medium">
                 <Award className="w-3.5 h-3.5 text-mz-muted" aria-hidden="true" />
-                Skor SUS Keseluruhan
+                Satisfaction (Skor SUS)
               </span>
               <ChevronRight
                 className="w-4 h-4 text-mz-muted group-hover:translate-x-0.5 transition-transform"
@@ -269,14 +313,50 @@ export function AnalyticsKpiGrid({
             />
           </button>
 
-          <div className="grid grid-cols-3 divide-x divide-mz-border border-t border-mz-border bg-mz-tile">
+          <div className="grid grid-cols-2 divide-x divide-mz-border border-t border-mz-border bg-mz-tile">
             <div className="p-3.5">
-              <div className="text-[11px] text-mz-muted">Responden</div>
-              <div className="text-lg font-semibold text-mz-ink tabular-nums mt-0.5">
+              <div className="text-[11px] text-mz-muted">Benchmark (68)</div>
+              <div className="text-sm font-semibold text-mz-ink tabular-nums mt-0.5">
+                {avgSusScore !== null ? (
+                  <>
+                    <span
+                      className={
+                        avgSusScore >= 68
+                          ? 'text-emerald-700 dark:text-emerald-300'
+                          : 'text-rose-700 dark:text-rose-300'
+                      }
+                    >
+                      {avgSusScore - 68 >= 0 ? '+' : ''}
+                      {(avgSusScore - 68).toFixed(1)}
+                    </span>
+                    {susCgs && (
+                      <span className="text-[11px] font-normal text-mz-muted ml-1.5">
+                        CGS {susCgs.grade} (~P{susCgs.approxPercentile})
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  '—'
+                )}
+              </div>
+              <div className="text-[10.5px] text-mz-muted mt-0.5">
+                {avgSusScore !== null
+                  ? avgSusScore >= 68
+                    ? 'Di atas rata-rata industri'
+                    : 'Di bawah rata-rata industri'
+                  : 'Belum ada data SUS'}
+              </div>
+            </div>
+
+            <div className="p-3.5">
+              <div className="text-[11px] text-mz-muted">Target Kuota</div>
+              <div className="text-sm font-semibold text-mz-ink tabular-nums mt-0.5">
                 {completedCount}
                 {maxRespondents ? (
                   <span className="text-xs font-normal text-mz-muted">/{maxRespondents}</span>
-                ) : null}
+                ) : (
+                  <span className="text-xs font-normal text-mz-muted"> selesai</span>
+                )}
               </div>
               {quotaPct !== null ? (
                 <div
@@ -285,10 +365,10 @@ export function AnalyticsKpiGrid({
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-label={`Kuota responden ${quotaPct}%`}
-                  className="h-1 w-full bg-mz-border rounded-full overflow-hidden mt-1.5"
+                  className="h-1.5 w-full bg-mz-border rounded-full overflow-hidden mt-1.5"
                 >
                   <div
-                    className={`h-full transition-[width] duration-200 ease-[var(--ease-out)] ${
+                    className={`h-full transition-[width] duration-200 ${
                       quotaPct === 100
                         ? 'bg-emerald-600 dark:bg-emerald-400'
                         : 'bg-mz-accent'
@@ -297,100 +377,14 @@ export function AnalyticsKpiGrid({
                   />
                 </div>
               ) : (
-                <div className="text-[11px] text-mz-muted tabular-nums mt-0.5">
-                  {totalSessions} masuk
+                <div className="text-[10.5px] text-mz-muted tabular-nums mt-0.5">
+                  Tanpa batas kuota
                 </div>
               )}
-            </div>
-
-            <div className="p-3.5">
-              <div className="text-[11px] text-mz-muted">Completion</div>
-              <div className="text-lg font-semibold text-mz-ink tabular-nums mt-0.5">
-                {overallCompletionRate}%
-              </div>
-              {totalSessions > 0 ? (
-                <div className={`text-[11px] font-medium mt-0.5 ${completionLevel.text}`}>
-                  {completionLevel.label}
-                </div>
-              ) : (
-                <div className="text-[11px] text-mz-muted mt-0.5">Sesi selesai</div>
-              )}
-            </div>
-
-            <div className="p-3.5">
-              <div className="text-[11px] text-mz-muted">Durasi Rata-rata</div>
-              <div className="text-lg font-semibold text-mz-ink tabular-nums mt-0.5">
-                {avgTaskDurationSec}{' '}
-                <span className="text-xs font-normal text-mz-muted">dtk</span>
-              </div>
-              <div className="text-[11px] text-mz-muted mt-0.5">Per task</div>
             </div>
           </div>
         </Card>
       </div>
-
-      {/* Ringkasan 4 Metrik Usability */}
-      {usabilityMetrics && usabilityMetrics.totalOpportunities > 0 && (
-        <Card className="overflow-hidden rounded-xl border-mz-border bg-mz-surface">
-          <div className="px-4 py-2.5 border-b border-mz-border flex items-center justify-between">
-            <h2 className="text-xs font-semibold text-mz-ink">
-              Ringkasan 4 Metrik Usability
-            </h2>
-            <span className="text-[11px] text-mz-muted tabular-nums">
-              {usabilityMetrics.totalOpportunities} percobaan task
-            </span>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-mz-border">
-            <div className="px-4 py-3">
-              <div className="text-[11px] text-mz-muted">Learnability</div>
-              <div className="text-lg font-semibold text-mz-ink tabular-nums mt-0.5">
-                {usabilityMetrics.learnabilityPct.toFixed(1)}%
-              </div>
-              <div className="text-[11px] text-mz-muted tabular-nums">
-                {usabilityMetrics.totalSuccesses}/{usabilityMetrics.totalOpportunities} berhasil
-              </div>
-            </div>
-            <div className="px-4 py-3">
-              <div className="text-[11px] text-mz-muted">Efficiency</div>
-              <div className="text-lg font-semibold text-mz-ink tabular-nums mt-0.5">
-                {usabilityMetrics.efficiencyAvgSec.toFixed(2)}{' '}
-                <span className="text-xs font-normal text-mz-muted">dtk</span>
-              </div>
-              <div className="text-[11px] text-mz-muted tabular-nums">
-                Rata-rata {usabilityMetrics.attemptedTaskCount} task
-              </div>
-            </div>
-            <div className="px-4 py-3">
-              <div className="text-[11px] text-mz-muted">Error Rate</div>
-              <div
-                className={`text-lg font-semibold tabular-nums mt-0.5 ${
-                  usabilityMetrics.errorRatePct > 25
-                    ? 'text-rose-700 dark:text-rose-300'
-                    : usabilityMetrics.errorRatePct > 0
-                      ? 'text-amber-800 dark:text-amber-300'
-                      : 'text-emerald-700 dark:text-emerald-300'
-                }`}
-              >
-                {usabilityMetrics.errorRatePct.toFixed(1)}%
-              </div>
-              <div className="text-[11px] text-mz-muted tabular-nums">
-                {usabilityMetrics.totalErrorAttempts}/{usabilityMetrics.totalOpportunities} ada error
-              </div>
-            </div>
-            <div className="px-4 py-3">
-              <div className="text-[11px] text-mz-muted">Satisfaction (SUS)</div>
-              <div className="text-lg font-semibold text-mz-ink tabular-nums mt-0.5">
-                {avgSusScore !== null ? avgSusScore.toFixed(1) : '-'}
-              </div>
-              <div className="text-[11px] text-mz-muted">
-                {susInterpretation
-                  ? `${susInterpretation.acceptability} · Grade ${susInterpretation.grade}`
-                  : 'Belum tersedia'}
-              </div>
-            </div>
-          </div>
-        </Card>
-      )}
 
       {/* Funnel per Task */}
       <Card className="p-5 space-y-4 rounded-xl border-mz-border bg-mz-surface">
@@ -412,17 +406,11 @@ export function AnalyticsKpiGrid({
               Sukses Murni
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span
-                className="w-2.5 h-2.5 rounded-sm bg-amber-400"
-                aria-hidden="true"
-              />
+              <span className="w-2.5 h-2.5 rounded-sm bg-amber-400" aria-hidden="true" />
               Sukses + Petunjuk
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span
-                className="w-2.5 h-2.5 rounded-sm bg-rose-500"
-                aria-hidden="true"
-              />
+              <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" aria-hidden="true" />
               Menyerah / Drop-off
             </span>
           </div>
@@ -530,6 +518,344 @@ export function AnalyticsKpiGrid({
           })}
         </div>
       </Card>
+
+      {/* Task Performance Quadrant Matrix (Success Rate vs Median Duration) */}
+      {showQuadrant && (() => {
+        const durations = populatedQuadrantTasks.map((t) =>
+          t.medianDurationSec > 0 ? t.medianDurationSec : t.avgDurationSec,
+        );
+        const maxDur = Math.max(10, ...durations) * 1.15;
+        const midDur = durations.reduce((a, b) => a + b, 0) / durations.length;
+        const svgW = 560;
+        const svgH = 220;
+        const padL = 44;
+        const padR = 20;
+        const padT = 16;
+        const padB = 30;
+        const plotW = svgW - padL - padR;
+        const plotH = svgH - padT - padB;
+        const xOf = (d: number) => padL + Math.min(1, Math.max(0, d / maxDur)) * plotW;
+        const yOf = (rate: number) => padT + (1 - Math.min(100, Math.max(0, rate)) / 100) * plotH;
+        const midX = xOf(midDur);
+        const midY = yOf(75);
+        const hoveredTask = hoveredQuadIdx !== null ? populatedQuadrantTasks[hoveredQuadIdx] : null;
+
+        return (
+          <Card className="p-5 space-y-3 rounded-xl border-mz-border bg-mz-surface">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Target className="w-4 h-4 text-mz-accent" aria-hidden="true" />
+                <div>
+                  <h2 className="text-sm font-semibold text-mz-ink">
+                    Kuadran Performa Task (Keberhasilan vs Durasi)
+                  </h2>
+                  <p className="text-[11px] text-mz-muted">
+                    Kiri atas = Lancar &amp; cepat · Kanan bawah = Kritis (lambat &amp; sering gagal). Klik titik untuk memeriksa task.
+                  </p>
+                </div>
+              </div>
+              {hoveredTask && (
+                <div className="px-2.5 py-1 rounded-lg bg-mz-tile border border-mz-border text-[11px] text-mz-ink tabular-nums">
+                  <strong>T{hoveredTask.orderIndex}:</strong> {hoveredTask.successRatePct}% sukses ·{' '}
+                  {(hoveredTask.medianDurationSec || hoveredTask.avgDurationSec).toFixed(1)} dtk
+                  {hoveredTask.avgSeqScore !== null ? ` · SEQ ${hoveredTask.avgSeqScore}/7` : ''}
+                </div>
+              )}
+            </div>
+
+            <div className="w-full overflow-x-auto">
+              <svg
+                viewBox={`0 0 ${svgW} ${svgH}`}
+                role="img"
+                aria-label="Diagram kuadran performa task berdasarkan keberhasilan dan durasi"
+                className="w-full min-w-[420px] h-auto select-none"
+              >
+                {/* Quadrant tint backgrounds */}
+                <rect
+                  x={padL}
+                  y={padT}
+                  width={Math.max(0, midX - padL)}
+                  height={Math.max(0, midY - padT)}
+                  className="fill-emerald-500/8"
+                />
+                <rect
+                  x={midX}
+                  y={padT}
+                  width={Math.max(0, padL + plotW - midX)}
+                  height={Math.max(0, midY - padT)}
+                  className="fill-amber-500/8"
+                />
+                <rect
+                  x={padL}
+                  y={midY}
+                  width={plotW}
+                  height={Math.max(0, padT + plotH - midY)}
+                  className="fill-rose-500/7"
+                />
+
+                {/* Grid & threshold guides */}
+                <line
+                  x1={padL}
+                  y1={midY}
+                  x2={padL + plotW}
+                  y2={midY}
+                  stroke="currentColor"
+                  strokeDasharray="4 3"
+                  className="text-mz-border-strong opacity-70"
+                />
+                <line
+                  x1={midX}
+                  y1={padT}
+                  x2={midX}
+                  y2={padT + plotH}
+                  stroke="currentColor"
+                  strokeDasharray="4 3"
+                  className="text-mz-border-strong opacity-70"
+                />
+
+                {/* Axes */}
+                <line
+                  x1={padL}
+                  y1={padT}
+                  x2={padL}
+                  y2={padT + plotH}
+                  stroke="currentColor"
+                  className="text-mz-border"
+                />
+                <line
+                  x1={padL}
+                  y1={padT + plotH}
+                  x2={padL + plotW}
+                  y2={padT + plotH}
+                  stroke="currentColor"
+                  className="text-mz-border"
+                />
+
+                {/* Labels */}
+                <text x={padL + 6} y={padT + 12} className="fill-emerald-700 dark:fill-emerald-400 text-[9px] font-semibold">
+                  Lancar &amp; Cepat
+                </text>
+                <text x={padL + plotW - 6} y={padT + 12} textAnchor="end" className="fill-amber-700 dark:fill-amber-400 text-[9px] font-semibold">
+                  Sukses tapi Lambat
+                </text>
+                <text x={padL + plotW - 6} y={padT + plotH - 6} textAnchor="end" className="fill-rose-700 dark:fill-rose-400 text-[9px] font-semibold">
+                  Kritis / Perlu Perbaikan
+                </text>
+
+                {[0, 50, 75, 100].map((v) => (
+                  <text
+                    key={v}
+                    x={padL - 6}
+                    y={yOf(v) + 3}
+                    textAnchor="end"
+                    className="fill-current text-mz-muted text-[9px]"
+                  >
+                    {v}%
+                  </text>
+                ))}
+                <text
+                  x={padL + plotW / 2}
+                  y={svgH - 6}
+                  textAnchor="middle"
+                  className="fill-current text-mz-muted text-[9.5px]"
+                >
+                  Median Durasi Task (detik) · rata-rata {midDur.toFixed(1)} dtk
+                </text>
+
+                {/* Task Bubbles */}
+                {populatedQuadrantTasks.map((t, qIdx) => {
+                  const dur = t.medianDurationSec > 0 ? t.medianDurationSec : t.avgDurationSec;
+                  const cx = xOf(dur);
+                  const cy = yOf(t.successRatePct);
+                  const r = Math.min(15, Math.max(9, 9 + Math.min(6, t.errorCount)));
+                  const fillCls =
+                    t.successRatePct >= 75
+                      ? dur <= midDur
+                        ? 'fill-emerald-600 dark:fill-emerald-400'
+                        : 'fill-amber-500 dark:fill-amber-400'
+                      : 'fill-rose-600 dark:fill-rose-400';
+                  const originalIdx = funnel.findIndex((f) => f.orderIndex === t.orderIndex);
+                  return (
+                    <g
+                      key={t.orderIndex}
+                      className="cursor-pointer"
+                      onClick={() => onOpenTaskTab(originalIdx >= 0 ? originalIdx : qIdx)}
+                      onMouseEnter={() => setHoveredQuadIdx(qIdx)}
+                      onMouseLeave={() => setHoveredQuadIdx(null)}
+                    >
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={r}
+                        className={`${fillCls} opacity-90 hover:opacity-100 stroke-white dark:stroke-zinc-900 stroke-2 transition-all`}
+                      />
+                      <text
+                        x={cx}
+                        y={cy + 3.5}
+                        textAnchor="middle"
+                        className="fill-white dark:fill-zinc-950 text-[9.5px] font-bold pointer-events-none"
+                      >
+                        T{t.orderIndex}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+          </Card>
+        );
+      })()}
+
+      {/* Recruitment & Response Trend Panel (cleanly below core findings) */}
+      {showRecruitmentPanel && (
+        <Card className="p-5 space-y-4 rounded-xl border-mz-border bg-mz-surface">
+          <div className="flex items-center gap-2">
+            <BarChart3 className="w-4 h-4 text-mz-accent" aria-hidden="true" />
+            <div>
+              <h2 className="text-sm font-semibold text-mz-ink">
+                Tren Responden, Sumber Undangan &amp; Kuota
+              </h2>
+              <p className="text-[11px] text-mz-muted">
+                Pemantauan masuknya responden harian, saluran undangan, dan pemenuhan kuota segmen.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {/* Daily Trend Bar Chart */}
+            {responseTimeline.length > 0 && (() => {
+              const maxDay = Math.max(1, ...responseTimeline.map((d) => d.started));
+              const recent = responseTimeline.slice(-14);
+              return (
+                <div className="lg:col-span-6 rounded-xl border border-mz-border bg-mz-canvas/50 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-mz-ink">Tren Harian (14 Hari Terakhir)</span>
+                    <div className="flex items-center gap-2.5 text-[10.5px] text-mz-muted">
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-xs bg-emerald-600 dark:bg-emerald-400" />
+                        Selesai
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-xs bg-zinc-300 dark:bg-zinc-600" />
+                        Mulai
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-end gap-1.5 h-24 pt-2">
+                    {recent.map((pt) => {
+                      const totalH = Math.max(8, Math.round((pt.started / maxDay) * 100));
+                      const compH =
+                        pt.started > 0 ? Math.round((pt.completed / pt.started) * 100) : 0;
+                      const shortDate = pt.date.slice(5);
+                      return (
+                        <div
+                          key={pt.date}
+                          className="flex-1 flex flex-col items-center gap-1 h-full justify-end min-w-0"
+                          title={`${pt.date}: ${pt.started} masuk, ${pt.completed} selesai`}
+                        >
+                          <span className="text-[9.5px] font-semibold text-mz-muted tabular-nums">
+                            {pt.started}
+                          </span>
+                          <div className="w-full max-w-[26px] flex-1 flex items-end">
+                            <div
+                              className="w-full rounded-t-md bg-zinc-200 dark:bg-zinc-700 overflow-hidden flex flex-col justify-end"
+                              style={{ height: `${totalH}%` }}
+                            >
+                              <div
+                                className="w-full bg-emerald-600 dark:bg-emerald-400 transition-all"
+                                style={{ height: `${compH}%` }}
+                              />
+                            </div>
+                          </div>
+                          <span className="text-[9px] text-mz-muted tabular-nums truncate w-full text-center">
+                            {shortDate}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Invite Sources */}
+            {inviteSources.some((item) => item.started > 0) && (
+              <div className="lg:col-span-6 rounded-xl border border-mz-border bg-mz-canvas/50 p-3.5 space-y-2">
+                <div className="text-xs font-semibold text-mz-ink">Sumber Undangan</div>
+                <div className="space-y-2 text-xs tabular-nums">
+                  {inviteSources
+                    .filter((item) => item.started > 0)
+                    .map((item) => {
+                      const rate = item.started
+                        ? Math.round((100 * item.completed) / item.started)
+                        : 0;
+                      return (
+                        <div key={item.source} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-mz-ink font-medium">
+                              {INVITE_SOURCE_LABEL[item.source]}
+                            </span>
+                            <span className="text-mz-muted">
+                              {item.completed}/{item.started} selesai ({rate}%)
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-mz-tile overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-mz-accent"
+                              style={{ width: `${rate}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
+
+            {/* Segment Quotas with Progress Bars */}
+            {segmentQuotas && segmentQuotas.length > 0 && (
+              <div className="lg:col-span-12 rounded-xl border border-mz-border bg-mz-canvas/50 p-3.5 space-y-2.5">
+                <div className="text-xs font-semibold text-mz-ink">Progres Kuota Segmen</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs tabular-nums">
+                  {segmentQuotas.map((row) => {
+                    const pct =
+                      row.limit > 0
+                        ? Math.min(100, Math.round((row.completed / row.limit) * 100))
+                        : 0;
+                    return (
+                      <div
+                        key={row.segment}
+                        className="rounded-lg border border-mz-border bg-mz-surface p-2.5 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-mz-ink truncate">{row.segment}</span>
+                          <span className="font-semibold text-mz-ink shrink-0">
+                            {row.completed}/{row.limit}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-mz-tile overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${
+                              pct >= 100
+                                ? 'bg-emerald-600 dark:bg-emerald-400'
+                                : 'bg-mz-accent'
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[10.5px] text-mz-muted">
+                          <span>Aktif: {row.active}</span>
+                          <span>Sisa: {row.remaining}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

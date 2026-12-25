@@ -44,11 +44,12 @@ interface SingleComparePaneProps {
   viewport: ViewportBucket;
   missionId?: string;
   outcome?: 'success' | 'failed';
-  visualMode: 'all' | 'first' | 'density';
+  visualMode: 'all' | 'first' | 'first3' | 'density';
   onlyProblemClicks: boolean;
   radius: number;
   opacityPct: number;
   showHotspots: boolean;
+  segQuery?: string;
 }
 
 function CompareHeatmapPane({
@@ -64,13 +65,16 @@ function CompareHeatmapPane({
   radius,
   opacityPct,
   showHotspots,
+  segQuery = '',
 }: SingleComparePaneProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const { data, isLoading } = useQuery({
-    queryKey: ['heatmap-compare', studyId, pageUrl, viewport, missionId ?? '', outcome ?? ''],
+    queryKey: ['heatmap-compare', studyId, pageUrl, viewport, missionId ?? '', outcome ?? '', segQuery],
     queryFn: () => {
-      const params = new URLSearchParams({ viewportBucket: viewport });
+      const params = new URLSearchParams(segQuery.replace(/^\?/, ''));
+      params.set('viewportBucket', viewport);
+      params.delete('viewport');
       if (pageUrl) params.set('pageUrl', pageUrl);
       if (missionId) params.set('missionId', missionId);
       if (outcome) params.set('outcome', outcome);
@@ -83,13 +87,20 @@ function CompareHeatmapPane({
     const base = onlyProblemClicks
       ? raw.filter((c) => c.isWrongClick || c.isRageClick || c.isDeadClick)
       : raw;
-    if (visualMode !== 'first') return base;
-    const earliest = new Map<string, CompareClick>();
+    if (visualMode !== 'first' && visualMode !== 'first3') return base;
+    const limit = visualMode === 'first' ? 1 : 3;
+    const bySession = new Map<string, CompareClick[]>();
     for (const cl of base) {
-      const cur = earliest.get(cl.sessionId);
-      if (!cur || cl.timestampMs < cur.timestampMs) earliest.set(cl.sessionId, cl);
+      const list = bySession.get(cl.sessionId) ?? [];
+      list.push(cl);
+      bySession.set(cl.sessionId, list);
     }
-    return Array.from(earliest.values());
+    const picked: CompareClick[] = [];
+    for (const list of bySession.values()) {
+      list.sort((a, b) => a.timestampMs - b.timestampMs);
+      picked.push(...list.slice(0, limit));
+    }
+    return picked;
   }, [data?.clicks, onlyProblemClicks, visualMode]);
 
   const problemCount = useMemo(
@@ -107,19 +118,43 @@ function CompareHeatmapPane({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const w = data.prototypeScreenDims?.w
+    const baseW = data.prototypeScreenDims?.w
       ? Math.min(720, Math.max(320, data.prototypeScreenDims.w))
       : 720;
-    const h =
+    const fallbackH =
       data.prototypeScreenDims?.w && data.prototypeScreenDims?.h
-        ? Math.round((w * data.prototypeScreenDims.h) / data.prototypeScreenDims.w)
-        : 405;
-    canvas.width = w;
-    canvas.height = h;
+        ? Math.round((baseW * data.prototypeScreenDims.h) / data.prototypeScreenDims.w)
+        : data.snapshot?.docW && data.snapshot?.docH
+          ? Math.min(1800, Math.max(320, Math.round((baseW * data.snapshot.docH) / data.snapshot.docW)))
+          : 405;
 
     const alphaScale = opacityPct / 100;
 
-    const drawOverlay = () => {
+    const renderScene = (w: number, h: number, img?: HTMLImageElement) => {
+      canvas.width = w;
+      canvas.height = h;
+      ctx.fillStyle = '#FAFAFA';
+      ctx.fillRect(0, 0, w, h);
+
+      if (img) {
+        ctx.drawImage(img, 0, 0, w, h);
+      } else {
+        ctx.strokeStyle = '#E4E4E7';
+        ctx.lineWidth = 1;
+        for (let gx = 0; gx < w; gx += 48) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, h);
+          ctx.stroke();
+        }
+        for (let gy = 0; gy < h; gy += 48) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(w, gy);
+          ctx.stroke();
+        }
+      }
+
       if (showHotspots && data.prototypeHotspots?.length) {
         ctx.save();
         for (const hs of data.prototypeHotspots) {
@@ -155,20 +190,24 @@ function CompareHeatmapPane({
             const a = px[i + 3];
             if (a === 0) continue;
             const t = Math.min(1, a / 255);
-            if (t < 0.35) {
-              px[i] = 245;
-              px[i + 1] = 158;
-              px[i + 2] = 11;
-            } else if (t < 0.7) {
-              px[i] = 234;
-              px[i + 1] = 88;
-              px[i + 2] = 12;
+            if (t < 0.25) {
+              px[i] = 59;
+              px[i + 1] = 130;
+              px[i + 2] = 246;
+            } else if (t < 0.5) {
+              px[i] = 16;
+              px[i + 1] = 185;
+              px[i + 2] = 129;
+            } else if (t < 0.75) {
+              px[i] = 250;
+              px[i + 1] = 204;
+              px[i + 2] = 21;
             } else {
-              px[i] = 225;
-              px[i + 1] = 29;
-              px[i + 2] = 72;
+              px[i] = 239;
+              px[i + 1] = 68;
+              px[i + 2] = 68;
             }
-            px[i + 3] = Math.round(Math.min(220, a * 1.15));
+            px[i + 3] = Math.round(Math.min(225, a * 1.2));
           }
           octx.putImageData(imgData, 0, 0);
           ctx.drawImage(off, 0, 0);
@@ -185,7 +224,7 @@ function CompareHeatmapPane({
         if (isIssue) {
           grad.addColorStop(0, `rgba(225, 29, 72, ${0.8 * alphaScale})`);
           grad.addColorStop(1, 'rgba(225, 29, 72, 0)');
-        } else if (visualMode === 'first') {
+        } else if (visualMode === 'first' || visualMode === 'first3') {
           grad.addColorStop(0, `rgba(5, 150, 105, ${0.72 * alphaScale})`);
           grad.addColorStop(1, 'rgba(5, 150, 105, 0)');
         } else {
@@ -197,15 +236,16 @@ function CompareHeatmapPane({
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = isIssue ? '#BE123C' : visualMode === 'first' ? '#047857' : '#0068FF';
+        ctx.fillStyle = isIssue
+          ? '#BE123C'
+          : visualMode === 'first' || visualMode === 'first3'
+            ? '#047857'
+            : '#0068FF';
         ctx.beginPath();
         ctx.arc(x, y, 3, 0, Math.PI * 2);
         ctx.fill();
       }
     };
-
-    ctx.fillStyle = '#FAFAFA';
-    ctx.fillRect(0, 0, w, h);
 
     const bgUrl = data.snapshot
       ? `/api/studies/${studyId}/snapshots/${data.snapshot.id}/asset`
@@ -215,27 +255,16 @@ function CompareHeatmapPane({
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.onload = () => {
-        ctx.drawImage(img, 0, 0, w, h);
-        drawOverlay();
+        const naturalH =
+          img.naturalWidth > 0 && img.naturalHeight > 0
+            ? Math.min(2000, Math.max(240, Math.round((baseW * img.naturalHeight) / img.naturalWidth)))
+            : fallbackH;
+        renderScene(baseW, naturalH, img);
       };
-      img.onerror = () => drawOverlay();
+      img.onerror = () => renderScene(baseW, fallbackH);
       img.src = bgUrl;
     } else {
-      ctx.strokeStyle = '#E4E4E7';
-      ctx.lineWidth = 1;
-      for (let gx = 0; gx < w; gx += 48) {
-        ctx.beginPath();
-        ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, h);
-        ctx.stroke();
-      }
-      for (let gy = 0; gy < h; gy += 48) {
-        ctx.beginPath();
-        ctx.moveTo(0, gy);
-        ctx.lineTo(w, gy);
-        ctx.stroke();
-      }
-      drawOverlay();
+      renderScene(baseW, fallbackH);
     }
   }, [data, studyId, visibleClicks, visualMode, radius, opacityPct, showHotspots]);
 
@@ -296,6 +325,7 @@ export function HeatmapCompareGrid({
   radius,
   opacityPct,
   showHotspots,
+  segQuery = '',
   retestLink,
 }: {
   preset: HeatmapComparePreset;
@@ -303,11 +333,12 @@ export function HeatmapCompareGrid({
   pageUrl: string;
   viewport: ViewportBucket;
   missionId: string;
-  visualMode: 'all' | 'first' | 'density';
+  visualMode: 'all' | 'first' | 'first3' | 'density';
   onlyProblemClicks: boolean;
   radius: number;
   opacityPct: number;
   showHotspots: boolean;
+  segQuery?: string;
   retestLink?: {
     sourceStudyId: string;
     sourceMissionId: string;
@@ -329,6 +360,7 @@ export function HeatmapCompareGrid({
           radius={radius}
           opacityPct={opacityPct}
           showHotspots={showHotspots}
+          segQuery={segQuery}
         />
         <CompareHeatmapPane
           title="Mobile"
@@ -342,6 +374,7 @@ export function HeatmapCompareGrid({
           radius={radius}
           opacityPct={opacityPct}
           showHotspots={showHotspots}
+          segQuery={segQuery}
         />
       </div>
     );
@@ -363,6 +396,7 @@ export function HeatmapCompareGrid({
           radius={radius}
           opacityPct={opacityPct}
           showHotspots={showHotspots}
+          segQuery={segQuery}
         />
         <CompareHeatmapPane
           title="Responden Gagal / Drop-off"
@@ -377,6 +411,7 @@ export function HeatmapCompareGrid({
           radius={radius}
           opacityPct={opacityPct}
           showHotspots={showHotspots}
+          segQuery={segQuery}
         />
       </div>
     );
@@ -409,6 +444,7 @@ export function HeatmapCompareGrid({
         radius={radius}
         opacityPct={opacityPct}
         showHotspots={showHotspots}
+        segQuery={segQuery}
       />
     </div>
   );

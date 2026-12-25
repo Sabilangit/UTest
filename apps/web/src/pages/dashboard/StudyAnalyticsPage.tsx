@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -9,20 +9,28 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
+  GitCompareArrows,
+  Globe,
   PanelLeftClose,
   PanelLeftOpen,
+  Presentation,
   Printer,
   Radio,
   RefreshCw,
   Share2,
+  Sparkles,
   Users,
   X,
 } from 'lucide-react';
 import type {
+  InviteSource,
   MissionPathAnalysis,
   OpenTextInsights,
+  PersistedReportMeta,
+  ResponseTimelinePoint,
   SegmentCrossTabGroup,
   SegmentCrossTabRow,
+  SessionStatus,
   StudyDropoffFunnel,
   StudyIssueDto,
   SusInterpretation,
@@ -33,6 +41,7 @@ import { apiFetch, type AuthUser } from '../../api/client.js';
 import { AppHeader } from '../../components/AppHeader.js';
 import { ConfirmDialog } from '../../components/ConfirmDialog.js';
 import { EmptyState } from '../../components/EmptyState.js';
+import type { ReportShareState } from '../../components/ReportShareModal.js';
 import { AnalyticsSkeleton, TableSkeleton } from '../../components/Skeletons.js';
 import type {
   CustomSurveySummary,
@@ -71,6 +80,8 @@ import {
   loadHeatmapCanvas,
   loadIssueSynthesisTab,
   loadPathAnalysisCard,
+  loadReportShareModal,
+  loadRespondentDetailDrawer,
   loadSessionsReplayTab,
   loadShareKitModal,
   loadSusReportTables,
@@ -83,12 +94,16 @@ const SessionsReplayTab = lazy(loadSessionsReplayTab);
 const PathAnalysisCard = lazy(loadPathAnalysisCard);
 const SusReportTables = lazy(loadSusReportTables);
 const ShareKitModal = lazy(loadShareKitModal);
+const ReportShareModal = lazy(loadReportShareModal);
+const RespondentDetailDrawer = lazy(loadRespondentDetailDrawer);
 
 interface FilterOptionsDto {
   totalUnfilteredSessions: number;
   excludedCount?: number;
   viewports: { desktop: number; tablet: number; mobile: number };
   profileValues: Record<string, string[]>;
+  inviteSources?: Record<string, number>;
+  statuses?: Record<string, number>;
 }
 
 interface AnalyticsOverviewResponse {
@@ -115,6 +130,7 @@ interface AnalyticsOverviewResponse {
     crossTabs?: SegmentCrossTabGroup[];
     studyFunnel?: StudyDropoffFunnel;
     textInsights?: OpenTextInsights;
+    responseTimeline?: ResponseTimelinePoint[];
     retestLink?: {
       sourceStudyId: string;
       sourceMissionId: string;
@@ -140,11 +156,54 @@ interface AnalyticsBundleResponse extends AnalyticsOverviewResponse {
   tables: ReportTablesResponse;
 }
 
+interface ReportSettingsResponse {
+  reportMeta: PersistedReportMeta | null;
+  share: ReportShareState;
+}
+
 type DeleteDialogState =
   | { mode: 'single'; sessionId: string; participantCode: string; participantName?: string }
   | { mode: 'selected'; sessionIds: string[]; count: number }
   | { mode: 'all'; count: number }
   | null;
+
+const INVITE_SOURCE_LABEL: Record<InviteSource | 'unknown', string> = {
+  direct: 'Tautan langsung',
+  whatsapp: 'WhatsApp',
+  qr: 'QR Code',
+  unknown: 'Tidak diketahui',
+};
+
+const STATUS_FILTER_LABEL: Record<SessionStatus, string> = {
+  completed: 'Selesai',
+  in_progress: 'Berjalan',
+  abandoned: 'Drop-off',
+};
+
+function parseProfileFiltersFromParams(params: URLSearchParams): Record<string, string> {
+  const result: Record<string, string> = {};
+  const rawJson = params.get('profileFilters');
+  if (rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === 'string' && v.trim()) {
+            result[k] = v.trim();
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed query param
+    }
+  }
+  const pf = params.get('profileField')?.trim();
+  const pv = params.get('profileValue')?.trim();
+  if (pf && pv && !result[pf]) {
+    result[pf] = pv;
+  }
+  return result;
+}
 
 export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
   const { id: studyId = '' } = useParams();
@@ -185,6 +244,8 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
   };
 
   const [shareOpen, setShareOpen] = useState(false);
+  const [reportShareOpen, setReportShareOpen] = useState(false);
+  const [drawerSessionId, setDrawerSessionId] = useState<string | null>(null);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [liveMode, setLiveMode] = useState(false);
@@ -192,24 +253,124 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
   const prevSessionsRef = useRef<number | null>(null);
   const [deleteDialog, setDeleteDialog] = useState<DeleteDialogState>(null);
   const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
-  const [viewportFilter, setViewportFilter] = useState<'all' | ViewportBucket>(() => {
-    const value = searchParams.get('viewport');
-    return value === 'desktop' || value === 'mobile' || value === 'tablet' ? value : 'all';
-  });
-  const [profileFieldFilter, setProfileFieldFilter] = useState(searchParams.get('profileField') ?? '');
-  const [profileValueFilter, setProfileValueFilter] = useState(searchParams.get('profileValue') ?? '');
+
+  // URL-synced multi-dimensional segmentation filters
+  const rawVp = searchParams.get('viewport');
+  const viewportFilter: 'all' | ViewportBucket =
+    rawVp === 'desktop' || rawVp === 'mobile' || rawVp === 'tablet' ? rawVp : 'all';
+
+  const rawSource = searchParams.get('inviteSource');
+  const inviteSourceFilter: 'all' | InviteSource | 'unknown' =
+    rawSource === 'direct' ||
+    rawSource === 'whatsapp' ||
+    rawSource === 'qr' ||
+    rawSource === 'unknown'
+      ? rawSource
+      : 'all';
+
+  const rawStatus = searchParams.get('sessionStatus');
+  const sessionStatusFilter: 'all' | SessionStatus =
+    rawStatus === 'completed' || rawStatus === 'in_progress' || rawStatus === 'abandoned'
+      ? rawStatus
+      : 'all';
+
+  const dateFrom = searchParams.get('dateFrom') ?? '';
+  const dateTo = searchParams.get('dateTo') ?? '';
+
+  const profileFilters = useMemo(
+    () => parseProfileFiltersFromParams(searchParams),
+    [searchParams],
+  );
+
+  const patchFilterParams = (updater: (p: URLSearchParams) => void) => {
+    setSearchParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        updater(p);
+        return p;
+      },
+      { replace: true },
+    );
+  };
+
+  const setViewportFilter = (next: 'all' | ViewportBucket) =>
+    patchFilterParams((p) => {
+      if (next === 'all') p.delete('viewport');
+      else p.set('viewport', next);
+    });
+
+  const setInviteSourceFilter = (next: 'all' | InviteSource | 'unknown') =>
+    patchFilterParams((p) => {
+      if (next === 'all') p.delete('inviteSource');
+      else p.set('inviteSource', next);
+    });
+
+  const setSessionStatusFilter = (next: 'all' | SessionStatus) =>
+    patchFilterParams((p) => {
+      if (next === 'all') p.delete('sessionStatus');
+      else p.set('sessionStatus', next);
+    });
+
+  const setDateFrom = (val: string) =>
+    patchFilterParams((p) => {
+      if (!val) p.delete('dateFrom');
+      else p.set('dateFrom', val);
+    });
+
+  const setDateTo = (val: string) =>
+    patchFilterParams((p) => {
+      if (!val) p.delete('dateTo');
+      else p.set('dateTo', val);
+    });
+
+  const setProfileFilterValue = (fieldId: string, value: string) =>
+    patchFilterParams((p) => {
+      const next = parseProfileFiltersFromParams(p);
+      if (!value) delete next[fieldId];
+      else next[fieldId] = value;
+      const entries = Object.entries(next);
+      p.delete('profileField');
+      p.delete('profileValue');
+      p.delete('profileFilters');
+      if (entries.length === 1) {
+        p.set('profileField', entries[0][0]);
+        p.set('profileValue', entries[0][1]);
+      } else if (entries.length > 1) {
+        p.set('profileFilters', JSON.stringify(next));
+      }
+    });
+
+  const resetAllFilters = () =>
+    patchFilterParams((p) => {
+      p.delete('viewport');
+      p.delete('inviteSource');
+      p.delete('sessionStatus');
+      p.delete('dateFrom');
+      p.delete('dateTo');
+      p.delete('profileField');
+      p.delete('profileValue');
+      p.delete('profileFilters');
+    });
 
   const segParams = new URLSearchParams();
   if (viewportFilter !== 'all') segParams.set('viewport', viewportFilter);
-  if (profileFieldFilter && profileValueFilter) {
-    segParams.set('profileField', profileFieldFilter);
-    segParams.set('profileValue', profileValueFilter);
+  if (inviteSourceFilter !== 'all') segParams.set('inviteSource', inviteSourceFilter);
+  if (sessionStatusFilter !== 'all') segParams.set('sessionStatus', sessionStatusFilter);
+  if (dateFrom) segParams.set('dateFrom', dateFrom);
+  if (dateTo) segParams.set('dateTo', dateTo);
+  const profileEntries = Object.entries(profileFilters);
+  if (profileEntries.length === 1) {
+    segParams.set('profileField', profileEntries[0][0]);
+    segParams.set('profileValue', profileEntries[0][1]);
+  } else if (profileEntries.length > 1) {
+    segParams.set('profileFilters', JSON.stringify(profileFilters));
   }
-  const segSuffix = segParams.toString() ? `?${segParams.toString()}` : '';
+  const segQueryStr = segParams.toString();
+  const segSuffix = segQueryStr ? `?${segQueryStr}` : '';
   const liveInterval = liveMode ? 15_000 : false;
 
   const bundleQuery = useQuery({
-    queryKey: ['analytics-bundle', studyId, viewportFilter, profileFieldFilter, profileValueFilter],
+    queryKey: ['analytics-bundle', studyId, segSuffix],
     queryFn: () =>
       apiFetch<AnalyticsBundleResponse>(`/api/studies/${studyId}/analytics-bundle${segSuffix}`),
     enabled: Boolean(studyId),
@@ -217,8 +378,16 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     refetchInterval: liveInterval,
   });
 
+  const reportSettingsQuery = useQuery({
+    queryKey: ['report-settings', studyId],
+    queryFn: () =>
+      apiFetch<ReportSettingsResponse>(`/api/studies/${studyId}/report-settings`),
+    enabled: Boolean(studyId),
+    staleTime: 60_000,
+  });
+
   const pathsQuery = useQuery({
-    queryKey: ['study-paths', studyId, viewportFilter, profileFieldFilter, profileValueFilter],
+    queryKey: ['study-paths', studyId, segSuffix],
     queryFn: () =>
       apiFetch<{ tasks: MissionPathAnalysis[] }>(`/api/studies/${studyId}/paths${segSuffix}`),
     enabled: Boolean(studyId) && tab === 'tasks',
@@ -227,9 +396,11 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
   });
 
   const sessionsQuery = useQuery({
-    queryKey: ['study-sessions', studyId],
-    queryFn: () => apiFetch<{ sessions: ReplaySessionItem[] }>(`/api/studies/${studyId}/sessions`),
+    queryKey: ['study-sessions', studyId, segSuffix],
+    queryFn: () =>
+      apiFetch<{ sessions: ReplaySessionItem[] }>(`/api/studies/${studyId}/sessions${segSuffix}`),
     enabled: Boolean(studyId) && tab === 'replay',
+    placeholderData: keepPreviousData,
     refetchInterval: liveInterval,
   });
 
@@ -238,15 +409,16 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     if (!studyId) return;
     if (targetTab === 'tasks') {
       void queryClient.prefetchQuery({
-        queryKey: ['study-paths', studyId, viewportFilter, profileFieldFilter, profileValueFilter],
+        queryKey: ['study-paths', studyId, segSuffix],
         queryFn: () =>
           apiFetch<{ tasks: MissionPathAnalysis[] }>(`/api/studies/${studyId}/paths${segSuffix}`),
         staleTime: 20_000,
       });
     } else if (targetTab === 'replay') {
       void queryClient.prefetchQuery({
-        queryKey: ['study-sessions', studyId],
-        queryFn: () => apiFetch<{ sessions: ReplaySessionItem[] }>(`/api/studies/${studyId}/sessions`),
+        queryKey: ['study-sessions', studyId, segSuffix],
+        queryFn: () =>
+          apiFetch<{ sessions: ReplaySessionItem[] }>(`/api/studies/${studyId}/sessions${segSuffix}`),
         staleTime: 20_000,
       });
     }
@@ -271,31 +443,35 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     void queryClient.invalidateQueries({ queryKey: ['analytics-bundle', studyId] });
     void queryClient.invalidateQueries({ queryKey: ['study-paths', studyId] });
     void queryClient.invalidateQueries({ queryKey: ['study-sessions', studyId] });
+    void queryClient.invalidateQueries({ queryKey: ['study-issues', studyId] });
     setLastRefreshedAt(new Date());
   };
 
   const invalidateSessionQueries = () => {
     void queryClient.invalidateQueries({ queryKey: ['checkpoints', studyId] });
-    queryClient.invalidateQueries({ queryKey: ['analytics-bundle', studyId] });
-    queryClient.invalidateQueries({ queryKey: ['analytics', studyId] });
-    queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
-    queryClient.invalidateQueries({ queryKey: ['study-paths', studyId] });
-    queryClient.invalidateQueries({ queryKey: ['study-sessions', studyId] });
-    queryClient.invalidateQueries({ queryKey: ['heatmap', studyId] });
-    queryClient.invalidateQueries({ queryKey: ['studies'] });
+    void queryClient.invalidateQueries({ queryKey: ['analytics-bundle', studyId] });
+    void queryClient.invalidateQueries({ queryKey: ['analytics', studyId] });
+    void queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
+    void queryClient.invalidateQueries({ queryKey: ['study-paths', studyId] });
+    void queryClient.invalidateQueries({ queryKey: ['study-sessions', studyId] });
+    void queryClient.invalidateQueries({ queryKey: ['study-issues', studyId] });
+    void queryClient.invalidateQueries({ queryKey: ['session-summary', studyId] });
+    void queryClient.invalidateQueries({ queryKey: ['heatmap', studyId] });
+    void queryClient.invalidateQueries({ queryKey: ['studies'] });
   };
+
+  const sessionsQueryKey = ['study-sessions', studyId, segSuffix] as const;
 
   const deleteSessionMutation = useMutation({
     mutationFn: (sessionId: string) =>
       apiFetch(`/api/studies/${studyId}/sessions/${sessionId}`, { method: 'DELETE' }),
     onMutate: async (sessionId) => {
-      await queryClient.cancelQueries({ queryKey: ['study-sessions', studyId] });
-      const prevSessions = queryClient.getQueryData<{ sessions: ReplaySessionItem[] }>([
-        'study-sessions',
-        studyId,
-      ]);
+      await queryClient.cancelQueries({ queryKey: sessionsQueryKey });
+      const prevSessions = queryClient.getQueryData<{ sessions: ReplaySessionItem[] }>(
+        sessionsQueryKey,
+      );
       if (prevSessions) {
-        queryClient.setQueryData<{ sessions: ReplaySessionItem[] }>(['study-sessions', studyId], {
+        queryClient.setQueryData<{ sessions: ReplaySessionItem[] }>(sessionsQueryKey, {
           sessions: prevSessions.sessions.filter((s) => s.id !== sessionId),
         });
       }
@@ -308,7 +484,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     },
     onError: (_err, _vars, ctx) => {
       if (ctx?.prevSessions) {
-        queryClient.setQueryData(['study-sessions', studyId], ctx.prevSessions);
+        queryClient.setQueryData(sessionsQueryKey, ctx.prevSessions);
       }
       toast('Gagal menghapus sesi', 'error');
     },
@@ -327,15 +503,14 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
         },
       ),
     onMutate: async (payload) => {
-      await queryClient.cancelQueries({ queryKey: ['study-sessions', studyId] });
-      const prevSessions = queryClient.getQueryData<{ sessions: ReplaySessionItem[] }>([
-        'study-sessions',
-        studyId,
-      ]);
+      await queryClient.cancelQueries({ queryKey: sessionsQueryKey });
+      const prevSessions = queryClient.getQueryData<{ sessions: ReplaySessionItem[] }>(
+        sessionsQueryKey,
+      );
       const prevSelected = selectedSessionIds;
       if (prevSessions) {
         const removeSet = new Set(payload.sessionIds ?? []);
-        queryClient.setQueryData<{ sessions: ReplaySessionItem[] }>(['study-sessions', studyId], {
+        queryClient.setQueryData<{ sessions: ReplaySessionItem[] }>(sessionsQueryKey, {
           sessions: payload.deleteAll
             ? []
             : prevSessions.sessions.filter((s) => !removeSet.has(s.id)),
@@ -350,7 +525,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     },
     onError: (_err, _vars, ctx) => {
       if (ctx?.prevSessions) {
-        queryClient.setQueryData(['study-sessions', studyId], ctx.prevSessions);
+        queryClient.setQueryData(sessionsQueryKey, ctx.prevSessions);
       }
       if (ctx?.prevSelected) {
         setSelectedSessionIds(ctx.prevSelected);
@@ -369,13 +544,12 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
         body: JSON.stringify({ excluded }),
       }),
     onMutate: async ({ sessionId, excluded }) => {
-      await queryClient.cancelQueries({ queryKey: ['study-sessions', studyId] });
-      const prevSessions = queryClient.getQueryData<{ sessions: ReplaySessionItem[] }>([
-        'study-sessions',
-        studyId,
-      ]);
+      await queryClient.cancelQueries({ queryKey: sessionsQueryKey });
+      const prevSessions = queryClient.getQueryData<{ sessions: ReplaySessionItem[] }>(
+        sessionsQueryKey,
+      );
       if (prevSessions) {
-        queryClient.setQueryData<{ sessions: ReplaySessionItem[] }>(['study-sessions', studyId], {
+        queryClient.setQueryData<{ sessions: ReplaySessionItem[] }>(sessionsQueryKey, {
           sessions: prevSessions.sessions.map((s) =>
             s.id === sessionId ? { ...s, excludedFromStats: excluded } : s,
           ),
@@ -392,9 +566,52 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
     },
     onError: (_err, _vars, ctx) => {
       if (ctx?.prevSessions) {
-        queryClient.setQueryData(['study-sessions', studyId], ctx.prevSessions);
+        queryClient.setQueryData(sessionsQueryKey, ctx.prevSessions);
       }
       toast('Gagal memperbarui status pengecualian sesi', 'error');
+    },
+    onSettled: () => {
+      invalidateSessionQueries();
+    },
+  });
+
+  const bulkExcludeMutation = useMutation({
+    mutationFn: ({ sessionIds, excluded }: { sessionIds: string[]; excluded: boolean }) =>
+      apiFetch<{ ok: boolean; updatedCount: number }>(
+        `/api/studies/${studyId}/sessions/bulk-exclude`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ sessionIds, excluded }),
+        },
+      ),
+    onMutate: async ({ sessionIds, excluded }) => {
+      await queryClient.cancelQueries({ queryKey: sessionsQueryKey });
+      const prevSessions = queryClient.getQueryData<{ sessions: ReplaySessionItem[] }>(
+        sessionsQueryKey,
+      );
+      if (prevSessions) {
+        const idSet = new Set(sessionIds);
+        queryClient.setQueryData<{ sessions: ReplaySessionItem[] }>(sessionsQueryKey, {
+          sessions: prevSessions.sessions.map((s) =>
+            idSet.has(s.id) ? { ...s, excludedFromStats: excluded } : s,
+          ),
+        });
+      }
+      setSelectedSessionIds([]);
+      return { prevSessions };
+    },
+    onSuccess: (res, vars) => {
+      toast(
+        vars.excluded
+          ? `${res.updatedCount} sesi dikecualikan dari statistik`
+          : `${res.updatedCount} sesi disertakan kembali ke statistik`,
+      );
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prevSessions) {
+        queryClient.setQueryData(sessionsQueryKey, ctx.prevSessions);
+      }
+      toast('Gagal memperbarui status sesi terpilih', 'error');
     },
     onSettled: () => {
       invalidateSessionQueries();
@@ -510,11 +727,25 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
       ? navSequence[activeNavIndex + 1]
       : null;
 
-  const hasSegFilter =
-    viewportFilter !== 'all' || Boolean(profileFieldFilter && profileValueFilter);
-
   const activeFilterCount =
-    (viewportFilter !== 'all' ? 1 : 0) + (profileFieldFilter && profileValueFilter ? 1 : 0);
+    (viewportFilter !== 'all' ? 1 : 0) +
+    (inviteSourceFilter !== 'all' ? 1 : 0) +
+    (sessionStatusFilter !== 'all' ? 1 : 0) +
+    (dateFrom || dateTo ? 1 : 0) +
+    profileEntries.length;
+  const hasSegFilter = activeFilterCount > 0;
+  const reportShareEnabled = Boolean(reportSettingsQuery.data?.share?.enabled);
+
+  const quadrantTasks = tables.tasks.map((t) => ({
+    orderIndex: t.orderIndex,
+    title: t.title,
+    successRatePct: t.summary.successRatePct,
+    medianDurationSec: t.summary.medianDurationSec ?? t.summary.avgDurationSec,
+    avgDurationSec: t.summary.avgDurationSec,
+    avgSeqScore: t.summary.avgSeqScore ?? null,
+    errorCount: t.issueSummary.issueFlaggedCount,
+    totalAttempts: t.quantitative.length,
+  }));
 
   return (
     <div className="mz-workspace min-h-dvh bg-mz-canvas text-mz-ink flex flex-col">
@@ -529,16 +760,30 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
             <button
               type="button"
               onClick={() => setShareOpen(true)}
-              aria-label="Bagikan studi"
+              aria-label="Undang responden"
               className={buttonClasses({ variant: 'secondary', size: 'sm' })}
             >
               <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Bagikan</span>
+              <span className="hidden md:inline">Undang</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setReportShareOpen(true)}
+              aria-label="Bagikan laporan read-only"
+              className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+            >
+              <span className="relative inline-flex items-center">
+                <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+                {reportShareEnabled && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 absolute -top-0.5 -right-0.5" />
+                )}
+              </span>
+              <span className="hidden sm:inline">Bagikan Laporan</span>
             </button>
             <DropdownMenu
               variant="primary"
               size="sm"
-              menuWidthClass="w-48"
+              menuWidthClass="w-56"
               label={
                 <>
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
@@ -548,28 +793,46 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
               }
               items={[
                 {
+                  id: 'print-executive',
+                  label: 'Laporan Eksekutif',
+                  icon: Sparkles,
+                  to: `/studies/${studyId}/report-print?format=executive${segQueryStr ? `&${segQueryStr}` : ''}`,
+                },
+                {
                   id: 'print-academic',
                   label: 'PDF / Word / MD Akademik',
                   icon: FileText,
-                  to: `/studies/${studyId}/report-print?format=academic${segParams.toString() ? `&${segParams.toString()}` : ''}`,
+                  to: `/studies/${studyId}/report-print?format=academic${segQueryStr ? `&${segQueryStr}` : ''}`,
+                },
+                {
+                  id: 'slides-16-9',
+                  label: 'Slide Presentasi 16:9',
+                  icon: Presentation,
+                  to: `/studies/${studyId}/report-print?format=executive&download=slides${segQueryStr ? `&${segQueryStr}` : ''}`,
                 },
                 {
                   id: 'print',
                   label: 'Cetak Ringkas',
                   icon: Printer,
-                  to: `/studies/${studyId}/report-print?format=summary${segParams.toString() ? `&${segParams.toString()}` : ''}`,
+                  to: `/studies/${studyId}/report-print?format=summary${segQueryStr ? `&${segQueryStr}` : ''}`,
+                },
+                {
+                  id: 'combined',
+                  label: 'Gabung / Bandingkan Studi',
+                  icon: GitCompareArrows,
+                  to: `/studies/combined?ids=${studyId}`,
                 },
                 {
                   id: 'xlsx',
-                  label: 'Excel (.xlsx)',
+                  label: hasSegFilter ? 'Excel Terfilter (.xlsx)' : 'Excel (.xlsx)',
                   icon: FileSpreadsheet,
-                  href: `/api/studies/${studyId}/export.xlsx`,
+                  href: `/api/studies/${studyId}/export.xlsx${segSuffix}`,
                 },
                 {
                   id: 'csv',
-                  label: 'CSV Lengkap',
+                  label: hasSegFilter ? 'CSV Terfilter' : 'CSV Lengkap',
                   icon: Download,
-                  href: `/api/studies/${studyId}/export.csv?type=all`,
+                  href: `/api/studies/${studyId}/export.csv?type=all${segQueryStr ? `&${segQueryStr}` : ''}`,
                 },
               ]}
             />
@@ -744,20 +1007,25 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
         <div className="flex-1 flex flex-col lg:h-full lg:overflow-hidden bg-mz-canvas">
           <main id="main-content" className="flex-1 overflow-y-auto">
             <div className="max-w-5xl mx-auto px-4 sm:px-7 py-6 space-y-5">
-              {/* Top Utility Bar: Filters + Live Mode */}
+              {/* Top Utility Bar: Filters (All Tabs) + Live Mode */}
               {(() => {
-                const showFilters =
-                  (tab === 'overview' || tab === 'tasks' || tab === 'sus') &&
-                  Boolean(analytics.filterOptions) &&
-                  (analytics.filterOptions?.totalUnfilteredSessions ?? 0) > 0;
                 const opts = analytics.filterOptions;
+                const showFilters =
+                  Boolean(opts) && (opts?.totalUnfilteredSessions ?? 0) > 0;
                 const fieldsWithValues =
                   showFilters && opts
                     ? study.profileFields.filter((f) => (opts.profileValues[f.id] ?? []).length > 0)
                     : [];
-                const activeFieldId = profileFieldFilter || fieldsWithValues[0]?.id || '';
-                const activeValues =
-                  showFilters && opts && activeFieldId ? opts.profileValues[activeFieldId] ?? [] : [];
+                const sourceEntries = opts?.inviteSources
+                  ? (Object.entries(opts.inviteSources) as [InviteSource | 'unknown', number][]).filter(
+                      ([, count]) => count > 0,
+                    )
+                  : [];
+                const statusEntries = opts?.statuses
+                  ? (Object.entries(opts.statuses) as [SessionStatus, number][]).filter(
+                      ([, count]) => count > 0,
+                    )
+                  : [];
 
                 return (
                   <div className="space-y-2.5">
@@ -775,7 +1043,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                             }`}
                           >
                             <Filter className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>{hasSegFilter ? `Filter (${activeFilterCount})` : 'Add filters'}</span>
+                            <span>{hasSegFilter ? `Filter (${activeFilterCount})` : 'Filter Segmen'}</span>
                           </button>
 
                           {viewportFilter !== 'all' && (
@@ -792,19 +1060,13 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                             </span>
                           )}
 
-                          {profileFieldFilter && profileValueFilter && (
+                          {inviteSourceFilter !== 'all' && (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-mz-accent/30 bg-mz-accent-soft/60 text-xs font-medium text-mz-accent">
-                              <span>
-                                {study.profileFields.find((f) => f.id === profileFieldFilter)?.label ?? 'Profil'}:{' '}
-                                {profileValueFilter}
-                              </span>
+                              <span>Sumber: {INVITE_SOURCE_LABEL[inviteSourceFilter]}</span>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setProfileFieldFilter('');
-                                  setProfileValueFilter('');
-                                }}
-                                aria-label="Hapus filter profil"
+                                onClick={() => setInviteSourceFilter('all')}
+                                aria-label="Hapus filter sumber undangan"
                                 className="hover:opacity-75 cursor-pointer"
                               >
                                 <X className="w-3 h-3" aria-hidden="true" />
@@ -812,18 +1074,72 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                             </span>
                           )}
 
-                          {hasSegFilter && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setViewportFilter('all');
-                                setProfileFieldFilter('');
-                                setProfileValueFilter('');
-                              }}
-                              className="text-xs text-mz-muted hover:text-mz-ink underline cursor-pointer"
+                          {sessionStatusFilter !== 'all' && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-mz-accent/30 bg-mz-accent-soft/60 text-xs font-medium text-mz-accent">
+                              <span>Status: {STATUS_FILTER_LABEL[sessionStatusFilter]}</span>
+                              <button
+                                type="button"
+                                onClick={() => setSessionStatusFilter('all')}
+                                aria-label="Hapus filter status sesi"
+                                className="hover:opacity-75 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" aria-hidden="true" />
+                              </button>
+                            </span>
+                          )}
+
+                          {(dateFrom || dateTo) && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-mz-accent/30 bg-mz-accent-soft/60 text-xs font-medium text-mz-accent tabular-nums">
+                              <span>
+                                Tanggal: {dateFrom || '…'} – {dateTo || '…'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDateFrom('');
+                                  setDateTo('');
+                                }}
+                                aria-label="Hapus filter tanggal"
+                                className="hover:opacity-75 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" aria-hidden="true" />
+                              </button>
+                            </span>
+                          )}
+
+                          {profileEntries.map(([fieldId, value]) => (
+                            <span
+                              key={fieldId}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-mz-accent/30 bg-mz-accent-soft/60 text-xs font-medium text-mz-accent"
                             >
-                              Reset semua
-                            </button>
+                              <span>
+                                {study.profileFields.find((f) => f.id === fieldId)?.label ?? 'Profil'}:{' '}
+                                {value}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setProfileFilterValue(fieldId, '')}
+                                aria-label={`Hapus filter ${fieldId}`}
+                                className="hover:opacity-75 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" aria-hidden="true" />
+                              </button>
+                            </span>
+                          ))}
+
+                          {hasSegFilter && opts && (
+                            <>
+                              <span className="text-[11px] text-mz-muted tabular-nums">
+                                {analytics.totalSessions}/{opts.totalUnfilteredSessions} sesi
+                              </span>
+                              <button
+                                type="button"
+                                onClick={resetAllFilters}
+                                className="text-xs text-mz-muted hover:text-mz-ink underline cursor-pointer"
+                              >
+                                Reset semua
+                              </button>
+                            </>
                           )}
                         </>
                       )}
@@ -874,7 +1190,8 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                     </div>
 
                     {showFilters && opts && filterOpen && (
-                        <div className="bg-mz-surface border border-mz-border rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="bg-mz-surface border border-mz-border rounded-xl px-4 py-3 space-y-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-[11px] font-medium text-mz-muted mr-1">
                               Perangkat:
@@ -915,52 +1232,92 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                               })}
                           </div>
 
-                          {fieldsWithValues.length > 0 && (
-                            <div className="flex items-center gap-1.5">
-                              {fieldsWithValues.length > 1 && (
-                                <Select
-                                  controlSize="sm"
-                                  value={activeFieldId}
-                                  onChange={(e) => {
-                                    setProfileFieldFilter(e.target.value);
-                                    setProfileValueFilter('');
-                                  }}
-                                  aria-label="Pilih field profil"
-                                  className="py-1"
-                                >
-                                  {fieldsWithValues.map((f) => (
-                                    <option key={f.id} value={f.id}>
-                                      {f.label}
-                                    </option>
-                                  ))}
-                                </Select>
-                              )}
-                              <Select
-                                controlSize="sm"
-                                value={profileValueFilter}
-                                onChange={(e) => {
-                                  setProfileFieldFilter(activeFieldId);
-                                  setProfileValueFilter(e.target.value);
-                                }}
-                                aria-label="Filter nilai profil"
-                                className="py-1"
-                              >
-                                <option value="">
-                                  Semua {fieldsWithValues.find((f) => f.id === activeFieldId)?.label ?? 'Profil'}
-                                </option>
-                                {activeValues.map((val) => (
-                                  <option key={val} value={val}>
-                                    {val}
-                                  </option>
-                                ))}
-                              </Select>
-                            </div>
-                          )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="inline-flex items-center gap-1 text-[11px] text-mz-muted">
+                              <span>Dari</span>
+                              <input
+                                type="date"
+                                value={dateFrom}
+                                onChange={(e) => setDateFrom(e.target.value)}
+                                className="px-2 py-1 rounded-lg border border-mz-border bg-mz-surface text-xs text-mz-ink"
+                              />
+                            </label>
+                            <label className="inline-flex items-center gap-1 text-[11px] text-mz-muted">
+                              <span>Sampai</span>
+                              <input
+                                type="date"
+                                value={dateTo}
+                                onChange={(e) => setDateTo(e.target.value)}
+                                className="px-2 py-1 rounded-lg border border-mz-border bg-mz-surface text-xs text-mz-ink"
+                              />
+                            </label>
+                          </div>
                         </div>
-                      )}
-                    </div>
-                  );
-                })()}
+
+                        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-mz-border/70">
+                          {statusEntries.length > 1 && (
+                            <Select
+                              controlSize="sm"
+                              aria-label="Filter status sesi"
+                              value={sessionStatusFilter}
+                              onChange={(e) =>
+                                setSessionStatusFilter(e.target.value as 'all' | SessionStatus)
+                              }
+                              className="py-1"
+                            >
+                              <option value="all">Semua Status Sesi</option>
+                              {statusEntries.map(([st, count]) => (
+                                <option key={st} value={st}>
+                                  {STATUS_FILTER_LABEL[st]} ({count})
+                                </option>
+                              ))}
+                            </Select>
+                          )}
+
+                          {sourceEntries.length > 0 && (
+                            <Select
+                              controlSize="sm"
+                              aria-label="Filter sumber undangan"
+                              value={inviteSourceFilter}
+                              onChange={(e) =>
+                                setInviteSourceFilter(
+                                  e.target.value as 'all' | InviteSource | 'unknown',
+                                )
+                              }
+                              className="py-1"
+                            >
+                              <option value="all">Semua Sumber</option>
+                              {sourceEntries.map(([src, count]) => (
+                                <option key={src} value={src}>
+                                  {INVITE_SOURCE_LABEL[src] ?? src} ({count})
+                                </option>
+                              ))}
+                            </Select>
+                          )}
+
+                          {fieldsWithValues.map((field) => (
+                            <Select
+                              key={field.id}
+                              controlSize="sm"
+                              aria-label={`Filter ${field.label}`}
+                              value={profileFilters[field.id] ?? ''}
+                              onChange={(e) => setProfileFilterValue(field.id, e.target.value)}
+                              className="py-1"
+                            >
+                              <option value="">Semua {field.label}</option>
+                              {(opts.profileValues[field.id] ?? []).map((val) => (
+                                <option key={val} value={val}>
+                                  {val}
+                                </option>
+                              ))}
+                            </Select>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {analytics.filterOptions && (analytics.filterOptions.excludedCount ?? 0) > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200">
@@ -998,79 +1355,7 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                     />
                   )}
 
-                  {study.targetType === 'web' && <RetestComparison studyId={studyId} />}
-
-                  {analytics.inviteSources?.some((item) => item.started > 0) && (
-                    <section className="space-y-2 rounded-xl border border-mz-border bg-mz-surface p-4 text-sm">
-                      <h2 className="font-semibold text-mz-ink">Sumber undangan</h2>
-                      <p className="text-xs text-mz-muted">
-                        Sumber mengikuti tautan yang dipakai peserta.
-                      </p>
-                      <table className="w-full text-left text-xs tabular-nums">
-                        <thead className="text-[11px] uppercase tracking-wider text-mz-muted">
-                          <tr>
-                            <th className="py-2">Sumber</th>
-                            <th className="py-2">Mulai</th>
-                            <th className="py-2">Selesai</th>
-                            <th className="py-2">Rasio</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {analytics.inviteSources.map((item) => (
-                            <tr key={item.source} className="border-t border-mz-border">
-                              <th scope="row" className="py-2 font-normal text-mz-ink">
-                                {{
-                                  direct: 'Tautan langsung',
-                                  whatsapp: 'WhatsApp',
-                                  qr: 'QR',
-                                  unknown: 'Tidak diketahui',
-                                }[item.source]}
-                              </th>
-                              <td>{item.started}</td>
-                              <td>{item.completed}</td>
-                              <td>
-                                {item.started
-                                  ? `${Math.round((100 * item.completed) / item.started)}%`
-                                  : '—'}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </section>
-                  )}
-
-                  {analytics.segmentQuotas && (
-                    <section className="space-y-2 rounded-xl border border-mz-border bg-mz-surface p-4 text-sm">
-                      <h2 className="font-semibold text-mz-ink">Kuota segmen</h2>
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs tabular-nums">
-                          <thead className="text-[11px] uppercase tracking-wider text-mz-muted">
-                            <tr>
-                              <th className="py-2">Segmen</th>
-                              <th className="py-2">Selesai</th>
-                              <th className="py-2">Aktif</th>
-                              <th className="py-2">Tersisa</th>
-                              <th className="py-2">Batas</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {analytics.segmentQuotas.map((row) => (
-                              <tr key={row.segment} className="border-t border-mz-border">
-                                <th scope="row" className="py-2 font-normal text-mz-ink">
-                                  {row.segment}
-                                </th>
-                                <td>{row.completed}</td>
-                                <td>{row.active}</td>
-                                <td>{row.remaining}</td>
-                                <td>{row.limit}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </section>
-                  )}
+                  <RetestComparison studyId={studyId} />
 
                   <AnalyticsKpiGrid
                     studyTitle={study.title}
@@ -1085,6 +1370,10 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                     susInterpretation={analytics.susInterpretation}
                     usabilityMetrics={analytics.usabilityMetrics}
                     funnel={analytics.funnel}
+                    quadrantTasks={quadrantTasks}
+                    responseTimeline={analytics.responseTimeline}
+                    inviteSources={analytics.inviteSources}
+                    segmentQuotas={analytics.segmentQuotas}
                     onOpenSusTab={() => setTab('sus')}
                     onOpenTaskTab={(fIdx) => setTab('tasks', fIdx)}
                   />
@@ -1098,27 +1387,35 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                   <OpenTextInsightsCard
                     studyId={studyId}
                     insights={analytics.textInsights}
+                    issues={tables.issues}
+                    onSelectRespondent={setDrawerSessionId}
                   />
 
                   {analytics.crossTabs && analytics.crossTabs.length > 0 && (
                     <CrossTabComparisonCard
                       groups={analytics.crossTabs}
                       activeViewport={viewportFilter}
-                      activeProfileField={profileFieldFilter}
-                      activeProfileValue={profileValueFilter}
+                      activeInviteSource={inviteSourceFilter}
+                      activeProfileFilters={profileFilters}
                       onSelectSegment={(filter: SegmentCrossTabRow['filterParam']) => {
                         if (filter.viewport) {
-                          setViewportFilter(filter.viewport);
-                          setProfileFieldFilter('');
-                          setProfileValueFilter('');
+                          setViewportFilter(
+                            viewportFilter === filter.viewport ? 'all' : filter.viewport,
+                          );
+                        } else if (filter.inviteSource) {
+                          setInviteSourceFilter(
+                            inviteSourceFilter === filter.inviteSource
+                              ? 'all'
+                              : filter.inviteSource,
+                          );
                         } else if (filter.profileFieldId && filter.profileValue) {
-                          setViewportFilter('all');
-                          setProfileFieldFilter(filter.profileFieldId);
-                          setProfileValueFilter(filter.profileValue);
+                          const current = profileFilters[filter.profileFieldId];
+                          setProfileFilterValue(
+                            filter.profileFieldId,
+                            current === filter.profileValue ? '' : filter.profileValue,
+                          );
                         } else {
-                          setViewportFilter('all');
-                          setProfileFieldFilter('');
-                          setProfileValueFilter('');
+                          resetAllFilters();
                         }
                       }}
                     />
@@ -1139,6 +1436,9 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                     initialTaskIdx={selectedTaskIdx}
                     targetType={study.targetType ?? 'web'}
                     hideTaskSelector
+                    segQuery={segSuffix}
+                    studyIssues={tables.issues}
+                    onSelectRespondent={setDrawerSessionId}
                     onSelectTask={(idx) => setTab('tasks', idx)}
                     renderCheckpointReport={
                       study.targetType === 'web'
@@ -1154,8 +1454,9 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                         : undefined
                     }
                     onQualitativeUpdated={() => {
-                      queryClient.invalidateQueries({ queryKey: ['analytics-bundle', studyId] });
-                      queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
+                      void queryClient.invalidateQueries({ queryKey: ['analytics-bundle', studyId] });
+                      void queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
+                      void queryClient.invalidateQueries({ queryKey: ['study-issues', studyId] });
                     }}
                     onRequestDeleteSession={requestDeleteSingle}
                   />
@@ -1187,7 +1488,8 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                   <Suspense fallback={<TableSkeleton rows={4} />}>
                     <IssueSynthesisTab
                       studyId={studyId}
-                      allowRetest={study.targetType === 'web'}
+                      allowRetest
+                      segQuery={segSuffix}
                       missions={tables.tasks.map((t) => ({
                         id: t.missionId,
                         orderIndex: t.orderIndex,
@@ -1207,6 +1509,8 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                       profiles={tables.profiles}
                       sus={tables.sus}
                       customSurvey={tables.customSurvey}
+                      segQuery={segSuffix}
+                      onSelectRespondent={setDrawerSessionId}
                       onRequestDeleteSession={requestDeleteSingle}
                     />
                   </Suspense>
@@ -1229,6 +1533,8 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                           title: t.title,
                         }))}
                         retestLink={analytics.retestLink}
+                        segQuery={segSuffix}
+                        defaultViewport={viewportFilter !== 'all' ? viewportFilter : undefined}
                       />
                     </Suspense>
                   </ErrorBoundary>
@@ -1250,6 +1556,10 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
                       onToggleExclude={(sessionId, excluded) =>
                         excludeSessionMutation.mutate({ sessionId, excluded })
                       }
+                      onBulkExclude={(sessionIds, excluded) =>
+                        bulkExcludeMutation.mutate({ sessionIds, excluded })
+                      }
+                      onSelectRespondent={setDrawerSessionId}
                     />
                   </Suspense>
                 </div>
@@ -1359,6 +1669,36 @@ export function StudyAnalyticsPage({ user }: { user: AuthUser }) {
             shareUrl={`${window.location.origin}/t/${study.shortCode}`}
             missionCount={tables.tasks.length}
             onClose={() => setShareOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {reportShareOpen && (
+        <Suspense fallback={null}>
+          <ReportShareModal
+            open={reportShareOpen}
+            onClose={() => setReportShareOpen(false)}
+            studyId={studyId}
+            initialShare={reportSettingsQuery.data?.share ?? null}
+            onUpdated={(next) => {
+              queryClient.setQueryData<ReportSettingsResponse>(
+                ['report-settings', studyId],
+                (prev) => (prev ? { ...prev, share: next } : { reportMeta: null, share: next }),
+              );
+            }}
+          />
+        </Suspense>
+      )}
+
+      {drawerSessionId && (
+        <Suspense fallback={null}>
+          <RespondentDetailDrawer
+            studyId={studyId}
+            sessionId={drawerSessionId}
+            onClose={() => setDrawerSessionId(null)}
+            onToggleExclude={(sessionId, excluded) =>
+              excludeSessionMutation.mutate({ sessionId, excluded })
+            }
           />
         </Suspense>
       )}

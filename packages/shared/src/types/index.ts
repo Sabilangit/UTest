@@ -592,13 +592,33 @@ export interface StudyIssueDto {
   missionTitle: string | null;
   title: string;
   description: string;
+  recommendation?: string;
   severity: NielsenSeverity;
   status: StudyIssueStatus;
   tag: string;
   evidenceCount: number;
+  affectedRespondentCount?: number;
+  totalRespondents?: number;
+  affectedPct?: number;
+  affectedParticipantCodes?: string[];
   evidence: StudyIssueEvidenceDto[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ReportShareConfig {
+  anonymizeParticipants: boolean;
+  defaultFormat: 'executive' | 'academic' | 'summary';
+  expiresAt?: string | null;
+  viewCount?: number;
+  lastViewedAt?: string | null;
+  allowInteractiveExplore?: boolean;
+}
+
+export interface ResponseTimelinePoint {
+  date: string;
+  started: number;
+  completed: number;
 }
 
 export interface UnclusteredFindingDto {

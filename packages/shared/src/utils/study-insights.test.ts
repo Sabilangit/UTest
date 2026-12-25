@@ -1,5 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { computeSegmentCrossTabs } from './crosstab.js';
+import { buildMissionPathAnalysis } from './path-analysis.js';
 import { buildStudyDropoffFunnel } from './study-funnel.js';
 import { buildOpenTextInsights } from './text-insights.js';
 import { buildFrictionHighlightWindows } from './replay-highlights.js';
@@ -187,5 +189,121 @@ describe('detectDuplicateRespondents & idle_outlier quality guard', () => {
     const codes = res.flags.map((f) => f.code);
     assert.ok(codes.includes('duplicate_respondent'));
     assert.ok(codes.includes('idle_outlier'));
+  });
+});
+
+describe('Upgraded Cross-Tab, Path Transitions, Dead-Click Highlights, and Pin Quotes', () => {
+  it('computes invite_source cross-tab, per-task matrix, and statistical significance', () => {
+    const sessions = [
+      ...Array.from({ length: 8 }, (_, i) => ({
+        id: `d${i}`,
+        viewportBucket: 'desktop' as const,
+        inviteSource: 'direct' as const,
+        status: 'completed',
+        participantProfile: { role: 'Baru' },
+        susScore: 82,
+      })),
+      ...Array.from({ length: 8 }, (_, i) => ({
+        id: `m${i}`,
+        viewportBucket: 'mobile' as const,
+        inviteSource: 'whatsapp' as const,
+        status: 'completed',
+        participantProfile: { role: 'Lama' },
+        susScore: 54,
+      })),
+    ];
+    const attempts = [
+      ...Array.from({ length: 8 }, (_, i) => ({
+        sessionId: `d${i}`,
+        missionId: 'm1',
+        status: 'success',
+        durationSec: 15,
+        usedHint: false,
+        wrongClickCount: 0,
+        offPathCount: 0,
+        rageClickCount: 0,
+        deadClickCount: 0,
+      })),
+      ...Array.from({ length: 8 }, (_, i) => ({
+        sessionId: `m${i}`,
+        missionId: 'm1',
+        status: i < 2 ? 'success' : 'give_up',
+        durationSec: 40,
+        usedHint: false,
+        wrongClickCount: 2,
+        offPathCount: 0,
+        rageClickCount: 0,
+        deadClickCount: 0,
+      })),
+    ];
+
+    const groups = computeSegmentCrossTabs({
+      sessions,
+      attempts,
+      profileFields: [
+        { id: 'role', label: 'Pengalaman', fieldType: 'select', options: ['Baru', 'Lama'], required: false },
+      ],
+      missions: [{ missionId: 'm1', orderIndex: 1, title: 'Checkout' }],
+    });
+
+    const vpGroup = groups.find((g) => g.kind === 'viewport');
+    assert.ok(vpGroup, 'Expected viewport cross-tab');
+    assert.ok(vpGroup.significance?.significant, 'Expected desktop vs mobile difference to be significant');
+    assert.equal(vpGroup.rows[0].taskBreakdown?.length, 1);
+
+    const srcGroup = groups.find((g) => g.kind === 'invite_source');
+    assert.ok(srcGroup, 'Expected invite_source cross-tab');
+    assert.ok(srcGroup.rows.some((r) => r.filterParam.inviteSource === 'whatsapp'));
+  });
+
+  it('builds step-to-step transition edges in buildMissionPathAnalysis', () => {
+    const analysis = buildMissionPathAnalysis({
+      missionId: 'm1',
+      orderIndex: 1,
+      title: 'Beli Produk',
+      attempts: [
+        { sessionId: 's1', participantCode: 'R1', status: 'success', durationSec: 20, usedHint: false, offPathCount: 0 },
+        { sessionId: 's2', participantCode: 'R2', status: 'success', durationSec: 25, usedHint: false, offPathCount: 0 },
+      ],
+      clicks: [
+        { sessionId: 's1', stepKey: '/', timestampMs: 1000, isWrongClick: false, isRageClick: false, isDeadClick: false },
+        { sessionId: 's1', stepKey: '/checkout', timestampMs: 2000, isWrongClick: false, isRageClick: false, isDeadClick: false },
+        { sessionId: 's2', stepKey: '/', timestampMs: 1000, isWrongClick: true, isRageClick: false, isDeadClick: false },
+        { sessionId: 's2', stepKey: '/checkout', timestampMs: 2000, isWrongClick: false, isRageClick: false, isDeadClick: false },
+      ],
+      resolveStep: (key) => ({ label: key }),
+    });
+
+    assert.ok(analysis.transitions && analysis.transitions.length === 1);
+    assert.equal(analysis.transitions[0].fromKey, '/');
+    assert.equal(analysis.transitions[0].toKey, '/checkout');
+    assert.equal(analysis.transitions[0].count, 2);
+    assert.equal(analysis.transitions[0].pct, 100);
+  });
+
+  it('includes dead_click markers in buildFrictionHighlightWindows and participant_pin quotes in buildOpenTextInsights', () => {
+    const base = 10_000;
+    const windows = buildFrictionHighlightWindows(
+      [{ type: 'dead_click', label: 'Klik Mati', timestampMs: base + 15_000 }],
+      base,
+      30_000,
+    );
+    assert.equal(windows.length, 1);
+    assert.equal(windows[0].primaryType, 'dead_click');
+
+    const insights = buildOpenTextInsights([
+      {
+        id: 'pin-1',
+        source: 'participant_pin',
+        sourceLabel: 'Pin Responden',
+        sessionId: 's1',
+        participantCode: 'R1',
+        timestampMs: 25_000,
+        text: 'Tombol konfirmasi tidak merespons saat diklik.',
+      },
+    ]);
+    assert.equal(insights.totalQuotes, 1);
+    assert.equal(insights.quotes[0].source, 'participant_pin');
+    assert.equal(insights.quotes[0].timestampMs, 25_000);
   });
 });

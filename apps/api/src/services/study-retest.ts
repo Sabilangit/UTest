@@ -1,6 +1,12 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { and, asc, eq, lte, ne } from 'drizzle-orm';
-import { normalizeGuardrailConfig, summarizeRound } from '@utest/shared';
+import {
+  computeTwoProportionSignificance,
+  hasAttemptError,
+  normalizeGuardrailConfig,
+  summarizeRound,
+  type MissionResultStatus,
+} from '@utest/shared';
 import { db } from '../db/index.js';
 import { missions, missionResults, sessions, studies, surveyQuestions, studyRetests } from '../db/schema.js';
 import { clonePrototypeForStudy } from './prototype-sync.js';
@@ -172,15 +178,52 @@ export async function getRetestReport(study: typeof studies.$inferSelect) {
   await resolveExpiredDropOffs(study.id);
   async function round(studyId: string, missionId: string, cutoff?: Date) {
     const rows = await db.select({
-      status: missionResults.status, usedHint: missionResults.usedHint, durationMs: missionResults.durationMs,
+      status: missionResults.status,
+      usedHint: missionResults.usedHint,
+      durationMs: missionResults.durationMs,
+      wrongClickCount: missionResults.wrongClickCount,
+      offPathCount: missionResults.offPathCount,
+      rageClickCount: missionResults.rageClickCount,
+      deadClickCount: missionResults.deadClickCount,
+      seqScore: missionResults.seqScore,
+      susScore: sessions.susScore,
       device: sessions.viewportBucket,
     }).from(missionResults).innerJoin(sessions, eq(sessions.id, missionResults.sessionId))
       .where(and(
-        eq(missionResults.missionId, missionId), eq(sessions.studyId, studyId), eq(sessions.isPreview, false),
-        ne(missionResults.status, 'in_progress'), cutoff ? lte(missionResults.endedAt, cutoff) : undefined,
+        eq(missionResults.missionId, missionId),
+        eq(sessions.studyId, studyId),
+        eq(sessions.isPreview, false),
+        eq(sessions.excludedFromStats, false),
+        ne(missionResults.status, 'in_progress'),
+        cutoff ? lte(missionResults.endedAt, cutoff) : undefined,
       ));
+    const errorCount = rows.filter(row =>
+      hasAttemptError({
+        status: row.status as MissionResultStatus,
+        wrongClickCount: row.wrongClickCount,
+        offPathCount: row.offPathCount,
+        rageClickCount: row.rageClickCount,
+        deadClickCount: row.deadClickCount,
+      }),
+    ).length;
+    const seqValues = rows
+      .map(r => r.seqScore)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    const susValues = rows
+      .map(r => r.susScore)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
     return {
       ...summarizeRound(rows),
+      errorCount,
+      errorRatePct: rows.length > 0 ? Math.round((errorCount / rows.length) * 1000) / 10 : null,
+      avgSeqScore:
+        seqValues.length > 0
+          ? Math.round((seqValues.reduce((a, b) => a + b, 0) / seqValues.length) * 10) / 10
+          : null,
+      avgSusScore:
+        susValues.length > 0
+          ? Math.round((susValues.reduce((a, b) => a + b, 0) / susValues.length) * 10) / 10
+          : null,
       devices: Object.fromEntries(['desktop', 'tablet', 'mobile'].map(device =>
         [device, rows.filter(row => row.device === device).length],
       )),
@@ -194,8 +237,11 @@ export async function getRetestReport(study: typeof studies.$inferSelect) {
   const comparable = !sourceChanged && !conditionsChanged;
   const difference = comparable && before.ended && after.ended
     ? 100 * (after.unassisted / after.ended - before.unassisted / before.ended) : null;
+  const significance = comparable && before.ended >= 2 && after.ended >= 2
+    ? computeTwoProportionSignificance(before.unassisted, before.ended, after.unassisted, after.ended)
+    : null;
   return {
-    available: true, comparable, sourceChanged, difference, before, after,
+    available: true, comparable, sourceChanged, difference, significance, before, after,
     sourceStudyId: sourceStudy.id, sourceMissionId: sourceMission.id, targetMissionId: targetMission.id,
     sourceTitle: sourceMission.title, targetTitle: targetMission.title,
     cutoff: link.beforeCutoff,

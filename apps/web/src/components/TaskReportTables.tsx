@@ -4,8 +4,10 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  ArrowUpRight,
   Copy,
   Download,
+  Info,
   LogOut,
   MousePointerClick,
   Play,
@@ -54,6 +56,14 @@ export interface TaskTableData {
   }[];
   summary: {
     avgDurationSec: number;
+    medianDurationSec?: number;
+    geometricMeanDurationSec?: number | null;
+    sdDurationSec?: number | null;
+    avgSeqScore?: number | null;
+    seqCount?: number;
+    seqDistribution?: { score: number; count: number }[];
+    successCiLowPct?: number | null;
+    successCiHighPct?: number | null;
     avgClicks: number;
     wrongClickTotal: number;
     offPathTotal: number;
@@ -100,6 +110,9 @@ export function TaskReportTables({
   initialTaskIdx = 0,
   targetType = 'web',
   hideTaskSelector = false,
+  segQuery = '',
+  studyIssues = [],
+  onSelectRespondent,
   onQualitativeUpdated,
   onRequestDeleteSession,
   renderCheckpointReport,
@@ -110,6 +123,9 @@ export function TaskReportTables({
   initialTaskIdx?: number;
   targetType?: 'web' | 'prototype';
   hideTaskSelector?: boolean;
+  segQuery?: string;
+  studyIssues?: { id: string; title: string; severity: number }[];
+  onSelectRespondent?: (sessionId: string) => void;
   renderCheckpointReport?: (missionId: string, index: number) => ReactNode;
   onSelectTask?: (index: number) => void;
   onQualitativeUpdated: () => void;
@@ -121,7 +137,45 @@ export function TaskReportTables({
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [promotingId, setPromotingId] = useState<string | null>(null);
   const saveTimerRef = useRef<number | null>(null);
+
+  const extraQuery = segQuery.replace(/^\?/, '');
+  const csvHref = (type: 'quantitative' | 'qualitative', missionId: string) =>
+    `/api/studies/${studyId}/export.csv?type=${type}&missionId=${missionId}${extraQuery ? `&${extraQuery}` : ''}`;
+
+  const existingIssueTitles = new Set(studyIssues.map((i) => i.title.trim().toLowerCase()));
+
+  const promoteInlineIssue = async (
+    resultId: string,
+    missionId: string,
+    title: string,
+    participantCode: string,
+    researcherNote: string,
+  ) => {
+    const clean = title.trim();
+    if (!clean) return;
+    setPromotingId(resultId);
+    try {
+      await apiFetch(`/api/studies/${studyId}/issues`, {
+        method: 'POST',
+        body: JSON.stringify({
+          title: clean,
+          description: researcherNote ? `${participantCode}: ${researcherNote}` : '',
+          missionId,
+          severity: 2,
+          status: 'open',
+          tag: '',
+        }),
+      });
+      toast('Dipromosikan ke Sintesis Isu UX');
+      onQualitativeUpdated();
+    } catch {
+      toast('Gagal mempromosikan isu', 'error');
+    } finally {
+      setPromotingId(null);
+    }
+  };
 
   useEffect(() => {
     setSelectedIdx(initialTaskIdx);
@@ -277,15 +331,25 @@ export function TaskReportTables({
 
           <div className="flex items-start gap-2 shrink-0">
             <MazeStatTile
-              value={`${task.summary.avgDurationSec.toFixed(1)}s`}
-              label="Avg. duration"
+              value={`${(task.summary.medianDurationSec ?? task.summary.avgDurationSec).toFixed(1)}s`}
+              label={task.summary.medianDurationSec !== undefined ? 'Median dur.' : 'Avg. duration'}
             />
-            <MazeStatTile
-              value={totalAttempts}
-              label="Responses"
-            />
+            {task.summary.avgSeqScore !== null && task.summary.avgSeqScore !== undefined && (
+              <MazeStatTile
+                value={`${task.summary.avgSeqScore.toFixed(1)}/7`}
+                label="Avg. SEQ"
+                tone={
+                  task.summary.avgSeqScore >= 5.5
+                    ? 'emerald'
+                    : task.summary.avgSeqScore >= 4
+                      ? 'amber'
+                      : 'rose'
+                }
+              />
+            )}
+            <MazeStatTile value={totalAttempts} label="Responses" />
             <a
-              href={`/api/studies/${studyId}/export.csv?type=quantitative&missionId=${task.missionId}`}
+              href={csvHref('quantitative', task.missionId)}
               title="Unduh CSV kuantitatif task ini"
               aria-label="Unduh CSV kuantitatif task ini"
               className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-mz-border bg-mz-surface text-mz-muted hover:text-mz-ink hover:bg-mz-tile transition-colors"
@@ -295,6 +359,15 @@ export function TaskReportTables({
           </div>
         </div>
 
+        {totalAttempts > 0 && totalAttempts < 5 && (
+          <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/10 text-[11px] text-amber-900 dark:text-amber-200">
+            <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              Sampel kecil (n = {totalAttempts}). Interval kepercayaan 95% masih lebar; prioritaskan bukti kualitatif &amp; replay.
+            </span>
+          </div>
+        )}
+
         {/* Maze 3-Column Hero Metrics (18.png) */}
         <MazeHeroMetricStrip
           items={[
@@ -303,7 +376,13 @@ export function TaskReportTables({
               icon: Trophy,
               value: `${task.summary.successRatePct.toFixed(1)}%`,
               label: 'Success rate',
-              sublabel: `${task.issueSummary.unassistedSuccessCount} murni · ${assistedCount} dengan hint`,
+              sublabel:
+                task.summary.successCiLowPct !== null &&
+                task.summary.successCiLowPct !== undefined &&
+                task.summary.successCiHighPct !== null &&
+                task.summary.successCiHighPct !== undefined
+                  ? `${task.issueSummary.unassistedSuccessCount} murni · ${assistedCount} hint · 95% CI ${task.summary.successCiLowPct}%–${task.summary.successCiHighPct}%`
+                  : `${task.issueSummary.unassistedSuccessCount} murni · ${assistedCount} dengan hint`,
               tone:
                 totalAttempts === 0
                   ? 'default'
@@ -336,6 +415,80 @@ export function TaskReportTables({
             },
           ]}
         />
+
+        {/* Advanced Duration Stats + SEQ 1-7 Distribution */}
+        {totalAttempts > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-1 text-xs">
+            <div className="md:col-span-6 rounded-lg border border-mz-border bg-mz-tile/45 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 tabular-nums">
+              <div>
+                <div className="text-[10.5px] text-mz-muted">Distribusi Durasi Task</div>
+                <div className="text-mz-ink font-semibold mt-0.5">
+                  Median {(task.summary.medianDurationSec ?? task.summary.avgDurationSec).toFixed(1)} dtk
+                  <span className="font-normal text-mz-muted">
+                    {' '}
+                    · Mean {task.summary.avgDurationSec.toFixed(1)} dtk
+                  </span>
+                </div>
+              </div>
+              <div className="text-[11px] text-mz-muted text-right">
+                {task.summary.geometricMeanDurationSec !== null &&
+                task.summary.geometricMeanDurationSec !== undefined ? (
+                  <div>Geo. Mean: {task.summary.geometricMeanDurationSec.toFixed(1)} dtk</div>
+                ) : null}
+                {task.summary.sdDurationSec !== null &&
+                task.summary.sdDurationSec !== undefined ? (
+                  <div>SD: ±{task.summary.sdDurationSec.toFixed(1)} dtk</div>
+                ) : null}
+              </div>
+            </div>
+
+            {task.summary.seqDistribution && (task.summary.seqCount ?? 0) > 0 && (
+              <div className="md:col-span-6 rounded-lg border border-mz-border bg-mz-tile/45 px-3.5 py-2.5 space-y-1.5">
+                <div className="flex items-center justify-between text-[10.5px] text-mz-muted tabular-nums">
+                  <span>Distribusi SEQ (1 = Sulit · 7 = Mudah)</span>
+                  <span className="font-semibold text-mz-ink">
+                    Rata-rata {task.summary.avgSeqScore?.toFixed(1) ?? '—'} (n={task.summary.seqCount})
+                  </span>
+                </div>
+                <div className="grid grid-cols-7 gap-1 items-end h-8">
+                  {(() => {
+                    const maxSeqCnt = Math.max(
+                      1,
+                      ...task.summary.seqDistribution!.map((d) => d.count),
+                    );
+                    return task.summary.seqDistribution!.map((d) => {
+                      const hPct =
+                        d.count > 0 ? Math.max(18, Math.round((d.count / maxSeqCnt) * 100)) : 8;
+                      const barCls =
+                        d.count === 0
+                          ? 'bg-mz-border/60'
+                          : d.score >= 6
+                            ? 'bg-emerald-600 dark:bg-emerald-400'
+                            : d.score >= 4
+                              ? 'bg-amber-400'
+                              : 'bg-rose-500';
+                      return (
+                        <div
+                          key={d.score}
+                          className="flex flex-col items-center gap-0.5 h-full justify-end"
+                          title={`Skor ${d.score}: ${d.count} responden`}
+                        >
+                          <div className="w-full flex-1 flex items-end">
+                            <div
+                              className={`w-full rounded-t-xs ${barCls}`}
+                              style={{ height: `${hPct}%` }}
+                            />
+                          </div>
+                          <span className="text-[9px] text-mz-muted tabular-nums">{d.score}</span>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {renderCheckpointReport?.(task.missionId, tasks.indexOf(task))}
@@ -432,7 +585,7 @@ export function TaskReportTables({
               Salin Tabel
             </Button>
             <a
-              href={`/api/studies/${studyId}/export.csv?type=quantitative&missionId=${task.missionId}`}
+              href={csvHref('quantitative', task.missionId)}
               className={buttonClasses({ variant: 'secondary', size: 'xs' })}
             >
               <Download className="w-3 h-3" aria-hidden="true" />
@@ -524,7 +677,17 @@ export function TaskReportTables({
                   return (
                     <tr key={q.resultId} className="group hover:bg-ios-fill-secondary transition-colors">
                       <td className="sticky left-0 z-10 bg-ios-surface group-hover:bg-ios-fill-secondary border-r border-ios-sep px-3 py-2.5 font-semibold text-ios-ink transition-colors">
-                        {q.participantCode}
+                        {onSelectRespondent ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectRespondent(q.sessionId)}
+                            className="hover:text-mz-accent hover:underline cursor-pointer"
+                          >
+                            {q.participantCode}
+                          </button>
+                        ) : (
+                          q.participantCode
+                        )}
                       </td>
                       <td className="px-3 py-2.5 relative min-w-[110px] text-right">
                         <div
@@ -649,7 +812,7 @@ export function TaskReportTables({
               Hanya Bermasalah
             </label>
             <a
-              href={`/api/studies/${studyId}/export.csv?type=qualitative&missionId=${task.missionId}`}
+              href={csvHref('qualitative', task.missionId)}
               className={buttonClasses({ variant: 'secondary', size: 'xs' })}
             >
               <Download className="w-3 h-3" aria-hidden="true" />
@@ -701,7 +864,17 @@ export function TaskReportTables({
                 qualRows.map((q) => (
                   <tr key={q.resultId} className="group align-top hover:bg-ios-fill-secondary">
                     <td className="sticky left-0 z-10 bg-ios-surface group-hover:bg-ios-fill-secondary border-r border-ios-sep px-3 py-2.5 font-semibold text-ios-ink tabular-nums transition-colors">
-                      {q.participantCode}
+                      {onSelectRespondent ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectRespondent(q.sessionId)}
+                          className="hover:text-mz-accent hover:underline cursor-pointer"
+                        >
+                          {q.participantCode}
+                        </button>
+                      ) : (
+                        q.participantCode
+                      )}
                     </td>
                     <td className="px-3 py-2.5">
                       <MissionStatusBadge status={q.status} />
@@ -739,23 +912,47 @@ export function TaskReportTables({
                           ))}
                         </div>
                       )}
-                      <input
-                        type="text"
-                        defaultValue={q.usabilityIssue}
-                        aria-label={`Label isu untuk ${q.participantCode}`}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.currentTarget.blur();
-                          }
-                        }}
-                        onBlur={(e) => {
-                          if (e.target.value !== q.usabilityIssue) {
-                            void saveQualitative(q.resultId, { usabilityIssue: e.target.value });
-                          }
-                        }}
-                        placeholder="Label isu..."
-                        className="w-full px-2.5 py-1.5 text-xs border border-ios-sep rounded-lg bg-ios-surface text-ios-ink placeholder:text-ios-secondary/75 focus:outline-none focus:border-ios-ink"
-                      />
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          list={`utest-study-issues-list-${task.missionId}`}
+                          defaultValue={q.usabilityIssue}
+                          aria-label={`Label isu untuk ${q.participantCode}`}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          onBlur={(e) => {
+                            if (e.target.value !== q.usabilityIssue) {
+                              void saveQualitative(q.resultId, { usabilityIssue: e.target.value });
+                            }
+                          }}
+                          placeholder="Label isu..."
+                          className="flex-1 min-w-0 px-2.5 py-1.5 text-xs border border-ios-sep rounded-lg bg-ios-surface text-ios-ink placeholder:text-ios-secondary/75 focus:outline-none focus:border-ios-ink"
+                        />
+                        {q.usabilityIssue.trim() !== '' &&
+                          !existingIssueTitles.has(q.usabilityIssue.trim().toLowerCase()) && (
+                            <button
+                              type="button"
+                              disabled={promotingId === q.resultId}
+                              title="Promosikan ke papan Sintesis Isu UX"
+                              onClick={() =>
+                                void promoteInlineIssue(
+                                  q.resultId,
+                                  task.missionId,
+                                  q.usabilityIssue,
+                                  q.participantCode,
+                                  q.researcherNote,
+                                )
+                              }
+                              className="shrink-0 inline-flex items-center gap-0.5 px-2 py-1.5 rounded-lg border border-mz-border bg-mz-tile text-[10.5px] font-medium text-mz-ink hover:bg-mz-surface cursor-pointer"
+                            >
+                              <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
+                              Isu
+                            </button>
+                          )}
+                      </div>
                     </td>
                     <td className="px-3 py-2.5">
                       <textarea
@@ -808,6 +1005,11 @@ export function TaskReportTables({
             </tbody>
           </table>
         </div>
+        <datalist id={`utest-study-issues-list-${task.missionId}`}>
+          {studyIssues.map((iss) => (
+            <option key={iss.id} value={iss.title} />
+          ))}
+        </datalist>
       </div>
     </div>
   );

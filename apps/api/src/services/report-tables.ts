@@ -1,10 +1,14 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
+import type { Context } from 'hono';
 import {
   INVITE_SOURCES,
+  PARTICIPANT_PIN_TAG_PREFIX,
   buildAutoIssueFlags,
   buildOpenTextInsights,
   buildStudyDropoffFunnel,
   calculateSusBreakdown,
+  computeAdjustedWaldCI,
+  computeDescriptiveStats,
   computeSegmentCrossTabs,
   computeUsabilityMetrics,
   formatMissionObjective,
@@ -13,10 +17,13 @@ import {
   hasAttemptError,
   normalizeGuardrailConfig,
   type HintSource,
+  type InviteSource,
   type MissionResultStatus,
   type NarrativeTaskStat,
   type OpenTextQuoteInput,
   type ProfileFieldDef,
+  type ResponseTimelinePoint,
+  type SessionStatus,
   type TaskScenarioRow,
   type UsabilityMetricTaskInput,
   type ViewportBucket,
@@ -25,6 +32,7 @@ import { db, ensureResearchUpgradeSchema } from '../db/index.js';
 import {
   missionResults,
   missions,
+  replayNotes,
   sessions,
   studies,
   studyRetests,
@@ -44,15 +52,121 @@ export interface AnalyticsSegmentationFilters {
   viewport?: ViewportBucket;
   profileFieldId?: string;
   profileValue?: string;
+  profileFilters?: Record<string, string>;
+  inviteSource?: InviteSource | 'unknown';
+  sessionStatus?: SessionStatus;
+  dateFrom?: string;
+  dateTo?: string;
+}
+
+export function parseSegmentationFilters(c: Context): AnalyticsSegmentationFilters {
+  const rawViewport = c.req.query('viewport');
+  const viewport: ViewportBucket | undefined =
+    rawViewport === 'desktop' || rawViewport === 'tablet' || rawViewport === 'mobile'
+      ? rawViewport
+      : undefined;
+
+  const profileFieldId = c.req.query('profileField')?.trim() || undefined;
+  const profileValue = c.req.query('profileValue')?.trim() || undefined;
+
+  const profileFilters: Record<string, string> = {};
+  if (profileFieldId && profileValue) {
+    profileFilters[profileFieldId] = profileValue;
+  }
+  const rawProfileFilters = c.req.query('profileFilters');
+  if (rawProfileFilters) {
+    try {
+      const parsed = JSON.parse(rawProfileFilters) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          const cleanK = k.trim();
+          const cleanV = typeof v === 'string' ? v.trim() : '';
+          if (cleanK && cleanV) profileFilters[cleanK] = cleanV;
+        }
+      }
+    } catch {
+      // ignore malformed filter JSON
+    }
+  }
+
+  const rawInvite = c.req.query('inviteSource')?.trim();
+  const inviteSource: InviteSource | 'unknown' | undefined =
+    rawInvite === 'direct' ||
+    rawInvite === 'whatsapp' ||
+    rawInvite === 'qr' ||
+    rawInvite === 'unknown'
+      ? rawInvite
+      : undefined;
+
+  const rawStatus = c.req.query('sessionStatus')?.trim();
+  const sessionStatus: SessionStatus | undefined =
+    rawStatus === 'completed' || rawStatus === 'abandoned' || rawStatus === 'in_progress'
+      ? rawStatus
+      : undefined;
+
+  const rawDateFrom = c.req.query('dateFrom')?.trim();
+  const dateFrom = rawDateFrom && /^\d{4}-\d{2}-\d{2}$/.test(rawDateFrom) ? rawDateFrom : undefined;
+
+  const rawDateTo = c.req.query('dateTo')?.trim();
+  const dateTo = rawDateTo && /^\d{4}-\d{2}-\d{2}$/.test(rawDateTo) ? rawDateTo : undefined;
+
+  return {
+    viewport,
+    profileFieldId,
+    profileValue,
+    profileFilters: Object.keys(profileFilters).length > 0 ? profileFilters : undefined,
+    inviteSource,
+    sessionStatus,
+    dateFrom,
+    dateTo,
+  };
+}
+
+export function hasActiveSegmentationFilters(filters?: AnalyticsSegmentationFilters): boolean {
+  if (!filters) return false;
+  return Boolean(
+    filters.viewport ||
+      (filters.profileFieldId && filters.profileValue) ||
+      (filters.profileFilters && Object.keys(filters.profileFilters).length > 0) ||
+      filters.inviteSource ||
+      filters.sessionStatus ||
+      filters.dateFrom ||
+      filters.dateTo,
+  );
 }
 
 export function matchesAnalyticsSegment(
-  session: Pick<typeof sessions.$inferSelect, 'viewportBucket' | 'participantProfile'>,
+  session: Pick<typeof sessions.$inferSelect, 'viewportBucket' | 'participantProfile'> & {
+    inviteSource?: InviteSource | null;
+    status?: string;
+    startedAt?: Date | string;
+  },
   filters?: AnalyticsSegmentationFilters,
 ): boolean {
-  if (filters?.viewport && session.viewportBucket !== filters.viewport) return false;
-  if (!filters?.profileFieldId || !filters?.profileValue) return true;
-  return (session.participantProfile[filters.profileFieldId] ?? '').trim() === filters.profileValue;
+  if (!filters) return true;
+  if (filters.viewport && session.viewportBucket !== filters.viewport) return false;
+  if (filters.inviteSource && (session.inviteSource ?? 'unknown') !== filters.inviteSource) {
+    return false;
+  }
+  if (filters.sessionStatus && session.status && session.status !== filters.sessionStatus) {
+    return false;
+  }
+  if ((filters.dateFrom || filters.dateTo) && session.startedAt) {
+    const d = session.startedAt instanceof Date ? session.startedAt : new Date(session.startedAt);
+    if (!Number.isNaN(d.getTime())) {
+      const isoDay = d.toISOString().slice(0, 10);
+      if (filters.dateFrom && isoDay < filters.dateFrom) return false;
+      if (filters.dateTo && isoDay > filters.dateTo) return false;
+    }
+  }
+  if (filters.profileFilters && Object.keys(filters.profileFilters).length > 0) {
+    for (const [fid, expected] of Object.entries(filters.profileFilters)) {
+      if ((session.participantProfile?.[fid] ?? '').trim() !== expected) return false;
+    }
+    return true;
+  }
+  if (!filters.profileFieldId || !filters.profileValue) return true;
+  return (session.participantProfile?.[filters.profileFieldId] ?? '').trim() === filters.profileValue;
 }
 
 export async function getStudyAnalyticsAndTables(
@@ -60,7 +174,13 @@ export async function getStudyAnalyticsAndTables(
   filters?: AnalyticsSegmentationFilters,
   preloadedStudy?: typeof studies.$inferSelect,
 ) {
-  const cacheKey = `${studyId}|${filters?.viewport ?? ''}|${filters?.profileFieldId ?? ''}|${filters?.profileValue ?? ''}`;
+  const pfKey = filters?.profileFilters
+    ? Object.entries(filters.profileFilters)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => `${k}=${v}`)
+        .join('&')
+    : `${filters?.profileFieldId ?? ''}=${filters?.profileValue ?? ''}`;
+  const cacheKey = `${studyId}|${filters?.viewport ?? ''}|${pfKey}|${filters?.inviteSource ?? ''}|${filters?.sessionStatus ?? ''}|${filters?.dateFrom ?? ''}|${filters?.dateTo ?? ''}`;
   return coalesceAnalyticsCompute(cacheKey, studyId, () =>
     computeStudyAnalyticsAndTables(studyId, filters, preloadedStudy),
   );
@@ -103,6 +223,8 @@ async function computeStudyAnalyticsAndTables(
 
   const profileFields = (study.profileFields ?? []) as ProfileFieldDef[];
   const viewports = { desktop: 0, tablet: 0, mobile: 0 };
+  const inviteSourceCounts = { direct: 0, whatsapp: 0, qr: 0, unknown: 0 };
+  const statusCounts = { completed: 0, abandoned: 0, in_progress: 0 };
   const profileValuesMap: Record<string, Set<string>> = {};
   for (const pf of profileFields) {
     profileValuesMap[pf.id] = new Set<string>();
@@ -112,6 +234,10 @@ async function computeStudyAnalyticsAndTables(
     if (s.viewportBucket === 'desktop') viewports.desktop += 1;
     else if (s.viewportBucket === 'tablet') viewports.tablet += 1;
     else if (s.viewportBucket === 'mobile') viewports.mobile += 1;
+
+    const inv = (s.inviteSource ?? 'unknown') as keyof typeof inviteSourceCounts;
+    if (inv in inviteSourceCounts) inviteSourceCounts[inv] += 1;
+    if (s.status in statusCounts) statusCounts[s.status as keyof typeof statusCounts] += 1;
 
     for (const pf of profileFields) {
       const val = (s.participantProfile?.[pf.id] ?? '').trim();
@@ -130,24 +256,34 @@ async function computeStudyAnalyticsAndTables(
     totalUnfilteredSessions: allStudySessions.length,
     excludedCount,
     viewports,
+    inviteSources: inviteSourceCounts,
+    statuses: statusCounts,
     profileValues,
   };
 
-  const studySessions = allStudySessions.filter(session => matchesAnalyticsSegment(session, filters));
+  const studySessions = allStudySessions.filter((session) =>
+    matchesAnalyticsSegment(session, filters),
+  );
 
   const sessionIds = studySessions.map((s) => s.id);
-  const [allResults, allSurveyAnswers] = sessionIds.length > 0
-    ? await Promise.all([
-        db
-          .select()
-          .from(missionResults)
-          .where(inArray(missionResults.sessionId, sessionIds)),
-        db
-          .select()
-          .from(surveyAnswers)
-          .where(inArray(surveyAnswers.sessionId, sessionIds)),
-      ])
-    : [[], []];
+  const [allResults, allSurveyAnswers, allReplayNotes] =
+    sessionIds.length > 0
+      ? await Promise.all([
+          db
+            .select()
+            .from(missionResults)
+            .where(inArray(missionResults.sessionId, sessionIds)),
+          db
+            .select()
+            .from(surveyAnswers)
+            .where(inArray(surveyAnswers.sessionId, sessionIds)),
+          db
+            .select()
+            .from(replayNotes)
+            .where(and(eq(replayNotes.studyId, studyId), inArray(replayNotes.sessionId, sessionIds)))
+            .orderBy(asc(replayNotes.timestampMs)),
+        ])
+      : [[], [], []];
 
   const sessionMap = new Map(studySessions.map((s) => [s.id, s]));
 
@@ -372,6 +508,19 @@ async function computeStudyAnalyticsAndTables(
       deadClickTotal,
     });
 
+    const durationStats = computeDescriptiveStats(
+      quantitative.filter((q) => q.durationSec > 0).map((q) => q.durationSec),
+      2,
+    );
+    const successCI = computeAdjustedWaldCI(
+      unassistedSuccessCount + assistedSuccessCount,
+      quantitative.length,
+    );
+    const seqDistribution = [1, 2, 3, 4, 5, 6, 7].map((score) => ({
+      score,
+      count: seqScores.filter((v) => v === score).length,
+    }));
+
     return {
       missionId: mission.id,
       orderIndex: mission.orderIndex,
@@ -389,6 +538,14 @@ async function computeStudyAnalyticsAndTables(
       quantitative,
       summary: {
         avgDurationSec,
+        medianDurationSec: durationStats.n > 0 ? durationStats.median : 0,
+        geometricMeanDurationSec: durationStats.geometricMean,
+        sdDurationSec: durationStats.n >= 2 ? durationStats.sd : null,
+        avgSeqScore,
+        seqCount: seqScores.length,
+        seqDistribution,
+        successCiLowPct: quantitative.length > 0 ? successCI.lowPct : null,
+        successCiHighPct: quantitative.length > 0 ? successCI.highPct : null,
         avgClicks:
           quantitative.length > 0
             ? Math.round(
@@ -528,7 +685,7 @@ async function computeStudyAnalyticsAndTables(
     };
   });
 
-  const isUnfiltered = !filters?.viewport && (!filters?.profileFieldId || !filters?.profileValue);
+  const isUnfiltered = !hasActiveSegmentationFilters(filters);
   const allIncludedSessionIds = allStudySessions.map((s) => s.id);
   const crossTabResults = isUnfiltered
     ? allResults
@@ -543,6 +700,7 @@ async function computeStudyAnalyticsAndTables(
     sessions: allStudySessions.map((s) => ({
       id: s.id,
       viewportBucket: s.viewportBucket as ViewportBucket,
+      inviteSource: (s.inviteSource ?? 'unknown') as InviteSource | 'unknown',
       status: s.status,
       participantProfile: s.participantProfile ?? {},
       susScore: s.susScore,
@@ -559,12 +717,29 @@ async function computeStudyAnalyticsAndTables(
       deadClickCount: r.deadClickCount,
     })),
     profileFields,
+    missions: studyMissions.map((m) => ({
+      missionId: m.id,
+      orderIndex: m.orderIndex,
+      title: m.title,
+    })),
   });
+
+  const timelineMap = new Map<string, { started: number; completed: number }>();
+  for (const s of studySessions) {
+    const day = s.startedAt.toISOString().slice(0, 10);
+    const cur = timelineMap.get(day) ?? { started: 0, completed: 0 };
+    cur.started += 1;
+    if (s.status === 'completed') cur.completed += 1;
+    timelineMap.set(day, cur);
+  }
+  const responseTimeline: ResponseTimelinePoint[] = Array.from(timelineMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, val]) => ({ date, started: val.started, completed: val.completed }));
 
   const { issues: clusteredIssues } = await getStudyIssuesWithEvidence(studyId, {
     missions: studyMissions,
-    sessions: allStudySessions,
-    missionResults: isUnfiltered ? allResults : undefined,
+    sessions: isUnfiltered ? allStudySessions : studySessions,
+    missionResults: allResults,
   });
 
   const usabilityMetrics = computeUsabilityMetrics(metricTaskInputs);
@@ -647,6 +822,30 @@ async function computeStudyAnalyticsAndTables(
       }
     }
   }
+  const missionByIdMap = new Map(studyMissions.map((m) => [m.id, m]));
+  for (const rn of allReplayNotes) {
+    const cleanNote = rn.note.trim();
+    if (!cleanNote) continue;
+    const sess = sessionMap.get(rn.sessionId);
+    const m = rn.missionId ? missionByIdMap.get(rn.missionId) : undefined;
+    const isPin = rn.tag.startsWith(PARTICIPANT_PIN_TAG_PREFIX);
+    const pinChip = isPin
+      ? rn.tag.slice(PARTICIPANT_PIN_TAG_PREFIX.length).replace(/^:\s*/, '').trim()
+      : '';
+    openTextInputs.push({
+      id: `note_${rn.id}`,
+      source: isPin ? 'participant_pin' : 'replay_note',
+      sourceLabel: isPin
+        ? `Pin Responden${pinChip ? ` (${pinChip})` : ''}${m ? ` · Task ${m.orderIndex}` : ''}`
+        : `Catatan Replay${m ? ` · Task ${m.orderIndex}` : ''}`,
+      sessionId: rn.sessionId,
+      participantCode: `R${sess?.participantSeq ?? '?'}`,
+      missionId: rn.missionId ?? undefined,
+      taskOrderIndex: m?.orderIndex,
+      timestampMs: rn.timestampMs,
+      text: cleanNote,
+    });
+  }
   const textInsights = buildOpenTextInsights(openTextInputs);
 
   const retestRow = retestRows[0];
@@ -675,6 +874,7 @@ async function computeStudyAnalyticsAndTables(
     analytics: {
       totalSessions,
       inviteSources,
+      responseTimeline,
       segmentQuotas: study.segmentQuota ? summarizeSegmentCapacity(study.segmentQuota, allStudySessions) : null,
       completedCount,
       maxRespondents: study.maxRespondents,

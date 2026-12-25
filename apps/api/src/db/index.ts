@@ -238,6 +238,10 @@ export function ensureResearchUpgradeSchema(): Promise<void> {
               SELECT 1 FROM information_schema.columns
               WHERE table_schema = 'public' AND table_name = 'sessions' AND column_name = 'excluded_from_stats'
             )
+            AND EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'study_issues' AND column_name = 'recommendation'
+            )
           ) AS ready
         `);
         if (Boolean(rows[0]?.ready)) return;
@@ -260,12 +264,14 @@ export function ensureResearchUpgradeSchema(): Promise<void> {
             "mission_id" uuid REFERENCES "missions"("id") ON DELETE SET NULL,
             "title" varchar(200) NOT NULL,
             "description" text DEFAULT '' NOT NULL,
+            "recommendation" text DEFAULT '' NOT NULL,
             "severity" smallint DEFAULT 2 NOT NULL,
             "status" varchar(24) DEFAULT 'open' NOT NULL,
             "tag" varchar(64) DEFAULT '' NOT NULL,
             "created_at" timestamp with time zone DEFAULT now() NOT NULL,
             "updated_at" timestamp with time zone DEFAULT now() NOT NULL
           );
+          ALTER TABLE "study_issues" ADD COLUMN IF NOT EXISTS "recommendation" text DEFAULT '' NOT NULL;
           CREATE TABLE IF NOT EXISTS "replay_notes" (
             "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
             "study_id" uuid NOT NULL REFERENCES "studies"("id") ON DELETE CASCADE,

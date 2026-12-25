@@ -38,6 +38,18 @@ export interface PathSurfaceDropoff {
   totalVisits: number;
 }
 
+export interface PathTransitionEdge {
+  fromKey: string;
+  fromLabel: string;
+  toKey: string;
+  toLabel: string;
+  fromDepth: number;
+  toDepth: number;
+  count: number;
+  pct: number;
+  issueClicks: number;
+}
+
 export interface MissionPathAnalysis {
   missionId: string;
   orderIndex: number;
@@ -52,6 +64,7 @@ export interface MissionPathAnalysis {
   expectedShortestSteps: number | null;
   paths: GroupedPathEntry[];
   dropoffHotspots: PathSurfaceDropoff[];
+  transitions?: PathTransitionEdge[];
 }
 
 export interface PathAttemptInput {
@@ -130,6 +143,10 @@ export function buildMissionPathAnalysis(input: {
     string,
     { dropOffCount: number; issueClickCount: number; totalVisits: number }
   >();
+  const transitionMap = new Map<
+    string,
+    { fromKey: string; toKey: string; fromDepth: number; toDepth: number; count: number; issueClicks: number }
+  >();
 
   const touchSurface = (key: string) => {
     let entry = surfaceMap.get(key);
@@ -169,12 +186,29 @@ export function buildMissionPathAnalysis(input: {
 
     const visitedSet = new Set<string>();
     let hasLoop = false;
-    for (const step of compressed) {
+    for (let i = 0; i < compressed.length; i += 1) {
+      const step = compressed[i];
       if (visitedSet.has(step.key)) hasLoop = true;
       visitedSet.add(step.key);
       const surf = touchSurface(step.key);
       surf.totalVisits += 1;
       surf.issueClickCount += step.issueClicks;
+
+      if (i + 1 < compressed.length && i < 6) {
+        const nextStep = compressed[i + 1];
+        const edgeKey = `${i}:${step.key}=>${i + 1}:${nextStep.key}`;
+        const existing = transitionMap.get(edgeKey) ?? {
+          fromKey: step.key,
+          toKey: nextStep.key,
+          fromDepth: i,
+          toDepth: i + 1,
+          count: 0,
+          issueClicks: 0,
+        };
+        existing.count += 1;
+        existing.issueClicks += step.issueClicks;
+        transitionMap.set(edgeKey, existing);
+      }
     }
 
     let outcome: PathOutcome;
@@ -277,6 +311,26 @@ export function buildMissionPathAnalysis(input: {
     .sort((a, b) => b.dropOffCount - a.dropOffCount || b.issueClickCount - a.issueClickCount)
     .slice(0, 6);
 
+  const transitions: PathTransitionEdge[] = Array.from(transitionMap.values())
+    .sort((a, b) => a.fromDepth - b.fromDepth || b.count - a.count)
+    .map((e) => {
+      const fromRes =
+        e.fromKey === '__none__' ? { label: 'Tanpa interaksi klik' } : resolveStep(e.fromKey);
+      const toRes =
+        e.toKey === '__none__' ? { label: 'Tanpa interaksi klik' } : resolveStep(e.toKey);
+      return {
+        fromKey: e.fromKey,
+        fromLabel: fromRes.label,
+        toKey: e.toKey,
+        toLabel: toRes.label,
+        fromDepth: e.fromDepth,
+        toDepth: e.toDepth,
+        count: e.count,
+        pct: totalSessions > 0 ? round1((e.count / totalSessions) * 100) : 0,
+        issueClicks: e.issueClicks,
+      };
+    });
+
   return {
     missionId,
     orderIndex,
@@ -291,5 +345,6 @@ export function buildMissionPathAnalysis(input: {
     expectedShortestSteps,
     paths,
     dropoffHotspots,
+    transitions,
   };
 }

@@ -393,7 +393,7 @@ studyRoutes.post('/:studyId/issues/:issueId/retests', async c => {
   const { error, study } = await getOwnedStudy(c, studyId, c.get('user').sub);
   if (error || !study) return error;
   const parsed = createRetestSchema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success || !z.string().uuid().safeParse(issueId).success || study.targetType !== 'web') {
+  if (!parsed.success || !z.string().uuid().safeParse(issueId).success) {
     return apiError(c, 400, 'VALIDATION_ERROR', 'Studi atau tugas uji ulang tidak valid.');
   }
   const { requestId, missionId } = parsed.data;

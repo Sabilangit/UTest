@@ -1,10 +1,12 @@
 import { promisify } from 'node:util';
 import zlib from 'node:zlib';
-import { Hono, type Context } from 'hono';
+import { Hono } from 'hono';
 import { and, asc, desc, eq, gt, inArray, lt, or } from 'drizzle-orm';
 import {
   buildAutoIssueFlags,
   bulkDeleteSessionsSchema,
+  bulkExcludeSessionsSchema,
+  calculateSusBreakdown,
   computeNumericMedian,
   createReplayNoteSchema,
   createStudyIssueSchema,
@@ -12,6 +14,7 @@ import {
   evaluateSessionQuality,
   excludeSessionSchema,
   extractScreenId,
+  getSusInterpretation,
   normalizeUrl,
   screenPageUrl,
   updateQualitativeSchema,
@@ -21,6 +24,7 @@ import {
   type MissionResultStatus,
   type ViewportBucket,
 } from '@utest/shared';
+import { z } from 'zod';
 import { db, ensureResearchUpgradeSchema } from '../db/index.js';
 import {
   clickEvents,
@@ -34,6 +38,8 @@ import {
   sessions,
   studyIssues,
   studyRetests,
+  surveyAnswers,
+  surveyQuestions,
 } from '../db/schema.js';
 import { getCheckpointReport } from '../services/checkpoint-report.js';
 import { env } from '../config/env.js';
@@ -46,7 +52,9 @@ import {
 } from '../services/issue-synthesis.js';
 import {
   getStudyAnalyticsAndTables,
-  type AnalyticsSegmentationFilters,
+  hasActiveSegmentationFilters,
+  matchesAnalyticsSegment,
+  parseSegmentationFilters,
 } from '../services/report-tables.js';
 import { getStudyPathAnalysis } from '../services/path-analysis.js';
 import {
@@ -64,17 +72,6 @@ const gunzipAsync = promisify(zlib.gunzip);
 export const analyticsRoutes = new Hono<{ Variables: AuthVariables }>();
 
 analyticsRoutes.use('*', requireAuth);
-
-function parseSegmentationFilters(c: Context): AnalyticsSegmentationFilters {
-  const rawViewport = c.req.query('viewport');
-  const viewport: ViewportBucket | undefined =
-    rawViewport === 'desktop' || rawViewport === 'tablet' || rawViewport === 'mobile'
-      ? rawViewport
-      : undefined;
-  const profileFieldId = c.req.query('profileField')?.trim() || undefined;
-  const profileValue = c.req.query('profileValue')?.trim() || undefined;
-  return { viewport, profileFieldId, profileValue };
-}
 
 analyticsRoutes.get('/:studyId/missions/:missionId/checkpoints', async c => {
   const { studyId, missionId } = c.req.param();
@@ -263,6 +260,35 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
   const activeUrl = pageUrlQuery || pageUrls[0] || '/';
   const normalized = normalizeUrl(activeUrl);
 
+  // Support global segmentation filters (profile, inviteSource, sessionStatus, dateFrom/dateTo) on Heatmap
+  const segFilters = parseSegmentationFilters(c);
+  const nonViewportSegFilters = { ...segFilters, viewport: undefined };
+  let segSessionIds: string[] | null = null;
+  let segEmpty = false;
+  if (hasActiveSegmentationFilters(nonViewportSegFilters)) {
+    const candidateSessions = await db
+      .select({
+        id: sessions.id,
+        viewportBucket: sessions.viewportBucket,
+        participantProfile: sessions.participantProfile,
+        inviteSource: sessions.inviteSource,
+        status: sessions.status,
+        startedAt: sessions.startedAt,
+      })
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.studyId, studyId),
+          eq(sessions.isPreview, false),
+          eq(sessions.excludedFromStats, false),
+        ),
+      );
+    segSessionIds = candidateSessions
+      .filter((s) => matchesAnalyticsSegment(s, nonViewportSegFilters))
+      .map((s) => s.id);
+    if (segSessionIds.length === 0) segEmpty = true;
+  }
+
   const clickFilters = [
     eq(clickEvents.studyId, studyId),
     eq(clickEvents.pageUrl, activeUrl),
@@ -273,9 +299,12 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
   if (missionId) {
     clickFilters.push(eq(clickEvents.missionId, missionId));
   }
+  if (segSessionIds && segSessionIds.length > 0) {
+    clickFilters.push(inArray(clickEvents.sessionId, segSessionIds));
+  }
 
-  let outcomeEmpty = false;
-  if (outcome) {
+  let outcomeEmpty = segEmpty;
+  if (!outcomeEmpty && outcome) {
     if (missionId) {
       const outcomeSessions = await db
         .selectDistinct({ sessionId: missionResults.sessionId })
@@ -309,35 +338,36 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
     }
   }
 
-  const [filtered, snapshotRows, screenHotspots] = await Promise.all([
+  const [filteredRaw, snapshotRows, screenHotspots] = await Promise.all([
     outcomeEmpty
       ? Promise.resolve([])
       : db
           .select({
-        id: clickEvents.id,
-        studyId: clickEvents.studyId,
-        sessionId: clickEvents.sessionId,
-        missionId: clickEvents.missionId,
-        pageUrl: clickEvents.pageUrl,
-        viewportBucket: clickEvents.viewportBucket,
-        xPct: clickEvents.xPct,
-        yPct: clickEvents.yPct,
-        pageX: clickEvents.pageX,
-        pageY: clickEvents.pageY,
-        docW: clickEvents.docW,
-        docH: clickEvents.docH,
-        isWrongClick: clickEvents.isWrongClick,
-        isRageClick: clickEvents.isRageClick,
-        isDeadClick: clickEvents.isDeadClick,
-        cssSelector: clickEvents.cssSelector,
-        elementTag: clickEvents.elementTag,
-        elementText: clickEvents.elementText,
-        timestampMs: clickEvents.timestampMs,
-      })
-      .from(clickEvents)
-      .innerJoin(sessions, eq(sessions.id, clickEvents.sessionId))
-      .where(and(...clickFilters))
-      .orderBy(asc(clickEvents.timestampMs)),
+            id: clickEvents.id,
+            studyId: clickEvents.studyId,
+            sessionId: clickEvents.sessionId,
+            participantSeq: sessions.participantSeq,
+            missionId: clickEvents.missionId,
+            pageUrl: clickEvents.pageUrl,
+            viewportBucket: clickEvents.viewportBucket,
+            xPct: clickEvents.xPct,
+            yPct: clickEvents.yPct,
+            pageX: clickEvents.pageX,
+            pageY: clickEvents.pageY,
+            docW: clickEvents.docW,
+            docH: clickEvents.docH,
+            isWrongClick: clickEvents.isWrongClick,
+            isRageClick: clickEvents.isRageClick,
+            isDeadClick: clickEvents.isDeadClick,
+            cssSelector: clickEvents.cssSelector,
+            elementTag: clickEvents.elementTag,
+            elementText: clickEvents.elementText,
+            timestampMs: clickEvents.timestampMs,
+          })
+          .from(clickEvents)
+          .innerJoin(sessions, eq(sessions.id, clickEvents.sessionId))
+          .where(and(...clickFilters))
+          .orderBy(asc(clickEvents.timestampMs)),
     db
       .select({
         id: pageSnapshots.id,
@@ -376,6 +406,11 @@ analyticsRoutes.get('/:studyId/heatmap', async (c) => {
       : Promise.resolve([]),
   ]);
 
+  const filtered = filteredRaw.map(({ participantSeq, ...rest }) => ({
+    ...rest,
+    participantCode: `R${participantSeq ?? '?'}`,
+  }));
+
   const snapshot = snapshotRows[0];
 
   return c.json({
@@ -411,6 +446,10 @@ analyticsRoutes.post('/:studyId/snapshots', async (c) => {
 
   const buf = Buffer.from(await file.arrayBuffer());
   const normalizedUrl = normalizeUrl(pageUrl);
+  const parsedDocW = Number(form?.get('docW'));
+  const parsedDocH = Number(form?.get('docH'));
+  const docW = Number.isFinite(parsedDocW) && parsedDocW >= 100 && parsedDocW <= 20000 ? Math.round(parsedDocW) : 1280;
+  const docH = Number.isFinite(parsedDocH) && parsedDocH >= 100 && parsedDocH <= 20000 ? Math.round(parsedDocH) : 720;
 
   const [existing] = await db
     .select({ id: pageSnapshots.id })
@@ -430,6 +469,8 @@ analyticsRoutes.post('/:studyId/snapshots', async (c) => {
         payloadBytes: buf,
         mimeType: file.type || 'image/png',
         source: 'manual_upload',
+        docW,
+        docH,
         updatedAt: new Date(),
       })
       .where(eq(pageSnapshots.id, existing.id))
@@ -446,8 +487,8 @@ analyticsRoutes.post('/:studyId/snapshots', async (c) => {
       source: 'manual_upload',
       payloadBytes: buf,
       mimeType: file.type || 'image/png',
-      docW: 1280,
-      docH: 720,
+      docW,
+      docH,
     })
     .returning({ id: pageSnapshots.id });
 
@@ -498,11 +539,16 @@ analyticsRoutes.get('/:studyId/sessions', async (c) => {
   const { error } = await getOwnedStudy(c, studyId, user.sub);
   if (error) return error;
 
-  const rows = await db
+  const allRows = await db
     .select()
     .from(sessions)
     .where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, false)))
     .orderBy(asc(sessions.participantSeq));
+
+  const segFilters = parseSegmentationFilters(c);
+  const rows = hasActiveSegmentationFilters(segFilters)
+    ? allRows.filter((s) => matchesAnalyticsSegment(s, segFilters))
+    : allRows;
 
   const sessionIds = rows.map((s) => s.id);
   const allResults =
@@ -584,10 +630,18 @@ analyticsRoutes.get('/:studyId/sessions', async (c) => {
         studySessionCount: rows.length,
         duplicateOfCodes: duplicatesBySessionId.get(s.id),
       });
+      const totalDurationSec =
+        counts.durationsSec.length > 0
+          ? Math.round(counts.durationsSec.reduce((a, b) => a + b, 0) * 10) / 10
+          : s.completedAt
+            ? Math.max(0, Math.round((s.completedAt.getTime() - s.startedAt.getTime()) / 100) / 10)
+            : null;
       return {
         id: s.id,
         participantCode: `R${s.participantSeq ?? '?'}`,
         participantName: s.participantName || 'Anonim',
+        participantProfile: s.participantProfile ?? {},
+        inviteSource: s.inviteSource ?? 'unknown',
         status: s.status,
         viewportBucket: s.viewportBucket,
         susScore: s.susScore,
@@ -599,10 +653,171 @@ analyticsRoutes.get('/:studyId/sessions', async (c) => {
         excludedFromStats: s.excludedFromStats,
         qualityFlags: quality.flags,
         avgTaskDurationSec: quality.avgTaskDurationSec,
+        totalDurationSec,
         issueCount: counts.issueCount,
         failedTaskCount: counts.failedTaskCount,
       };
     }),
+  });
+});
+
+analyticsRoutes.post('/:studyId/sessions/bulk-exclude', async (c) => {
+  await ensureResearchUpgradeSchema();
+  const user = c.get('user');
+  const { studyId } = c.req.param();
+  const { error } = await getOwnedStudy(c, studyId, user.sub);
+  if (error) return error;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = bulkExcludeSessionsSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Payload pengecualian massal tidak valid.');
+  }
+
+  const updated = await db
+    .update(sessions)
+    .set({ excludedFromStats: parsed.data.excluded })
+    .where(
+      and(
+        eq(sessions.studyId, studyId),
+        eq(sessions.isPreview, false),
+        inArray(sessions.id, parsed.data.sessionIds),
+      ),
+    )
+    .returning({ id: sessions.id });
+
+  invalidateStudyAnalyticsCache(studyId);
+  return c.json({ ok: true, updatedCount: updated.length });
+});
+
+analyticsRoutes.get('/:studyId/sessions/:sessionId/summary', async (c) => {
+  await ensureResearchUpgradeSchema();
+  const user = c.get('user');
+  const { studyId, sessionId } = c.req.param();
+  const { error, study } = await getOwnedStudy(c, studyId, user.sub);
+  if (error || !study) return error;
+
+  const [sess] = await db
+    .select()
+    .from(sessions)
+    .where(and(eq(sessions.id, sessionId), eq(sessions.studyId, studyId)));
+  if (!sess) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+
+  const [studyMissions, results, studyQuestions, answers, firstChunk, issueList] = await Promise.all([
+    db
+      .select({ id: missions.id, orderIndex: missions.orderIndex, title: missions.title })
+      .from(missions)
+      .where(eq(missions.studyId, studyId))
+      .orderBy(asc(missions.orderIndex)),
+    db
+      .select()
+      .from(missionResults)
+      .where(eq(missionResults.sessionId, sessionId)),
+    db
+      .select()
+      .from(surveyQuestions)
+      .where(eq(surveyQuestions.studyId, studyId))
+      .orderBy(asc(surveyQuestions.orderIndex)),
+    db
+      .select()
+      .from(surveyAnswers)
+      .where(eq(surveyAnswers.sessionId, sessionId)),
+    db
+      .select({ firstTimestampMs: replayChunks.firstTimestampMs })
+      .from(replayChunks)
+      .where(eq(replayChunks.sessionId, sessionId))
+      .orderBy(asc(replayChunks.chunkIndex))
+      .limit(1),
+    db
+      .select({ id: studyIssues.id, title: studyIssues.title, severity: studyIssues.severity })
+      .from(studyIssues)
+      .where(eq(studyIssues.studyId, studyId)),
+  ]);
+
+  const participantCode = `R${sess.participantSeq ?? '?'}`;
+  const firstTs = firstChunk[0]?.firstTimestampMs ?? 0;
+  const notes = await getSessionReplayNotes(studyId, sessionId, participantCode, firstTs, {
+    missions: studyMissions,
+    issues: issueList,
+  });
+
+  const missionMap = new Map(studyMissions.map((m) => [m.id, m]));
+  const enrichedResults = results
+    .map((r) => {
+      const m = missionMap.get(r.missionId);
+      return {
+        id: r.id,
+        missionId: r.missionId,
+        orderIndex: m?.orderIndex ?? 0,
+        missionTitle: m?.title ?? '',
+        status: r.status,
+        durationSec: r.durationMs !== null ? Math.round((r.durationMs / 1000) * 100) / 100 : null,
+        clickCount: r.clickCount,
+        wrongClickCount: r.wrongClickCount,
+        offPathCount: r.offPathCount,
+        rageClickCount: r.rageClickCount,
+        deadClickCount: r.deadClickCount,
+        usedHint: r.usedHint,
+        hintSource: r.hintSource,
+        seqScore: r.seqScore,
+        feedbackText: r.feedbackText ?? '',
+        feedbackTags: r.feedbackTags ?? [],
+        usabilityIssue: r.usabilityIssue,
+        researcherNote: r.researcherNote,
+        autoFlags: buildAutoIssueFlags({
+          status: r.status as MissionResultStatus,
+          usedHint: r.usedHint,
+          hintSource: r.hintSource as HintSource,
+          wrongClickCount: r.wrongClickCount,
+          offPathCount: r.offPathCount,
+          rageClickCount: r.rageClickCount,
+          deadClickCount: r.deadClickCount,
+          seqScore: r.seqScore,
+        }),
+      };
+    })
+    .sort((a, b) => a.orderIndex - b.orderIndex);
+
+  const answerMap = new Map(answers.map((a) => [a.questionId, a.answerValue]));
+  const customSurveyAnswers = studyQuestions.map((q) => ({
+    questionId: q.id,
+    orderIndex: q.orderIndex,
+    questionType: q.questionType,
+    prompt: q.prompt,
+    answerValue: answerMap.get(q.id) ?? '',
+  }));
+
+  const susBreakdown =
+    Array.isArray(sess.susAnswers) && sess.susAnswers.length === 10
+      ? (() => {
+          const b = calculateSusBreakdown(sess.susAnswers);
+          const interp = getSusInterpretation(b.totalScore);
+          return { ...b, interpretation: interp };
+        })()
+      : null;
+
+  return c.json({
+    profileFields: study.profileFields ?? [],
+    session: {
+      id: sess.id,
+      participantCode,
+      participantName: sess.participantName || 'Anonim',
+      participantProfile: sess.participantProfile ?? {},
+      inviteSource: sess.inviteSource ?? 'unknown',
+      status: sess.status,
+      viewportBucket: sess.viewportBucket,
+      viewportW: sess.viewportW,
+      viewportH: sess.viewportH,
+      startedAt: sess.startedAt,
+      completedAt: sess.completedAt,
+      hasReplay: sess.replayBytesTotal > 0,
+      excludedFromStats: sess.excludedFromStats,
+      susScore: sess.susScore,
+    },
+    susBreakdown,
+    missionResults: enrichedResults,
+    customSurveyAnswers,
+    replayNotes: notes,
   });
 });
 
@@ -685,7 +900,7 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
       ? getCachedReplayEvents(sessionId, sess.replayBytesTotal)
       : undefined;
 
-  const [prevRows, nextRows, nextIssueRows, chunks, results, studyMissions, clicks, issueList] = await Promise.all([
+  const [prevRows, nextRows, nextIssueRows, chunks, results, studyMissions, clicks, issueList, studyQuestions, sessionSurveyAnswers] = await Promise.all([
     sess.participantSeq !== null
       ? db
           .select({ id: sessions.id, participantSeq: sessions.participantSeq })
@@ -726,10 +941,12 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
             and(
               eq(sessions.studyId, studyId),
               eq(sessions.isPreview, false),
+              eq(sessions.excludedFromStats, false),
               gt(sessions.participantSeq, sess.participantSeq),
               or(
                 gt(missionResults.wrongClickCount, 0),
                 gt(missionResults.rageClickCount, 0),
+                gt(missionResults.deadClickCount, 0),
                 gt(missionResults.offPathCount, 0),
                 eq(missionResults.usedHint, true),
                 inArray(missionResults.status, ['give_up', 'drop_off']),
@@ -767,13 +984,18 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
       .select({
         isWrongClick: clickEvents.isWrongClick,
         isRageClick: clickEvents.isRageClick,
+        isDeadClick: clickEvents.isDeadClick,
         timestampMs: clickEvents.timestampMs,
       })
       .from(clickEvents)
       .where(
         and(
           eq(clickEvents.sessionId, sessionId),
-          or(eq(clickEvents.isWrongClick, true), eq(clickEvents.isRageClick, true)),
+          or(
+            eq(clickEvents.isWrongClick, true),
+            eq(clickEvents.isRageClick, true),
+            eq(clickEvents.isDeadClick, true),
+          ),
         ),
       )
       .orderBy(asc(clickEvents.timestampMs)),
@@ -788,6 +1010,23 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
       .from(studyIssues)
       .where(eq(studyIssues.studyId, studyId))
       .orderBy(desc(studyIssues.severity), desc(studyIssues.createdAt)),
+    db
+      .select({
+        id: surveyQuestions.id,
+        orderIndex: surveyQuestions.orderIndex,
+        questionType: surveyQuestions.questionType,
+        prompt: surveyQuestions.prompt,
+      })
+      .from(surveyQuestions)
+      .where(eq(surveyQuestions.studyId, studyId))
+      .orderBy(asc(surveyQuestions.orderIndex)),
+    db
+      .select({
+        questionId: surveyAnswers.questionId,
+        answerValue: surveyAnswers.answerValue,
+      })
+      .from(surveyAnswers)
+      .where(eq(surveyAnswers.sessionId, sessionId)),
   ]);
 
   const prevRow = prevRows[0] ?? null;
@@ -849,6 +1088,7 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
       | 'wrong_click'
       | 'off_path'
       | 'rage_click'
+      | 'dead_click'
       | 'task_end'
       | 'note';
     label: string;
@@ -904,6 +1144,13 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
         timestampMs: cl.timestampMs,
       });
     }
+    if (cl.isDeadClick) {
+      markers.push({
+        type: 'dead_click',
+        label: 'Dead Click',
+        timestampMs: cl.timestampMs,
+      });
+    }
   }
 
   const firstEventTs =
@@ -945,17 +1192,31 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
     }))
     .sort((a, b) => a.orderIndex - b.orderIndex);
 
+  const answerMap = new Map(sessionSurveyAnswers.map((a) => [a.questionId, a.answerValue]));
+  const customAnswers = studyQuestions.map((q) => ({
+    questionId: q.id,
+    orderIndex: q.orderIndex,
+    questionType: q.questionType,
+    prompt: q.prompt,
+    answerValue: answerMap.get(q.id) ?? '',
+  }));
+
   return c.json({
     studyTitle: study.title,
+    profileFields: study.profileFields ?? [],
     adjacentSessions,
     session: {
       id: sess.id,
       participantCode,
       participantName: sess.participantName || 'Anonim',
+      participantProfile: sess.participantProfile ?? {},
+      inviteSource: sess.inviteSource ?? 'unknown',
       status: sess.status,
       viewportBucket: sess.viewportBucket,
       susScore: sess.susScore,
       startedAt: sess.startedAt,
+      completedAt: sess.completedAt,
+      excludedFromStats: sess.excludedFromStats,
       replayBytesTotal: sess.replayBytesTotal,
       maxReplayBytes: env.MAX_REPLAY_BYTES_PER_SESSION,
     },
@@ -963,6 +1224,7 @@ analyticsRoutes.get('/:studyId/sessions/:sessionId/replay', async (c) => {
     replayRanges,
     missionMarkers: markers,
     missionResults: enrichedResults,
+    customAnswers,
     replayNotes: notesList,
     studyIssues: issueList,
   });
@@ -1141,8 +1403,34 @@ analyticsRoutes.get('/:studyId/issues', async (c) => {
   const { error } = await getOwnedStudy(c, studyId, user.sub);
   if (error) return error;
 
+  const segFilters = parseSegmentationFilters(c);
+  let preloadedSessions: { id: string; participantSeq: number | null }[] | undefined;
+  if (hasActiveSegmentationFilters(segFilters)) {
+    const allSess = await db
+      .select({
+        id: sessions.id,
+        participantSeq: sessions.participantSeq,
+        viewportBucket: sessions.viewportBucket,
+        participantProfile: sessions.participantProfile,
+        inviteSource: sessions.inviteSource,
+        status: sessions.status,
+        startedAt: sessions.startedAt,
+      })
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.studyId, studyId),
+          eq(sessions.isPreview, false),
+          eq(sessions.excludedFromStats, false),
+        ),
+      );
+    preloadedSessions = allSess
+      .filter((s) => matchesAnalyticsSegment(s, segFilters))
+      .map((s) => ({ id: s.id, participantSeq: s.participantSeq }));
+  }
+
   const [data, retests] = await Promise.all([
-    getStudyIssuesWithEvidence(studyId),
+    getStudyIssuesWithEvidence(studyId, preloadedSessions ? { sessions: preloadedSessions } : undefined),
     db.select({ issueId: studyRetests.issueId, studyId: studyRetests.targetStudyId })
       .from(studyRetests).where(eq(studyRetests.sourceStudyId, studyId))
       .orderBy(desc(studyRetests.beforeCutoff)),
@@ -1173,6 +1461,7 @@ analyticsRoutes.post('/:studyId/issues', async (c) => {
       missionId: d.missionId ?? null,
       title: d.title,
       description: d.description,
+      recommendation: d.recommendation,
       severity: d.severity,
       status: d.status,
       tag: d.tag,
@@ -1181,6 +1470,78 @@ analyticsRoutes.post('/:studyId/issues', async (c) => {
 
   invalidateStudyAnalyticsCache(studyId);
   return c.json({ issue: created }, 201);
+});
+
+const mergeFindingSchema = z.object({
+  resultId: z.string().uuid().optional(),
+  noteId: z.string().uuid().optional(),
+  sessionId: z.string().uuid().optional(),
+  missionId: z.string().uuid().nullable().optional(),
+  timestampMs: z.number().int().nonnegative().optional(),
+  noteText: z.string().trim().max(2000).optional(),
+});
+
+analyticsRoutes.post('/:studyId/issues/:issueId/merge-finding', async (c) => {
+  await ensureResearchUpgradeSchema();
+  const user = c.get('user');
+  const { studyId, issueId } = c.req.param();
+  const { error } = await getOwnedStudy(c, studyId, user.sub);
+  if (error) return error;
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = mergeFindingSchema.safeParse(body);
+  if (!parsed.success) {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Permintaan penggabungan temuan tidak valid.');
+  }
+
+  const [issue] = await db
+    .select()
+    .from(studyIssues)
+    .where(and(eq(studyIssues.id, issueId), eq(studyIssues.studyId, studyId)));
+  if (!issue) {
+    return apiError(c, 404, 'NOT_FOUND', 'Isu UX tidak ditemukan.');
+  }
+
+  const d = parsed.data;
+  if (d.resultId) {
+    const [mr] = await db
+      .select({ id: missionResults.id, sessionId: missionResults.sessionId })
+      .from(missionResults)
+      .innerJoin(sessions, eq(sessions.id, missionResults.sessionId))
+      .where(and(eq(missionResults.id, d.resultId), eq(sessions.studyId, studyId)));
+    if (!mr) return apiError(c, 404, 'NOT_FOUND', 'Temuan task tidak ditemukan.');
+    await db
+      .update(missionResults)
+      .set({ usabilityIssue: issue.title })
+      .where(eq(missionResults.id, d.resultId));
+  } else if (d.noteId) {
+    const updated = await db
+      .update(replayNotes)
+      .set({ issueId: issue.id })
+      .where(and(eq(replayNotes.id, d.noteId), eq(replayNotes.studyId, studyId)))
+      .returning({ id: replayNotes.id });
+    if (updated.length === 0) return apiError(c, 404, 'NOT_FOUND', 'Catatan tidak ditemukan.');
+  } else if (d.sessionId && d.noteText) {
+    const [sess] = await db
+      .select({ id: sessions.id, startedAt: sessions.startedAt })
+      .from(sessions)
+      .where(and(eq(sessions.id, d.sessionId), eq(sessions.studyId, studyId)));
+    if (!sess) return apiError(c, 404, 'NOT_FOUND', 'Sesi tidak ditemukan.');
+    await db.insert(replayNotes).values({
+      studyId,
+      sessionId: sess.id,
+      missionId: d.missionId ?? issue.missionId ?? null,
+      issueId: issue.id,
+      timestampMs: d.timestampMs ?? sess.startedAt.getTime(),
+      note: d.noteText,
+      tag: issue.tag || 'Kutipan',
+    });
+  } else {
+    return apiError(c, 400, 'VALIDATION_ERROR', 'Sertakan resultId, noteId, atau sessionId + noteText.');
+  }
+
+  invalidateStudyAnalyticsCache(studyId);
+  return c.json({ ok: true });
 });
 
 analyticsRoutes.patch('/:studyId/issues/:issueId', async (c) => {

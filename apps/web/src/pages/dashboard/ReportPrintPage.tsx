@@ -121,6 +121,14 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
   const viewportParam = searchParams.get('viewport') ?? '';
   const profileFieldParam = searchParams.get('profileField') ?? '';
   const profileValueParam = searchParams.get('profileValue') ?? '';
+  const profileFiltersParam = searchParams.get('profileFilters') ?? '';
+  const inviteSourceParam = searchParams.get('inviteSource') ?? '';
+  const sessionStatusParam = searchParams.get('sessionStatus') ?? '';
+  const dateFromParam = searchParams.get('dateFrom') ?? '';
+  const dateToParam = searchParams.get('dateTo') ?? '';
+  const autoDownloadParam = searchParams.get('download') ?? '';
+  const autoSlideTriggeredRef = useRef(false);
+
   const segParams = new URLSearchParams();
   if (viewportParam === 'desktop' || viewportParam === 'mobile' || viewportParam === 'tablet') {
     segParams.set('viewport', viewportParam);
@@ -129,6 +137,26 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     segParams.set('profileField', profileFieldParam);
     segParams.set('profileValue', profileValueParam);
   }
+  if (profileFiltersParam) {
+    segParams.set('profileFilters', profileFiltersParam);
+  }
+  if (
+    inviteSourceParam === 'direct' ||
+    inviteSourceParam === 'whatsapp' ||
+    inviteSourceParam === 'qr' ||
+    inviteSourceParam === 'unknown'
+  ) {
+    segParams.set('inviteSource', inviteSourceParam);
+  }
+  if (
+    sessionStatusParam === 'completed' ||
+    sessionStatusParam === 'in_progress' ||
+    sessionStatusParam === 'abandoned'
+  ) {
+    segParams.set('sessionStatus', sessionStatusParam);
+  }
+  if (dateFromParam) segParams.set('dateFrom', dateFromParam);
+  if (dateToParam) segParams.set('dateTo', dateToParam);
   const segQuery = segParams.toString() ? `?${segParams.toString()}` : '';
   const hasSegFilter = Boolean(segQuery);
 
@@ -214,6 +242,61 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
     }, 900);
     return () => window.clearTimeout(timer);
   }, [meta, metaInitializedFor, studyId]);
+
+  useEffect(() => {
+    if (
+      autoDownloadParam !== 'slides' ||
+      autoSlideTriggeredRef.current ||
+      !data ||
+      analyticsQuery.isLoading ||
+      visualsQuery.isLoading
+    ) {
+      return;
+    }
+    autoSlideTriggeredRef.current = true;
+    const slug =
+      data.study.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 48) || 'utest';
+    setDownloadingSlides(true);
+    void buildStandaloneSlideDeckHtml({
+      data,
+      analytics: analyticsQuery.data?.analytics,
+      meta,
+      visuals: visualsQuery.data?.visuals ?? [],
+    })
+      .then((html) => {
+        const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+        triggerFileDownload(blob, `slide-presentasi-${slug}.html`);
+        toast('Deck Slide 16:9 berhasil diunduh');
+      })
+      .catch(() => {
+        toast('Gagal membuat deck presentasi slide', 'error');
+      })
+      .finally(() => {
+        setDownloadingSlides(false);
+        setSearchParams(
+          (prev) => {
+            const p = new URLSearchParams(prev);
+            p.delete('download');
+            return p;
+          },
+          { replace: true },
+        );
+      });
+  }, [
+    autoDownloadParam,
+    data,
+    analyticsQuery.isLoading,
+    analyticsQuery.data?.analytics,
+    visualsQuery.isLoading,
+    visualsQuery.data?.visuals,
+    meta,
+    toast,
+    setSearchParams,
+  ]);
 
   if (isError) {
     return (
@@ -334,10 +417,30 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
 
   const activeSegmentParts: string[] = [];
   if (viewportParam) activeSegmentParts.push(`Perangkat: ${viewportParam}`);
+  if (inviteSourceParam) activeSegmentParts.push(`Sumber: ${inviteSourceParam}`);
+  if (sessionStatusParam) activeSegmentParts.push(`Status: ${sessionStatusParam}`);
+  if (dateFromParam || dateToParam) {
+    activeSegmentParts.push(`Tanggal: ${dateFromParam || '…'} – ${dateToParam || '…'}`);
+  }
   if (profileFieldParam && profileValueParam) {
     const pfLabel =
       data.study.profileFields.find((f) => f.id === profileFieldParam)?.label ?? profileFieldParam;
     activeSegmentParts.push(`${pfLabel}: ${profileValueParam}`);
+  }
+  if (profileFiltersParam) {
+    try {
+      const parsed = JSON.parse(profileFiltersParam);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === 'string' && v.trim()) {
+            const pfLabel = data.study.profileFields.find((f) => f.id === k)?.label ?? k;
+            activeSegmentParts.push(`${pfLabel}: ${v}`);
+          }
+        }
+      }
+    } catch {
+      // ignore malformed param
+    }
   }
   const activeSegmentLabel = activeSegmentParts.join(' · ');
 
@@ -348,6 +451,11 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
         p.delete('viewport');
         p.delete('profileField');
         p.delete('profileValue');
+        p.delete('profileFilters');
+        p.delete('inviteSource');
+        p.delete('sessionStatus');
+        p.delete('dateFrom');
+        p.delete('dateTo');
         return p;
       },
       { replace: true },

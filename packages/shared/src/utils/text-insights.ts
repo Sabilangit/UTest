@@ -1,4 +1,9 @@
-export type OpenTextSource = 'task_feedback' | 'survey_open' | 'researcher_note';
+export type OpenTextSource =
+  | 'task_feedback'
+  | 'survey_open'
+  | 'researcher_note'
+  | 'participant_pin'
+  | 'replay_note';
 export type KeywordSentimentCue = 'friction' | 'positive' | 'neutral';
 
 export interface OpenTextQuoteInput {
@@ -9,6 +14,7 @@ export interface OpenTextQuoteInput {
   participantCode: string;
   missionId?: string;
   taskOrderIndex?: number;
+  timestampMs?: number;
   status?: string;
   seqScore?: number | null;
   text: string;

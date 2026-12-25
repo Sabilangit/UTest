@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import rrwebPlayer from 'rrweb-player';
 import 'rrweb-player/dist/style.css';
 import {
+  Ban,
   Bookmark,
   CheckCircle2,
   ChevronLeft,
@@ -24,7 +25,15 @@ import {
 import { EmptyState } from './EmptyState.js';
 
 export interface TimelineMarker {
-  type: 'task_start' | 'hint_opened' | 'wrong_click' | 'off_path' | 'rage_click' | 'task_end' | 'note';
+  type:
+    | 'task_start'
+    | 'hint_opened'
+    | 'wrong_click'
+    | 'off_path'
+    | 'rage_click'
+    | 'dead_click'
+    | 'task_end'
+    | 'note';
   label: string;
   timestampMs: number;
 }
@@ -57,6 +66,11 @@ const MARKER_STYLE: Record<
     icon: Zap,
     cls: 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100/70 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
     pinCls: 'bg-rose-600',
+  },
+  dead_click: {
+    icon: Ban,
+    cls: 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100/70 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
+    pinCls: 'bg-amber-600',
   },
   task_end: {
     icon: CheckCircle2,
@@ -109,6 +123,25 @@ export function ReplayViewer({
   const [activeHighlightIdx, setActiveHighlightIdx] = useState(0);
   const [autoNextEnabled, setAutoNextEnabled] = useState(true);
   const [autoNextCountdown, setAutoNextCountdown] = useState<number | null>(null);
+  const [markerFilter, setMarkerFilter] = useState<'all' | 'friction' | 'task' | 'note'>('all');
+
+  const visibleMarkers = useMemo(() => {
+    if (markerFilter === 'all') return markers;
+    if (markerFilter === 'friction') {
+      return markers.filter(
+        (m) =>
+          m.type === 'wrong_click' ||
+          m.type === 'rage_click' ||
+          m.type === 'dead_click' ||
+          m.type === 'off_path' ||
+          m.type === 'hint_opened',
+      );
+    }
+    if (markerFilter === 'task') {
+      return markers.filter((m) => m.type === 'task_start' || m.type === 'task_end');
+    }
+    return markers.filter((m) => m.type === 'note');
+  }, [markers, markerFilter]);
 
   const firstTs = (events[0] as { timestamp?: number } | undefined)?.timestamp ?? 0;
   const lastTs =
@@ -591,28 +624,64 @@ export function ReplayViewer({
 
       {markers.length > 0 && (
         <div className="bg-mz-surface border border-mz-border rounded-xl p-4 space-y-2.5">
-          <h3 className="text-xs font-semibold text-mz-ink">Timeline Markers</h3>
-          <div className="flex flex-wrap gap-2">
-            {markers.map((m, i) => {
-              const style = MARKER_STYLE[m.type];
-              const Icon = style.icon;
-              const offset = Math.max(0, m.timestampMs - firstTs);
-              return (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold text-mz-ink">
+              Timeline Markers ({visibleMarkers.length})
+            </h3>
+            <div
+              role="group"
+              aria-label="Filter kategori timeline marker"
+              className="inline-flex rounded-lg border border-mz-border bg-mz-tile p-0.5 text-[11px]"
+            >
+              {(
+                [
+                  { id: 'all', label: 'Semua' },
+                  { id: 'friction', label: 'Friksi' },
+                  { id: 'task', label: 'Task' },
+                  { id: 'note', label: 'Catatan' },
+                ] as const
+              ).map((f) => (
                 <button
-                  key={i}
+                  key={f.id}
                   type="button"
-                  onClick={() => seekToMarker(m.timestampMs)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition-colors cursor-pointer ${style.cls}`}
+                  aria-pressed={markerFilter === f.id}
+                  onClick={() => setMarkerFilter(f.id)}
+                  className={`px-2 py-0.5 rounded-md font-medium cursor-pointer ${
+                    markerFilter === f.id
+                      ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
+                      : 'text-mz-muted hover:text-mz-ink'
+                  }`}
                 >
-                  <Icon className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  <span>{m.label}</span>
-                  <span className="font-mono text-[11px] opacity-75 tabular-nums">
-                    {formatOffset(offset)}
-                  </span>
+                  {f.label}
                 </button>
-              );
-            })}
+              ))}
+            </div>
           </div>
+          {visibleMarkers.length === 0 ? (
+            <p className="text-xs text-mz-muted">Tidak ada marker pada kategori ini.</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {visibleMarkers.map((m, i) => {
+                const style = MARKER_STYLE[m.type];
+                const Icon = style.icon;
+                const offset = Math.max(0, m.timestampMs - firstTs);
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => seekToMarker(m.timestampMs)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition-colors cursor-pointer ${style.cls}`}
+                  >
+                    <Icon className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>{m.label}</span>
+                    <span className="font-mono text-[11px] opacity-75 tabular-nums">
+                      {formatOffset(offset)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>

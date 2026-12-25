@@ -89,19 +89,57 @@ export async function getStudyIssuesWithEvidence(
       : db
           .select({ id: sessions.id, participantSeq: sessions.participantSeq })
           .from(sessions)
-          .where(and(eq(sessions.studyId, studyId), eq(sessions.isPreview, false))),
+          .where(
+            and(
+              eq(sessions.studyId, studyId),
+              eq(sessions.isPreview, false),
+              eq(sessions.excludedFromStats, false),
+            ),
+          ),
   ]);
 
   const missionMap = new Map(studyMissions.map((m) => [m.id, m]));
   const sessionSeqMap = new Map(studySessions.map((s) => [s.id, s.participantSeq]));
   const sessionIds = studySessions.map((s) => s.id);
+  const totalRespondents = studySessions.length;
   const firstTsBySession = await getFirstEventTimestampsBySession(sessionIds);
+
+  const mrRows =
+    sessionIds.length > 0
+      ? preloaded?.missionResults
+        ? preloaded.missionResults.map((r) => ({
+            resultId: r.id,
+            sessionId: r.sessionId,
+            missionId: r.missionId,
+            usabilityIssue: r.usabilityIssue,
+            researcherNote: r.researcherNote,
+          }))
+        : await db
+            .select({
+              resultId: missionResults.id,
+              sessionId: missionResults.sessionId,
+              missionId: missionResults.missionId,
+              usabilityIssue: missionResults.usabilityIssue,
+              researcherNote: missionResults.researcherNote,
+            })
+            .from(missionResults)
+            .where(inArray(missionResults.sessionId, sessionIds))
+      : [];
+
+  const affectedByTitle = new Map<string, Set<string>>();
+  for (const r of mrRows) {
+    const norm = r.usabilityIssue.trim().toLowerCase();
+    if (!norm) continue;
+    const set = affectedByTitle.get(norm) ?? new Set<string>();
+    set.add(r.sessionId);
+    affectedByTitle.set(norm, set);
+  }
 
   const evidenceByIssue = new Map<string, StudyIssueEvidenceDto[]>();
   for (const n of noteRows) {
     if (!n.issueId) continue;
     const seq = sessionSeqMap.get(n.sessionId);
-    if (seq === undefined) continue; // skip deleted or preview sessions
+    if (seq === undefined) continue; // skip deleted, preview, or excluded sessions
     const firstTs = firstTsBySession.get(n.sessionId) ?? n.timestampMs;
     const offsetMs = Math.max(0, n.timestampMs - firstTs);
     const m = n.missionId ? missionMap.get(n.missionId) : undefined;
@@ -122,6 +160,20 @@ export async function getStudyIssuesWithEvidence(
   const issues: StudyIssueDto[] = issueRows.map((issue) => {
     const m = issue.missionId ? missionMap.get(issue.missionId) : undefined;
     const evidence = evidenceByIssue.get(issue.id) ?? [];
+    const affectedSessions = new Set<string>();
+    for (const ev of evidence) affectedSessions.add(ev.sessionId);
+    const matchingMr = affectedByTitle.get(issue.title.trim().toLowerCase());
+    if (matchingMr) {
+      for (const sid of matchingMr) affectedSessions.add(sid);
+    }
+    const affectedParticipantCodes = Array.from(affectedSessions)
+      .map((sid) => ({ sid, seq: sessionSeqMap.get(sid) ?? Number.MAX_SAFE_INTEGER }))
+      .sort((a, b) => a.seq - b.seq)
+      .map(({ seq }) => `R${seq === Number.MAX_SAFE_INTEGER ? '?' : seq}`);
+    const affectedRespondentCount = affectedSessions.size;
+    const affectedPct =
+      totalRespondents > 0 ? Math.round((affectedRespondentCount / totalRespondents) * 1000) / 10 : 0;
+
     return {
       id: issue.id,
       studyId: issue.studyId,
@@ -130,10 +182,15 @@ export async function getStudyIssuesWithEvidence(
       missionTitle: m?.title ?? null,
       title: issue.title,
       description: issue.description,
+      recommendation: issue.recommendation ?? '',
       severity: Math.max(0, Math.min(4, issue.severity)) as NielsenSeverity,
       status: (issue.status as StudyIssueStatus) || 'open',
       tag: issue.tag,
       evidenceCount: evidence.length,
+      affectedRespondentCount,
+      totalRespondents,
+      affectedPct,
+      affectedParticipantCodes,
       evidence,
       createdAt: issue.createdAt.toISOString(),
       updatedAt: issue.updatedAt.toISOString(),
@@ -144,25 +201,6 @@ export async function getStudyIssuesWithEvidence(
   const unclusteredFindings: UnclusteredFindingDto[] = [];
 
   if (sessionIds.length > 0) {
-    const mrRows = preloaded?.missionResults
-      ? preloaded.missionResults.map((r) => ({
-          resultId: r.id,
-          sessionId: r.sessionId,
-          missionId: r.missionId,
-          usabilityIssue: r.usabilityIssue,
-          researcherNote: r.researcherNote,
-        }))
-      : await db
-          .select({
-            resultId: missionResults.id,
-            sessionId: missionResults.sessionId,
-            missionId: missionResults.missionId,
-            usabilityIssue: missionResults.usabilityIssue,
-            researcherNote: missionResults.researcherNote,
-          })
-          .from(missionResults)
-          .where(inArray(missionResults.sessionId, sessionIds));
-
     for (const r of mrRows) {
       const label = r.usabilityIssue.trim();
       if (!label) continue;

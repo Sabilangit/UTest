@@ -5,11 +5,14 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bookmark,
+  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
   HardDrive,
+  Pencil,
   Trash2,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -17,6 +20,7 @@ import {
   NIELSEN_SEVERITY_LEVELS,
   PARTICIPANT_PIN_TAG_PREFIX,
   type NielsenSeverity,
+  type ProfileFieldDef,
   type ReplayNoteDto,
 } from '@utest/shared';
 import { apiFetch, ApiError, type AuthUser } from '../../api/client.js';
@@ -42,6 +46,7 @@ import { Button, ErrorBoundary, ErrorState, Input, Select, Textarea } from '../.
 
 interface ReplayResponse {
   studyTitle?: string;
+  profileFields?: ProfileFieldDef[];
   adjacentSessions?: {
     prev: { id: string; participantCode: string } | null;
     next: { id: string; participantCode: string } | null;
@@ -51,9 +56,14 @@ interface ReplayResponse {
     id: string;
     participantCode: string;
     participantName: string;
+    participantProfile?: Record<string, string>;
+    inviteSource?: string;
     status: string;
     viewportBucket: string;
     susScore: number | null;
+    startedAt?: string;
+    completedAt?: string | null;
+    excludedFromStats?: boolean;
     replayBytesTotal?: number;
     maxReplayBytes?: number;
   };
@@ -78,6 +88,13 @@ interface ReplayResponse {
     rageClickCount: number;
     deadClickCount: number;
     usedHint: boolean;
+  }[];
+  customAnswers?: {
+    questionId: string;
+    orderIndex: number;
+    questionType: string;
+    prompt: string;
+    answerValue: string;
   }[];
   replayNotes?: ReplayNoteDto[];
   studyIssues?: {
@@ -110,9 +127,13 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
   const [seekRequest, setSeekRequest] = useState<{ timestampMs: number; nonce: number } | null>(
     null,
   );
-  const [panelTab, setPanelTab] = useState<'moments' | 'tasks'>(() =>
+  const [panelTab, setPanelTab] = useState<'moments' | 'tasks' | 'profile'>(() =>
     requestedTimestampMs !== null ? 'moments' : 'tasks',
   );
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editNoteDraft, setEditNoteDraft] = useState('');
+  const [editNoteTag, setEditNoteTag] = useState('');
+  const [editNoteIssueId, setEditNoteIssueId] = useState('');
   const [capturedTs, setCapturedTs] = useState<{ timestampMs: number; offsetMs: number } | null>(
     null,
   );
@@ -232,6 +253,30 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
       queryClient.invalidateQueries({ queryKey: ['session-replay', studyId, sessionId] });
       queryClient.invalidateQueries({ queryKey: ['study-issues', studyId] });
       queryClient.invalidateQueries({ queryKey: ['report-tables', studyId] });
+    },
+  });
+
+  const updateNoteMutation = useMutation({
+    mutationFn: ({
+      noteId,
+      payload,
+    }: {
+      noteId: string;
+      payload: { note?: string; tag?: string; issueId?: string | null };
+    }) =>
+      apiFetch(`/api/studies/${studyId}/notes/${noteId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => {
+      setEditingNoteId(null);
+      toast('Catatan momen diperbarui');
+      queryClient.invalidateQueries({ queryKey: ['session-replay', studyId, sessionId] });
+      queryClient.invalidateQueries({ queryKey: ['study-issues', studyId] });
+      queryClient.invalidateQueries({ queryKey: ['analytics-bundle', studyId] });
+    },
+    onError: () => {
+      toast('Gagal memperbarui catatan momen', 'error');
     },
   });
 
@@ -577,6 +622,17 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
                 >
                   Task ({data.missionResults.length})
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setPanelTab('profile')}
+                  className={`h-full inline-flex items-center font-medium border-b-2 cursor-pointer transition-colors ${
+                    panelTab === 'profile'
+                      ? 'border-mz-accent text-mz-accent font-semibold'
+                      : 'border-transparent text-mz-muted hover:text-mz-ink'
+                  }`}
+                >
+                  Profil
+                </button>
               </div>
               {saveStatus === 'saving' ? (
                 <span className="text-[11px] text-ios-secondary">Menyimpan...</span>
@@ -708,71 +764,186 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
                     const pinChipLabel = isParticipantPin
                       ? n.tag.slice(PARTICIPANT_PIN_TAG_PREFIX.length).replace(/^:\s*/, '').trim()
                       : '';
+                    const isEditing = editingNoteId === n.id;
                     return (
-                    <div key={n.id} className="p-3.5 space-y-1.5 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSeekRequest({ timestampMs: n.timestampMs, nonce: Date.now() })
-                            }
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-ios-sep bg-ios-fill-secondary hover:bg-ios-fill font-mono text-[11px] font-semibold text-ios-ink cursor-pointer tabular-nums"
-                          >
-                            <Clock className="w-3 h-3 text-sky-600 dark:text-sky-400" aria-hidden="true" />
-                            {formatOffset(n.offsetMs)}
-                          </button>
-                          {n.missionOrderIndex !== null && (
-                            <span className="text-[11px] text-ios-secondary tabular-nums">
-                              Task {n.missionOrderIndex}
-                            </span>
-                          )}
-                          {isParticipantPin ? (
-                            <>
-                              <span className="px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:border-violet-500/30 text-[11px] font-semibold">
-                                Pin Responden
+                      <div key={n.id} className="p-3.5 space-y-2 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSeekRequest({ timestampMs: n.timestampMs, nonce: Date.now() })
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-ios-sep bg-ios-fill-secondary hover:bg-ios-fill font-mono text-[11px] font-semibold text-ios-ink cursor-pointer tabular-nums"
+                            >
+                              <Clock className="w-3 h-3 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                              {formatOffset(n.offsetMs)}
+                            </button>
+                            {n.missionOrderIndex !== null && (
+                              <span className="text-[11px] text-ios-secondary tabular-nums">
+                                Task {n.missionOrderIndex}
                               </span>
-                              {pinChipLabel && (
-                                <span className="px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 text-[11px]">
-                                  {pinChipLabel}
+                            )}
+                            {isParticipantPin ? (
+                              <>
+                                <span className="px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:border-violet-500/30 text-[11px] font-semibold">
+                                  Pin Responden
                                 </span>
+                                {pinChipLabel && (
+                                  <span className="px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 text-[11px]">
+                                    {pinChipLabel}
+                                  </span>
+                                )}
+                              </>
+                            ) : (
+                              n.tag && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-ios-fill-secondary border border-ios-sep text-[11px] text-ios-secondary">
+                                  {n.tag}
+                                </span>
+                              )
+                            )}
+                          </div>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              aria-label="Edit atau tautkan catatan momen"
+                              title="Edit catatan / tautkan ke isu UX"
+                              onClick={() => {
+                                if (isEditing) {
+                                  setEditingNoteId(null);
+                                } else {
+                                  setEditingNoteId(n.id);
+                                  setEditNoteDraft(n.note);
+                                  setEditNoteTag(n.tag);
+                                  setEditNoteIssueId(n.issueId ?? '');
+                                }
+                              }}
+                              className="p-1 text-ios-secondary hover:text-ios-ink cursor-pointer"
+                            >
+                              {isEditing ? (
+                                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                              ) : (
+                                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                               )}
-                            </>
-                          ) : (
-                            n.tag && (
-                              <span className="px-1.5 py-0.5 rounded-md bg-ios-fill-secondary border border-ios-sep text-[11px] text-ios-secondary">
-                                {n.tag}
-                              </span>
-                            )
-                          )}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Hapus catatan momen"
+                              onClick={() => deleteNoteMutation.mutate(n.id)}
+                              className="p-1 text-ios-secondary hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
                         </div>
-                        <button
-                          type="button"
-                          aria-label="Hapus catatan momen"
-                          onClick={() => deleteNoteMutation.mutate(n.id)}
-                          className="p-1 text-ios-secondary hover:text-rose-700 dark:hover:text-rose-300 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
+
+                        {isEditing ? (
+                          <div className="space-y-2 rounded-xl border border-mz-border bg-mz-tile/50 p-2.5">
+                            <Textarea
+                              rows={2}
+                              controlSize="sm"
+                              value={editNoteDraft}
+                              onChange={(e) => setEditNoteDraft(e.target.value)}
+                            />
+                            {!isParticipantPin && (
+                              <Input
+                                type="text"
+                                controlSize="sm"
+                                list="utest-replay-note-tags"
+                                value={editNoteTag}
+                                onChange={(e) => setEditNoteTag(e.target.value)}
+                                placeholder="Tag..."
+                              />
+                            )}
+                            <Select
+                              controlSize="sm"
+                              aria-label="Tautkan ke isu UX"
+                              value={editNoteIssueId}
+                              onChange={(e) => setEditNoteIssueId(e.target.value)}
+                              className="w-full"
+                            >
+                              <option value="">Tanpa tautan Isu UX</option>
+                              {studyIssues.map((iss) => (
+                                <option key={iss.id} value={iss.id}>
+                                  [S{iss.severity}] {iss.title}
+                                </option>
+                              ))}
+                            </Select>
+                            <div className="flex justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="xs"
+                                onClick={() => setEditingNoteId(null)}
+                              >
+                                Batal
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="primary"
+                                size="xs"
+                                loading={updateNoteMutation.isPending}
+                                disabled={!editNoteDraft.trim()}
+                                onClick={() =>
+                                  updateNoteMutation.mutate({
+                                    noteId: n.id,
+                                    payload: {
+                                      note: editNoteDraft.trim(),
+                                      tag: isParticipantPin ? n.tag : editNoteTag.trim(),
+                                      issueId: editNoteIssueId || null,
+                                    },
+                                  })
+                                }
+                              >
+                                <Check className="w-3 h-3" aria-hidden="true" />
+                                Simpan
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <p className="text-ios-ink leading-relaxed">{n.note}</p>
+                            {n.issueTitle && n.issueSeverity !== null ? (
+                              <div className="flex items-center gap-1.5 pt-0.5">
+                                <NielsenSeverityBadge severity={n.issueSeverity} />
+                                <Link
+                                  to={`/studies/${studyId}/analytics?tab=issues`}
+                                  className="text-[11px] font-medium text-ios-secondary hover:text-ios-ink truncate underline underline-offset-2"
+                                >
+                                  {n.issueTitle}
+                                </Link>
+                              </div>
+                            ) : studyIssues.length > 0 ? (
+                              <Select
+                                controlSize="sm"
+                                aria-label={`Tautkan catatan ke isu UX`}
+                                value=""
+                                onChange={(e) => {
+                                  if (e.target.value) {
+                                    updateNoteMutation.mutate({
+                                      noteId: n.id,
+                                      payload: { issueId: e.target.value },
+                                    });
+                                  }
+                                }}
+                                className="w-full text-[11px]"
+                              >
+                                <option value="">+ Tautkan ke Isu UX...</option>
+                                {studyIssues.map((iss) => (
+                                  <option key={iss.id} value={iss.id}>
+                                    [S{iss.severity}] {iss.title}
+                                  </option>
+                                ))}
+                              </Select>
+                            ) : null}
+                          </>
+                        )}
                       </div>
-                      <p className="text-ios-ink leading-relaxed">{n.note}</p>
-                      {n.issueTitle && n.issueSeverity !== null && (
-                        <div className="flex items-center gap-1.5 pt-0.5">
-                          <NielsenSeverityBadge severity={n.issueSeverity} />
-                          <Link
-                            to={`/studies/${studyId}/analytics?tab=issues`}
-                            className="text-[11px] font-medium text-ios-secondary hover:text-ios-ink truncate underline underline-offset-2"
-                          >
-                            {n.issueTitle}
-                          </Link>
-                        </div>
-                      )}
-                    </div>
                     );
                   })
                 )}
               </div>
-            ) : (
+            ) : panelTab === 'tasks' ? (
               <div className="divide-y divide-ios-sep max-h-[75vh] overflow-y-auto">
               {data.missionResults.map((r) => {
                 const offsetLabel =
@@ -882,6 +1053,75 @@ export function SessionReplayPage({ user }: { user: AuthUser }) {
                   </div>
                 );
               })}
+              </div>
+            ) : (
+              <div className="p-4 space-y-4 text-xs max-h-[75vh] overflow-y-auto">
+                <div className="space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-mz-muted">
+                    Detail Responden
+                  </div>
+                  <div className="rounded-xl border border-mz-border bg-mz-canvas/50 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-mz-muted">Sumber Undangan</span>
+                      <span className="font-medium text-mz-ink">
+                        {{
+                          direct: 'Tautan langsung',
+                          whatsapp: 'WhatsApp',
+                          qr: 'QR Code',
+                          unknown: 'Tidak diketahui',
+                        }[data.session.inviteSource ?? 'unknown'] ?? data.session.inviteSource}
+                      </span>
+                    </div>
+                    {data.session.startedAt && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-mz-muted">Mulai</span>
+                        <span className="font-medium text-mz-ink tabular-nums">
+                          {new Date(data.session.startedAt).toLocaleString('id-ID', {
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between">
+                      <span className="text-mz-muted">Skor SUS</span>
+                      <span className="font-semibold text-mz-ink tabular-nums">
+                        {data.session.susScore !== null ? data.session.susScore.toFixed(1) : '—'}
+                      </span>
+                    </div>
+                    {(data.profileFields ?? []).map((pf) => (
+                      <div key={pf.id} className="flex items-center justify-between gap-2">
+                        <span className="text-mz-muted">{pf.label}</span>
+                        <span className="font-medium text-mz-ink text-right">
+                          {data.session.participantProfile?.[pf.id] || '—'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {(data.customAnswers?.length ?? 0) > 0 && (
+                  <div className="space-y-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-mz-muted">
+                      Jawaban Survei Tambahan
+                    </div>
+                    <div className="space-y-2">
+                      {data.customAnswers!.map((ans) => (
+                        <div
+                          key={ans.questionId}
+                          className="rounded-xl border border-mz-border bg-mz-canvas/50 p-3 space-y-1"
+                        >
+                          <div className="text-[11px] text-mz-muted font-medium">
+                            {ans.orderIndex}. {ans.prompt}
+                          </div>
+                          <div className="text-mz-ink">{ans.answerValue || '—'}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </aside>

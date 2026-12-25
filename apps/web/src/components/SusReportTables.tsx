@@ -1,9 +1,10 @@
-import { useState } from 'react';
-import { Copy, Download, Trash2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Copy, Download, Info, ShieldCheck, Trash2 } from 'lucide-react';
 import {
   SUS_GRADE_RANGES,
   SUS_LIKERT_SCALE,
   SUS_QUESTIONS_ID,
+  computeSusAdvancedStats,
   computeSusItemDiagnostics,
   type ProfileFieldDef,
   type SurveyQuestionType,
@@ -62,6 +63,8 @@ export interface SusAndProfileProps {
     interpretation: SusInterpretation | null;
   };
   customSurvey?: CustomSurveySummary[];
+  segQuery?: string;
+  onSelectRespondent?: (sessionId: string) => void;
   onRequestDeleteSession?: (target: DeleteSessionRequest) => void;
 }
 
@@ -81,14 +84,29 @@ export function SusReportTables({
   profiles,
   sus,
   customSurvey = [],
+  segQuery = '',
+  onSelectRespondent,
   onRequestDeleteSession,
 }: SusAndProfileProps) {
   const { toast } = useToast();
   const [showRaw, setShowRaw] = useState(true);
   const nameBySessionId = new Map(profiles.map((p) => [p.sessionId, p.participantName]));
-  const susDiagnostics = computeSusItemDiagnostics(
-    sus.calculationTable.map((c) => c.convertedScores),
+  const convertedRows = useMemo(
+    () => sus.calculationTable.map((c) => c.convertedScores),
+    [sus.calculationTable],
   );
+  const totalScores = useMemo(
+    () => sus.calculationTable.map((c) => c.totalScore),
+    [sus.calculationTable],
+  );
+  const susDiagnostics = computeSusItemDiagnostics(convertedRows);
+  const susAdv = useMemo(
+    () => computeSusAdvancedStats(convertedRows, totalScores),
+    [convertedRows, totalScores],
+  );
+  const extraQuery = segQuery.replace(/^\?/, '');
+  const csvHref = (type: 'sus_raw' | 'sus_calc' | 'profiles') =>
+    `/api/studies/${studyId}/export.csv?type=${type}${extraQuery ? `&${extraQuery}` : ''}`;
 
   const avgRawPerQ = Array.from({ length: 10 }, (_, idx) => {
     if (sus.rawTable.length === 0) return 0;
@@ -227,6 +245,135 @@ export function SusReportTables({
         <div className="pt-2">
           <SusRatingRuler score={sus.avgSusScore} variant="semantic" />
         </div>
+
+        {/* Live Advanced SUS Statistics (Sauro-Lewis CGS, Subscales, 95% CI & Cronbach's Alpha) */}
+        {sus.calculationTable.length > 0 && (
+          <div className="space-y-3 pt-1">
+            {sus.calculationTable.length < 5 && (
+              <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/10 text-[11px] text-amber-900 dark:text-amber-200">
+                <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  Sampel SUS masih kecil (n = {sus.calculationTable.length}). Interval kepercayaan 95% dan reliabilitas Cronbach&apos;s Alpha lebih akurat mulai n ≥ 5.
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs tabular-nums">
+              <div className="rounded-xl border border-mz-border bg-mz-tile/45 p-3 space-y-0.5">
+                <div className="text-[11px] text-mz-muted">Sauro-Lewis CGS</div>
+                <div className="text-base font-bold text-mz-ink">
+                  {susAdv.cgs ? `Grade ${susAdv.cgs.grade}` : '—'}
+                </div>
+                <div className="text-[11px] text-mz-muted">
+                  {susAdv.cgs ? `Persentil ~${susAdv.cgs.approxPercentile}% (${susAdv.cgs.percentileRange})` : '—'}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-mz-border bg-mz-tile/45 p-3 space-y-0.5">
+                <div className="text-[11px] text-mz-muted">95% CI &amp; Sebaran</div>
+                <div className="text-base font-bold text-mz-ink">
+                  {susAdv.ci95ClampedLow !== null && susAdv.ci95ClampedHigh !== null
+                    ? `${susAdv.ci95ClampedLow} – ${susAdv.ci95ClampedHigh}`
+                    : `Median ${susAdv.descriptive.median}`}
+                </div>
+                <div className="text-[11px] text-mz-muted">
+                  Median {susAdv.descriptive.median} · SD {susAdv.descriptive.sd}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-mz-border bg-mz-tile/45 p-3 space-y-0.5">
+                <div className="text-[11px] text-mz-muted">Delta vs Benchmark 68</div>
+                <div
+                  className={`text-base font-bold ${
+                    susAdv.benchmark68Delta !== null && susAdv.benchmark68Delta >= 0
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : 'text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  {susAdv.benchmark68Delta !== null
+                    ? `${susAdv.benchmark68Delta >= 0 ? '+' : ''}${susAdv.benchmark68Delta}`
+                    : '—'}
+                </div>
+                <div className="text-[11px] text-mz-muted">
+                  {susAdv.aboveBenchmark68 ? 'Di atas rata-rata industri' : 'Di bawah rata-rata industri'}
+                </div>
+              </div>
+
+              <div
+                title={susAdv.cronbachAlpha.note}
+                className="rounded-xl border border-mz-border bg-mz-tile/45 p-3 space-y-0.5"
+              >
+                <div className="text-[11px] text-mz-muted inline-flex items-center gap-1">
+                  <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+                  Cronbach&apos;s Alpha
+                </div>
+                <div className="text-base font-bold text-mz-ink">
+                  {susAdv.cronbachAlpha.alpha !== null ? `α = ${susAdv.cronbachAlpha.alpha.toFixed(2)}` : '—'}
+                </div>
+                <div
+                  className={`text-[11px] ${
+                    susAdv.cronbachAlpha.alpha === null
+                      ? 'text-mz-muted'
+                      : susAdv.cronbachAlpha.isReliable
+                        ? 'text-emerald-700 dark:text-emerald-300 font-medium'
+                        : 'text-amber-700 dark:text-amber-300 font-medium'
+                  }`}
+                >
+                  {susAdv.cronbachAlpha.interpretation}
+                </div>
+              </div>
+            </div>
+
+            {/* Lewis & Sauro 2-Factor Subscales */}
+            {(susAdv.usabilitySubscale !== null || susAdv.learnabilitySubscale !== null) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-mz-border bg-mz-tile/35 p-3.5 text-xs tabular-nums">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-mz-ink">Sub-skala Usability (8 butir)</span>
+                    <span className="font-bold text-mz-ink">
+                      {susAdv.usabilitySubscale !== null ? susAdv.usabilitySubscale.toFixed(1) : '—'} / 100
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-mz-tile overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        (susAdv.usabilitySubscale ?? 0) > 70
+                          ? 'bg-emerald-600 dark:bg-emerald-400'
+                          : (susAdv.usabilitySubscale ?? 0) >= 50
+                            ? 'bg-amber-400'
+                            : 'bg-rose-500'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(0, susAdv.usabilitySubscale ?? 0))}%` }}
+                    />
+                  </div>
+                  <div className="text-[10.5px] text-mz-muted">Q1, Q2, Q3, Q5, Q6, Q7, Q8, Q9</div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-mz-ink">Sub-skala Learnability (2 butir)</span>
+                    <span className="font-bold text-mz-ink">
+                      {susAdv.learnabilitySubscale !== null ? susAdv.learnabilitySubscale.toFixed(1) : '—'} / 100
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-mz-tile overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        (susAdv.learnabilitySubscale ?? 0) > 70
+                          ? 'bg-emerald-600 dark:bg-emerald-400'
+                          : (susAdv.learnabilitySubscale ?? 0) >= 50
+                            ? 'bg-amber-400'
+                            : 'bg-rose-500'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(0, susAdv.learnabilitySubscale ?? 0))}%` }}
+                    />
+                  </div>
+                  <div className="text-[10.5px] text-mz-muted">Q4 &amp; Q10 (kemudahan dipelajari awal)</div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <CollapsibleSection title="Referensi Skala Likert, Butir SUS & Grade" badge="Acuan">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
@@ -387,7 +534,7 @@ export function SusReportTables({
               Salin Tabel
             </Button>
             <a
-              href={`/api/studies/${studyId}/export.csv?type=sus_raw`}
+              href={csvHref('sus_raw')}
               className={buttonClasses({ variant: 'secondary', size: 'xs' })}
             >
               <Download className="w-3 h-3" aria-hidden="true" />
@@ -428,7 +575,17 @@ export function SusReportTables({
                   sus.rawTable.map((r) => (
                     <tr key={r.sessionId} className="group hover:bg-ios-fill-secondary">
                       <td className="sticky left-0 z-10 bg-ios-surface group-hover:bg-ios-fill-secondary border-r border-ios-sep px-3 py-2 font-semibold text-ios-ink transition-colors">
-                        {r.participantCode}
+                        {onSelectRespondent ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectRespondent(r.sessionId)}
+                            className="hover:text-mz-accent hover:underline cursor-pointer"
+                          >
+                            {r.participantCode}
+                          </button>
+                        ) : (
+                          r.participantCode
+                        )}
                       </td>
                       {r.answers.map((ans, idx) => (
                         <td key={idx} className="px-3 py-2 text-center text-ios-ink">
@@ -519,7 +676,7 @@ export function SusReportTables({
               Salin Tabel
             </Button>
             <a
-              href={`/api/studies/${studyId}/export.csv?type=sus_calc`}
+              href={csvHref('sus_calc')}
               className={buttonClasses({ variant: 'secondary', size: 'xs' })}
             >
               <Download className="w-3 h-3" aria-hidden="true" />
@@ -562,7 +719,17 @@ export function SusReportTables({
                 sus.calculationTable.map((c) => (
                   <tr key={c.sessionId} className="group hover:bg-ios-fill-secondary">
                     <td className="sticky left-0 z-10 bg-ios-surface group-hover:bg-ios-fill-secondary border-r border-ios-sep px-3 py-2 font-semibold text-ios-ink transition-colors">
-                      {c.participantCode}
+                      {onSelectRespondent ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectRespondent(c.sessionId)}
+                          className="hover:text-mz-accent hover:underline cursor-pointer"
+                        >
+                          {c.participantCode}
+                        </button>
+                      ) : (
+                        c.participantCode
+                      )}
                     </td>
                     {c.convertedScores.map((val, idx) => (
                       <td key={idx} className="px-2.5 py-2 text-center text-ios-secondary">
@@ -626,7 +793,7 @@ export function SusReportTables({
         <div className="px-4 py-3 border-b border-ios-sep flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-ios-ink">Tabel Profil Responden</h3>
           <a
-            href={`/api/studies/${studyId}/export.csv?type=profiles`}
+            href={csvHref('profiles')}
             className={buttonClasses({ variant: 'secondary', size: 'xs' })}
           >
             <Download className="w-3 h-3" aria-hidden="true" />
@@ -665,7 +832,17 @@ export function SusReportTables({
                 profiles.map((p) => (
                   <tr key={p.sessionId} className="hover:bg-ios-fill-secondary">
                     <td className="px-3 py-2.5 font-semibold text-ios-ink tabular-nums">
-                      {p.participantCode}
+                      {onSelectRespondent ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectRespondent(p.sessionId)}
+                          className="hover:text-mz-accent hover:underline cursor-pointer"
+                        >
+                          {p.participantCode}
+                        </button>
+                      ) : (
+                        p.participantCode
+                      )}
                     </td>
                     <td className="px-3 py-2.5 text-ios-ink">{p.participantName}</td>
                     <td className="px-3 py-2.5">

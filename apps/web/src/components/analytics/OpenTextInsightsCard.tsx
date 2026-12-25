@@ -1,23 +1,32 @@
 import { Fragment, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
-import { MessageSquareText, Play, Search, Sparkles, X } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { BookmarkPlus, MessageSquareText, Play, Search, Sparkles, X } from 'lucide-react';
 import type {
   KeywordSentimentCue,
   OpenTextInsights,
+  OpenTextQuoteItem,
   OpenTextSource,
+  StudyIssueDto,
 } from '@utest/shared';
+import { apiFetch } from '../../api/client.js';
 import { prefetchSessionReplay } from '../../utils/routePreload.js';
+import { useToast } from '../ToastProvider.js';
 
 interface OpenTextInsightsCardProps {
   studyId: string;
   insights?: OpenTextInsights | null;
+  issues?: StudyIssueDto[];
+  readOnly?: boolean;
+  onSelectRespondent?: (sessionId: string) => void;
 }
 
 const SOURCE_LABELS: Record<'all' | OpenTextSource, string> = {
   all: 'Semua',
   task_feedback: 'Feedback Task',
   survey_open: 'Survei Terbuka',
+  participant_pin: 'Pin Responden',
+  replay_note: 'Catatan Replay',
   researcher_note: 'Catatan Peneliti',
 };
 
@@ -53,17 +62,104 @@ function highlightMatch(text: string, term: string) {
   );
 }
 
-export function OpenTextInsightsCard({ studyId, insights }: OpenTextInsightsCardProps) {
+export function OpenTextInsightsCard({
+  studyId,
+  insights,
+  issues = [],
+  readOnly = false,
+  onSelectRespondent,
+}: OpenTextInsightsCardProps) {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [selectedKeyword, setSelectedKeyword] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<'all' | OpenTextSource>('all');
+  const [sentimentFilter, setSentimentFilter] = useState<'all' | KeywordSentimentCue>('all');
+  const [taskFilter, setTaskFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
   const [showAllQuotes, setShowAllQuotes] = useState(false);
+  const [linkingQuoteId, setLinkingQuoteId] = useState<string | null>(null);
+
+  const promoteQuoteMutation = useMutation({
+    mutationFn: async ({
+      quote,
+      targetIssueId,
+    }: {
+      quote: OpenTextQuoteItem;
+      targetIssueId?: string;
+    }) => {
+      if (targetIssueId) {
+        return apiFetch(`/api/studies/${studyId}/issues/${targetIssueId}/merge-finding`, {
+          method: 'POST',
+          body: JSON.stringify({
+            sessionId: quote.sessionId,
+            missionId: quote.missionId ?? null,
+            timestampMs: quote.timestampMs,
+            noteText: quote.text,
+          }),
+        });
+      }
+      const shortTitle =
+        quote.text.length > 90 ? `${quote.text.slice(0, 87).trim()}...` : quote.text;
+      return apiFetch(`/api/studies/${studyId}/issues`, {
+        method: 'POST',
+        body: JSON.stringify({
+          title: shortTitle,
+          description: `${quote.participantCode} (${quote.sourceLabel}): "${quote.text}"`,
+          missionId: quote.missionId ?? null,
+          severity: quote.sentiment === 'friction' ? 3 : 2,
+          status: 'open',
+          tag: quote.source === 'participant_pin' ? 'Pin Responden' : '',
+        }),
+      });
+    },
+    onSuccess: (_res, vars) => {
+      setLinkingQuoteId(null);
+      void queryClient.invalidateQueries({ queryKey: ['study-issues', studyId] });
+      void queryClient.invalidateQueries({ queryKey: ['analytics-bundle', studyId] });
+      toast(
+        vars.targetIssueId
+          ? 'Kutipan ditautkan ke isu UX'
+          : 'Kutipan dipromosikan ke Sintesis Isu UX',
+      );
+    },
+    onError: () => {
+      toast('Gagal menautkan kutipan ke isu UX', 'error');
+    },
+  });
 
   const selectedKwObj = useMemo(
     () => insights?.keywords.find((k) => k.term === selectedKeyword) ?? null,
     [insights, selectedKeyword],
   );
+
+  const availableSources = useMemo(() => {
+    if (!insights) return ['all'] as ('all' | OpenTextSource)[];
+    const present = new Set<OpenTextSource>(insights.quotes.map((q) => q.source));
+    const ordered: ('all' | OpenTextSource)[] = ['all'];
+    for (const s of [
+      'task_feedback',
+      'participant_pin',
+      'survey_open',
+      'replay_note',
+      'researcher_note',
+    ] as const) {
+      if (present.has(s) || s === 'task_feedback' || s === 'survey_open') {
+        ordered.push(s);
+      }
+    }
+    return ordered;
+  }, [insights]);
+
+  const availableTasks = useMemo(() => {
+    if (!insights) return [];
+    const seen = new Map<number, string>();
+    for (const q of insights.quotes) {
+      if (typeof q.taskOrderIndex === 'number' && !seen.has(q.taskOrderIndex)) {
+        seen.set(q.taskOrderIndex, `Task ${q.taskOrderIndex}`);
+      }
+    }
+    return Array.from(seen.entries()).sort(([a], [b]) => a - b);
+  }, [insights]);
 
   const filteredQuotes = useMemo(() => {
     if (!insights) return [];
@@ -72,13 +168,19 @@ export function OpenTextInsightsCard({ studyId, insights }: OpenTextInsightsCard
 
     return insights.quotes.filter((item) => {
       if (sourceFilter !== 'all' && item.source !== sourceFilter) return false;
+      if (sentimentFilter !== 'all' && item.sentiment !== sentimentFilter) return false;
+      if (taskFilter !== 'all' && String(item.taskOrderIndex ?? '') !== taskFilter) return false;
       if (kwQuoteIds && !kwQuoteIds.has(item.id)) return false;
-      if (q && !item.text.toLowerCase().includes(q) && !item.sourceLabel.toLowerCase().includes(q)) {
+      if (
+        q &&
+        !item.text.toLowerCase().includes(q) &&
+        !item.sourceLabel.toLowerCase().includes(q)
+      ) {
         return false;
       }
       return true;
     });
-  }, [insights, selectedKwObj, sourceFilter, query]);
+  }, [insights, selectedKwObj, sourceFilter, sentimentFilter, taskFilter, query]);
 
   if (!insights || insights.totalQuotes === 0) {
     return null;
@@ -123,7 +225,7 @@ export function OpenTextInsightsCard({ studyId, insights }: OpenTextInsightsCard
           aria-label="Filter sumber kutipan"
           className="inline-flex flex-wrap rounded-lg border border-mz-border bg-mz-tile p-0.5 text-[11px]"
         >
-          {(['all', 'task_feedback', 'survey_open', 'researcher_note'] as const).map((src) => (
+          {availableSources.map((src) => (
             <button
               key={src}
               type="button"
@@ -193,32 +295,85 @@ export function OpenTextInsightsCard({ studyId, insights }: OpenTextInsightsCard
         </div>
       )}
 
-      {/* Search bar */}
-      <div className="relative">
-        <Search
-          className="w-3.5 h-3.5 text-mz-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-          aria-hidden="true"
-        />
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setShowAllQuotes(false);
-          }}
-          aria-label="Cari kutipan responden"
-          placeholder="Cari kata atau frasa di seluruh kutipan..."
-          className="w-full h-9 pl-8 pr-8 rounded-lg border border-mz-border bg-mz-canvas/60 text-xs text-mz-ink placeholder:text-mz-muted focus:outline-none focus:border-mz-accent"
-        />
-        {query && (
-          <button
-            type="button"
-            aria-label="Hapus pencarian"
-            onClick={() => setQuery('')}
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-mz-muted hover:text-mz-ink cursor-pointer"
+      {/* Search + Sentiment + Task Filter Row */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search
+            className="w-3.5 h-3.5 text-mz-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setShowAllQuotes(false);
+            }}
+            aria-label="Cari kutipan responden"
+            placeholder="Cari kata atau frasa di seluruh kutipan..."
+            className="w-full h-9 pl-8 pr-8 rounded-lg border border-mz-border bg-mz-canvas/60 text-xs text-mz-ink placeholder:text-mz-muted focus:outline-none focus:border-mz-accent"
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="Hapus pencarian"
+              onClick={() => setQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-mz-muted hover:text-mz-ink cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        <div
+          role="group"
+          aria-label="Filter sentimen kutipan"
+          className="inline-flex rounded-lg border border-mz-border bg-mz-tile p-0.5 text-[11px]"
+        >
+          {(
+            [
+              { id: 'all', label: 'Semua' },
+              { id: 'friction', label: 'Friksi' },
+              { id: 'positive', label: 'Positif' },
+              { id: 'neutral', label: 'Netral' },
+            ] as const
+          ).map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              aria-pressed={sentimentFilter === s.id}
+              onClick={() => {
+                setSentimentFilter(s.id);
+                setShowAllQuotes(false);
+              }}
+              className={`px-2 py-1 rounded-md font-medium cursor-pointer ${
+                sentimentFilter === s.id
+                  ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
+                  : 'text-mz-muted hover:text-mz-ink'
+              }`}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
+
+        {availableTasks.length > 1 && (
+          <select
+            aria-label="Filter task kutipan"
+            value={taskFilter}
+            onChange={(e) => {
+              setTaskFilter(e.target.value);
+              setShowAllQuotes(false);
+            }}
+            className="h-9 px-2.5 rounded-lg border border-mz-border bg-mz-surface text-xs text-mz-ink"
           >
-            <X className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
+            <option value="all">Semua Task</option>
+            {availableTasks.map(([idx, lbl]) => (
+              <option key={idx} value={String(idx)}>
+                {lbl}
+              </option>
+            ))}
+          </select>
         )}
       </div>
 
@@ -230,53 +385,128 @@ export function OpenTextInsightsCard({ studyId, insights }: OpenTextInsightsCard
       ) : (
         <div className="space-y-2">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {visibleQuotes.map((q) => (
-              <article
-                key={q.id}
-                className="rounded-xl border border-mz-border bg-mz-canvas/45 p-3 flex flex-col justify-between gap-2.5"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          q.sentiment === 'friction'
-                            ? 'bg-rose-500'
-                            : q.sentiment === 'positive'
-                              ? 'bg-emerald-500'
-                              : 'bg-zinc-400'
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span className="font-semibold text-mz-ink tabular-nums">
-                        {q.participantCode}
-                      </span>
-                      <span className="text-mz-muted truncate">{q.sourceLabel}</span>
+            {visibleQuotes.map((q) => {
+              const replayParams = new URLSearchParams();
+              if (q.missionId) replayParams.set('missionId', q.missionId);
+              if (typeof q.timestampMs === 'number' && q.timestampMs > 0) {
+                replayParams.set('t', String(q.timestampMs));
+              }
+              const replayHref = `/studies/${studyId}/sessions/${q.sessionId}${replayParams.toString() ? `?${replayParams.toString()}` : ''}`;
+
+              return (
+                <article
+                  key={q.id}
+                  className="rounded-xl border border-mz-border bg-mz-canvas/45 p-3 flex flex-col justify-between gap-2.5"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            q.sentiment === 'friction'
+                              ? 'bg-rose-500'
+                              : q.sentiment === 'positive'
+                                ? 'bg-emerald-500'
+                                : 'bg-zinc-400'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        {onSelectRespondent ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectRespondent(q.sessionId)}
+                            className="font-semibold text-mz-ink hover:text-mz-accent hover:underline tabular-nums cursor-pointer"
+                          >
+                            {q.participantCode}
+                          </button>
+                        ) : (
+                          <span className="font-semibold text-mz-ink tabular-nums">
+                            {q.participantCode}
+                          </span>
+                        )}
+                        <span className="text-mz-muted truncate">{q.sourceLabel}</span>
+                      </div>
+                      {typeof q.seqScore === 'number' && (
+                        <span className="px-1.5 py-0.5 rounded bg-mz-tile border border-mz-border text-[10px] font-semibold text-mz-muted tabular-nums shrink-0">
+                          SEQ {q.seqScore}/7
+                        </span>
+                      )}
                     </div>
-                    {typeof q.seqScore === 'number' && (
-                      <span className="px-1.5 py-0.5 rounded bg-mz-tile border border-mz-border text-[10px] font-semibold text-mz-muted tabular-nums shrink-0">
-                        SEQ {q.seqScore}/7
-                      </span>
+                    <p className="text-xs text-mz-ink leading-relaxed">
+                      &ldquo;{highlightMatch(q.text, activeHighlight)}&rdquo;
+                    </p>
+                  </div>
+
+                  <div className="space-y-2 pt-1.5 border-t border-mz-border/60 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-mz-muted">{SOURCE_LABELS[q.source]}</span>
+                      <div className="flex items-center gap-2.5">
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLinkingQuoteId((prev) => (prev === q.id ? null : q.id))
+                            }
+                            className="inline-flex items-center gap-1 font-medium text-mz-muted hover:text-mz-ink cursor-pointer"
+                          >
+                            <BookmarkPlus className="w-3 h-3" aria-hidden="true" />
+                            Ke Isu
+                          </button>
+                        )}
+                        {!readOnly && (
+                          <Link
+                            to={replayHref}
+                            onMouseEnter={() =>
+                              prefetchSessionReplay(queryClient, studyId, q.sessionId)
+                            }
+                            className="inline-flex items-center gap-1 font-semibold text-mz-accent hover:underline"
+                          >
+                            <Play className="w-3 h-3" aria-hidden="true" />
+                            Replay
+                          </Link>
+                        )}
+                      </div>
+                    </div>
+
+                    {!readOnly && linkingQuoteId === q.id && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          disabled={promoteQuoteMutation.isPending}
+                          onClick={() => promoteQuoteMutation.mutate({ quote: q })}
+                          className="px-2 py-1 rounded-md bg-zinc-900 text-white text-[10.5px] font-medium hover:bg-zinc-800 cursor-pointer"
+                        >
+                          + Buat Isu Baru
+                        </button>
+                        {issues.length > 0 && (
+                          <select
+                            aria-label="Tautkan ke isu yang ada"
+                            defaultValue=""
+                            disabled={promoteQuoteMutation.isPending}
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                promoteQuoteMutation.mutate({
+                                  quote: q,
+                                  targetIssueId: e.target.value,
+                                });
+                              }
+                            }}
+                            className="flex-1 min-w-[140px] px-2 py-1 rounded-md border border-mz-border bg-mz-surface text-[10.5px] text-mz-ink"
+                          >
+                            <option value="">Tautkan ke isu yang ada...</option>
+                            {issues.map((iss) => (
+                              <option key={iss.id} value={iss.id}>
+                                [S{iss.severity}] {iss.title}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
                     )}
                   </div>
-                  <p className="text-xs text-mz-ink leading-relaxed">
-                    &ldquo;{highlightMatch(q.text, activeHighlight)}&rdquo;
-                  </p>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-mz-border/60 text-[11px]">
-                  <span className="text-mz-muted">{SOURCE_LABELS[q.source]}</span>
-                  <Link
-                    to={`/studies/${studyId}/sessions/${q.sessionId}${q.missionId ? `?missionId=${encodeURIComponent(q.missionId)}` : ''}`}
-                    onMouseEnter={() => prefetchSessionReplay(queryClient, studyId, q.sessionId)}
-                    className="inline-flex items-center gap-1 font-semibold text-mz-accent hover:underline"
-                  >
-                    <Play className="w-3 h-3" aria-hidden="true" />
-                    Replay
-                  </Link>
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
 
           {filteredQuotes.length > 8 && (

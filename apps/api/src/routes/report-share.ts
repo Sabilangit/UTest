@@ -8,13 +8,19 @@ import {
   persistedReportMetaSchema,
   updateReportShareSchema,
   verifyReportSharePinSchema,
+  type ReportShareConfig,
 } from '@utest/shared';
 import { env, isCookieSecure } from '../config/env.js';
 import { db, ensureReportUpgradeSchema } from '../db/index.js';
 import { pageSnapshots, studies } from '../db/schema.js';
 import { requireAuth, type AuthVariables } from '../middleware/auth.js';
 import { invalidateStudyCache } from '../services/cache.js';
-import { getStudyAnalyticsAndTables } from '../services/report-tables.js';
+import { getStudyPathAnalysis } from '../services/path-analysis.js';
+import {
+  getStudyAnalyticsAndTables,
+  hasActiveSegmentationFilters,
+  parseSegmentationFilters,
+} from '../services/report-tables.js';
 import { getStudyReportVisuals } from '../services/report-visuals.js';
 import { apiError } from '../utils/api-error.js';
 import { getOwnedStudy } from '../utils/study-access.js';
@@ -59,9 +65,13 @@ reportSettingsRoutes.get('/:studyId/report-settings', async (c) => {
   const { error, study } = await getOwnedStudy(c, studyId, user.sub);
   if (error || !study) return error;
 
-  const shareConfig = study.reportShareConfig ?? {
+  const shareConfig: ReportShareConfig = study.reportShareConfig ?? {
     anonymizeParticipants: true,
-    defaultFormat: 'executive' as const,
+    defaultFormat: 'executive',
+    expiresAt: null,
+    viewCount: 0,
+    lastViewedAt: null,
+    allowInteractiveExplore: true,
   };
 
   return c.json({
@@ -72,6 +82,10 @@ reportSettingsRoutes.get('/:studyId/report-settings', async (c) => {
       hasPin: Boolean(study.reportSharePinHash),
       anonymizeParticipants: shareConfig.anonymizeParticipants !== false,
       defaultFormat: shareConfig.defaultFormat ?? 'executive',
+      expiresAt: shareConfig.expiresAt ?? null,
+      viewCount: shareConfig.viewCount ?? 0,
+      lastViewedAt: shareConfig.lastViewedAt ?? null,
+      allowInteractiveExplore: shareConfig.allowInteractiveExplore !== false,
       shareUrl:
         study.reportShareEnabled && study.reportShareToken
           ? `${env.APP_URL}/r/${study.reportShareToken}`
@@ -127,9 +141,21 @@ reportSettingsRoutes.put('/:studyId/report-share', async (c) => {
     nextPinHash = await bcrypt.hash(parsed.data.pin, 10);
   }
 
-  const nextShareConfig = {
+  const prevShareConfig = study.reportShareConfig ?? {
+    anonymizeParticipants: true,
+    defaultFormat: 'executive' as const,
+  };
+
+  const nextShareConfig: ReportShareConfig = {
     anonymizeParticipants: parsed.data.anonymizeParticipants !== false,
     defaultFormat: parsed.data.defaultFormat ?? 'executive',
+    expiresAt:
+      parsed.data.expiresAt === undefined
+        ? (prevShareConfig.expiresAt ?? null)
+        : parsed.data.expiresAt,
+    allowInteractiveExplore: parsed.data.allowInteractiveExplore !== false,
+    viewCount: parsed.data.regenerateToken ? 0 : (prevShareConfig.viewCount ?? 0),
+    lastViewedAt: parsed.data.regenerateToken ? null : (prevShareConfig.lastViewedAt ?? null),
   };
 
   await db
@@ -151,6 +177,10 @@ reportSettingsRoutes.put('/:studyId/report-share', async (c) => {
       hasPin: Boolean(nextPinHash),
       anonymizeParticipants: nextShareConfig.anonymizeParticipants,
       defaultFormat: nextShareConfig.defaultFormat,
+      expiresAt: nextShareConfig.expiresAt ?? null,
+      viewCount: nextShareConfig.viewCount ?? 0,
+      lastViewedAt: nextShareConfig.lastViewedAt ?? null,
+      allowInteractiveExplore: nextShareConfig.allowInteractiveExplore !== false,
       shareUrl: parsed.data.enabled ? `${env.APP_URL}/r/${nextToken}` : null,
     },
   });
@@ -189,6 +219,27 @@ publicReportRoutes.get('/:shareToken', async (c) => {
     return apiError(c, 404, 'NOT_FOUND', 'Laporan publik tidak ditemukan atau sudah dinonaktifkan.');
   }
 
+  const shareConfig: ReportShareConfig = study.reportShareConfig ?? {
+    anonymizeParticipants: true,
+    defaultFormat: 'executive',
+    expiresAt: null,
+    viewCount: 0,
+    lastViewedAt: null,
+    allowInteractiveExplore: true,
+  };
+
+  if (shareConfig.expiresAt) {
+    const expMs = Date.parse(shareConfig.expiresAt);
+    if (Number.isFinite(expMs) && Date.now() > expMs) {
+      return c.json({
+        locked: false,
+        expired: true,
+        studyTitle: study.title,
+        expiresAt: shareConfig.expiresAt,
+      });
+    }
+  }
+
   if (study.reportSharePinHash) {
     const unlocked = await hasValidReportPinCookie(c, shareToken);
     if (!unlocked) {
@@ -200,19 +251,34 @@ publicReportRoutes.get('/:shareToken', async (c) => {
     }
   }
 
-  const [bundle, visuals] = await Promise.all([
-    getStudyAnalyticsAndTables(study.id, undefined, study),
+  const filters = parseSegmentationFilters(c);
+  const allowInteractive = shareConfig.allowInteractiveExplore !== false;
+  const effectiveFilters = allowInteractive ? filters : undefined;
+
+  const [bundle, visuals, pathData] = await Promise.all([
+    getStudyAnalyticsAndTables(study.id, effectiveFilters, study),
     getStudyReportVisuals(study, { shareToken }),
+    allowInteractive ? getStudyPathAnalysis(study, effectiveFilters) : Promise.resolve({ tasks: [] }),
   ]);
 
   if (!bundle) {
     return apiError(c, 404, 'NOT_FOUND', 'Data laporan tidak tersedia.');
   }
 
-  const shareConfig = study.reportShareConfig ?? {
-    anonymizeParticipants: true,
-    defaultFormat: 'executive' as const,
-  };
+  // Increment view counter only on unfiltered initial loads (non-blocking)
+  if (!hasActiveSegmentationFilters(filters)) {
+    const nextConfig: ReportShareConfig = {
+      ...shareConfig,
+      viewCount: (shareConfig.viewCount ?? 0) + 1,
+      lastViewedAt: new Date().toISOString(),
+    };
+    void db
+      .update(studies)
+      .set({ reportShareConfig: nextConfig })
+      .where(eq(studies.id, study.id))
+      .catch(() => {});
+  }
+
   const anonymize = shareConfig.anonymizeParticipants !== false;
 
   const safeProfiles = bundle.tables.profiles.map((p) => ({
@@ -222,8 +288,11 @@ publicReportRoutes.get('/:shareToken', async (c) => {
 
   return c.json({
     locked: false,
+    expired: false,
     defaultFormat: shareConfig.defaultFormat ?? 'executive',
     anonymized: anonymize,
+    allowInteractiveExplore: allowInteractive,
+    expiresAt: shareConfig.expiresAt ?? null,
     reportMeta: study.reportMeta ?? null,
     study: bundle.study,
     analytics: bundle.analytics,
@@ -233,6 +302,7 @@ publicReportRoutes.get('/:shareToken', async (c) => {
       profiles: safeProfiles,
     },
     visuals,
+    paths: pathData.tasks,
   });
 });
 

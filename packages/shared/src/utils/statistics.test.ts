@@ -7,6 +7,8 @@ import {
   computeCronbachAlpha,
   computeDescriptiveStats,
   computeSusAdvancedStats,
+  computeTwoProportionSignificance,
+  computeWelchTTest,
   getSauroLewisCgs,
   selectApaReferences,
 } from './statistics.js';
@@ -239,5 +241,47 @@ describe('Advanced Usability Statistics (ISO 25062 & Sauro-Lewis)', () => {
     assert.equal(cmp.susScore.direction, 'improved');
     assert.equal(cmp.susScore.delta, 19);
     assert.equal(cmp.tasks.length, 1);
+  });
+
+  it('computes two-proportion Fisher exact & z-test significance accurately', () => {
+    // Fisher exact small sample: 2/10 (20%) vs 9/10 (90%) -> highly significant
+    const sig = computeTwoProportionSignificance(2, 10, 9, 10);
+    assert.equal(sig.method, 'fisher_exact');
+    assert.equal(sig.significant, true);
+    assert.ok(sig.pValue !== null && sig.pValue < 0.01);
+    assert.equal(sig.diffPct, 70);
+
+    // Small sample non-significant: 5/10 vs 6/10
+    const nonSig = computeTwoProportionSignificance(5, 10, 6, 10);
+    assert.equal(nonSig.method, 'fisher_exact');
+    assert.equal(nonSig.significant, false);
+    assert.ok(nonSig.pValue !== null && nonSig.pValue > 0.5);
+
+    // Large sample uses two_proportion_z: 80/150 vs 125/150
+    const large = computeTwoProportionSignificance(80, 150, 125, 150);
+    assert.equal(large.method, 'two_proportion_z');
+    assert.equal(large.significant, true);
+    assert.ok(large.pValue !== null && large.pValue < 0.001);
+
+    // Insufficient sample
+    const insuff = computeTwoProportionSignificance(1, 1, 2, 2);
+    assert.equal(insuff.method, 'insufficient');
+    assert.equal(insuff.pValue, null);
+    assert.equal(insuff.significant, false);
+  });
+
+  it('computes two-tailed Welch t-test for continuous UX metrics', () => {
+    const sig = computeWelchTTest([45, 50, 52, 48, 55], [78, 82, 85, 80, 75]);
+    assert.equal(sig.significant, true);
+    assert.ok(sig.pValue !== null && sig.pValue < 0.001);
+    assert.equal(sig.diff, 30);
+
+    const same = computeWelchTTest([70, 72, 68, 71], [69, 71, 70, 72]);
+    assert.equal(same.significant, false);
+    assert.ok(same.pValue !== null && same.pValue > 0.5);
+
+    const small = computeWelchTTest([70], [80, 85]);
+    assert.equal(small.pValue, null);
+    assert.equal(small.significant, false);
   });
 });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   Columns2,
   GitBranch,
+  List,
+  Network,
   Play,
   Repeat2,
   XCircle,
@@ -22,11 +24,207 @@ interface PathAnalysisCardProps {
   targetType: 'web' | 'prototype';
   analysis?: MissionPathAnalysis | null;
   isLoading?: boolean;
+  readOnly?: boolean;
   retestLink?: {
     sourceStudyId: string;
     sourceMissionId: string;
     targetMissionId: string;
   } | null;
+}
+
+function PathFlowDiagram({ analysis }: { analysis: MissionPathAnalysis }) {
+  const transitions = analysis.transitions ?? [];
+
+  const graph = useMemo(() => {
+    const colMap = new Map<
+      number,
+      Map<string, { key: string; label: string; count: number; issueClicks: number }>
+    >();
+    const touchNode = (depth: number, key: string, label: string, count: number, issue: number) => {
+      let col = colMap.get(depth);
+      if (!col) {
+        col = new Map();
+        colMap.set(depth, col);
+      }
+      const prev = col.get(key);
+      if (prev) {
+        prev.count = Math.max(prev.count, count);
+        prev.issueClicks += issue;
+      } else {
+        col.set(key, { key, label, count, issueClicks: issue });
+      }
+    };
+
+    const incomingCount = new Map<string, number>();
+    const outgoingCount = new Map<string, number>();
+    for (const e of transitions) {
+      const fId = `${e.fromDepth}:${e.fromKey}`;
+      const tId = `${e.toDepth}:${e.toKey}`;
+      outgoingCount.set(fId, (outgoingCount.get(fId) ?? 0) + e.count);
+      incomingCount.set(tId, (incomingCount.get(tId) ?? 0) + e.count);
+    }
+
+    for (const e of transitions) {
+      const fId = `${e.fromDepth}:${e.fromKey}`;
+      const tId = `${e.toDepth}:${e.toKey}`;
+      touchNode(
+        e.fromDepth,
+        e.fromKey,
+        e.fromLabel,
+        Math.max(outgoingCount.get(fId) ?? e.count, incomingCount.get(fId) ?? 0),
+        e.issueClicks,
+      );
+      touchNode(
+        e.toDepth,
+        e.toKey,
+        e.toLabel,
+        Math.max(incomingCount.get(tId) ?? e.count, outgoingCount.get(tId) ?? 0),
+        0,
+      );
+    }
+
+    const depths = Array.from(colMap.keys()).sort((a, b) => a - b).slice(0, 6);
+    const colW = 165;
+    const gapX = 56;
+    const nodeH = 44;
+    const gapY = 14;
+    const padX = 16;
+    const padY = 26;
+
+    const positions = new Map<
+      string,
+      { x: number; y: number; w: number; h: number; label: string; count: number; issueClicks: number }
+    >();
+    let maxRows = 1;
+
+    depths.forEach((d, cIdx) => {
+      const items = Array.from(colMap.get(d)!.values())
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 5);
+      maxRows = Math.max(maxRows, items.length);
+      items.forEach((node, rIdx) => {
+        positions.set(`${d}:${node.key}`, {
+          x: padX + cIdx * (colW + gapX),
+          y: padY + rIdx * (nodeH + gapY),
+          w: colW,
+          h: nodeH,
+          label: node.label,
+          count: node.count,
+          issueClicks: node.issueClicks,
+        });
+      });
+    });
+
+    const width = Math.max(460, padX * 2 + depths.length * colW + Math.max(0, depths.length - 1) * gapX);
+    const height = Math.max(150, padY * 2 + maxRows * nodeH + Math.max(0, maxRows - 1) * gapY);
+    return { depths, positions, width, height };
+  }, [transitions]);
+
+  if (transitions.length === 0) {
+    return (
+      <div className="text-xs text-mz-muted text-center py-6 border border-dashed border-mz-border rounded-xl">
+        Belum ada transisi antar langkah yang tercatat untuk diagram alur.
+      </div>
+    );
+  }
+
+  const maxEdge = Math.max(1, ...transitions.map((t) => t.count));
+
+  return (
+    <div className="rounded-xl border border-mz-border bg-mz-canvas/50 p-3 overflow-x-auto">
+      <svg
+        width={graph.width}
+        height={graph.height}
+        viewBox={`0 0 ${graph.width} ${graph.height}`}
+        role="img"
+        aria-label="Diagram alur transisi langkah responden"
+        className="block select-none"
+      >
+        {graph.depths.map((d, cIdx) => (
+          <text
+            key={`hdr-${d}`}
+            x={16 + cIdx * (165 + 56) + 82}
+            y={14}
+            textAnchor="middle"
+            className="fill-current text-mz-muted text-[10px] font-semibold uppercase"
+          >
+            Langkah {d + 1}
+          </text>
+        ))}
+
+        {/* Curved weighted edges */}
+        {transitions.map((edge, idx) => {
+          const fromPos = graph.positions.get(`${edge.fromDepth}:${edge.fromKey}`);
+          const toPos = graph.positions.get(`${edge.toDepth}:${edge.toKey}`);
+          if (!fromPos || !toPos) return null;
+          const x1 = fromPos.x + fromPos.w;
+          const y1 = fromPos.y + fromPos.h / 2;
+          const x2 = toPos.x;
+          const y2 = toPos.y + toPos.h / 2;
+          const cx = (x1 + x2) / 2;
+          const strokeW = Math.max(1.5, Math.min(10, (edge.count / maxEdge) * 9));
+          return (
+            <g key={`edge-${idx}`}>
+              <path
+                d={`M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`}
+                fill="none"
+                stroke={edge.issueClicks > 0 ? '#E11D48' : '#2563EB'}
+                strokeOpacity={0.32}
+                strokeWidth={strokeW}
+              />
+              <title>{`${edge.fromLabel} → ${edge.toLabel}: ${edge.count} responden (${edge.pct}%)`}</title>
+              <text
+                x={cx}
+                y={(y1 + y2) / 2 - 4}
+                textAnchor="middle"
+                className="fill-current text-mz-ink text-[9.5px] font-semibold"
+              >
+                {edge.count} ({edge.pct}%)
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Nodes */}
+        {Array.from(graph.positions.entries()).map(([id, pos]) => {
+          const hasIssue = pos.issueClicks > 0;
+          const shortLabel = pos.label.length > 21 ? `${pos.label.slice(0, 19)}…` : pos.label;
+          return (
+            <g key={id}>
+              <rect
+                x={pos.x}
+                y={pos.y}
+                width={pos.w}
+                height={pos.h}
+                rx={8}
+                className={
+                  hasIssue
+                    ? 'fill-rose-50 dark:fill-rose-950/60 stroke-rose-300 dark:stroke-rose-500/50'
+                    : 'fill-white dark:fill-zinc-900 stroke-zinc-200 dark:stroke-zinc-700'
+                }
+                strokeWidth={1.25}
+              />
+              <title>{`${pos.label} · ${pos.count} kunjungan${hasIssue ? ` · ${pos.issueClicks} klik bermasalah` : ''}`}</title>
+              <text
+                x={pos.x + 10}
+                y={pos.y + 18}
+                className="fill-current text-mz-ink text-[10.5px] font-semibold"
+              >
+                {shortLabel}
+              </text>
+              <text
+                x={pos.x + 10}
+                y={pos.y + 33}
+                className="fill-current text-mz-muted text-[9.5px]"
+              >
+                {pos.count} resp.{hasIssue ? ` · !${pos.issueClicks} friksi` : ''}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
 }
 
 type PathCompareMode = 'off' | 'device' | 'outcome' | 'retest';
@@ -193,11 +391,14 @@ export function PathAnalysisCard({
   targetType,
   analysis,
   isLoading = false,
+  readOnly = false,
   retestLink = null,
 }: PathAnalysisCardProps) {
   const queryClient = useQueryClient();
   const [outcomeFilter, setOutcomeFilter] = useState<'all' | PathOutcome>('all');
   const [compareMode, setCompareMode] = useState<PathCompareMode>('off');
+  const [viewMode, setViewMode] = useState<'list' | 'flow'>('list');
+  const [showAllPaths, setShowAllPaths] = useState(false);
   const [expandedSig, setExpandedSig] = useState<string | null>(null);
 
   const canCompareRetest = Boolean(
@@ -274,41 +475,78 @@ export function PathAnalysisCard({
           </p>
         </div>
 
-        {/* Compare Mode + Filter Pills */}
+        {/* Compare Mode + View Mode + Filter Pills */}
         <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label="Mode perbandingan jalur"
-            className="inline-flex flex-wrap items-center rounded-lg border border-mz-border bg-mz-tile p-0.5 text-[11px]"
-          >
-            <span className="inline-flex items-center px-1.5 text-mz-muted">
-              <Columns2 className="w-3 h-3" aria-hidden="true" />
-            </span>
-            {(
-              [
-                { id: 'off', label: 'Tunggal' },
-                { id: 'device', label: 'Desktop vs Mobile' },
-                { id: 'outcome', label: 'Sukses vs Gagal' },
-                ...(canCompareRetest ? [{ id: 'retest' as const, label: 'Before vs After' }] : []),
-              ] as const
-            ).map((opt) => (
+          {!readOnly && (
+            <div
+              role="group"
+              aria-label="Mode perbandingan jalur"
+              className="inline-flex flex-wrap items-center rounded-lg border border-mz-border bg-mz-tile p-0.5 text-[11px]"
+            >
+              <span className="inline-flex items-center px-1.5 text-mz-muted">
+                <Columns2 className="w-3 h-3" aria-hidden="true" />
+              </span>
+              {(
+                [
+                  { id: 'off', label: 'Tunggal' },
+                  { id: 'device', label: 'Desktop vs Mobile' },
+                  { id: 'outcome', label: 'Sukses vs Gagal' },
+                  ...(canCompareRetest ? [{ id: 'retest' as const, label: 'Before vs After' }] : []),
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={compareMode === opt.id}
+                  onClick={() => setCompareMode(opt.id)}
+                  className={`px-2 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                    compareMode === opt.id
+                      ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
+                      : 'text-mz-muted hover:text-mz-ink'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {compareMode === 'off' && (
+            <div
+              role="group"
+              aria-label="Tampilan jalur"
+              className="inline-flex items-center rounded-lg border border-mz-border bg-mz-tile p-0.5 text-[11px]"
+            >
               <button
-                key={opt.id}
                 type="button"
-                aria-pressed={compareMode === opt.id}
-                onClick={() => setCompareMode(opt.id)}
-                className={`px-2 py-1 rounded-md font-medium cursor-pointer transition-colors ${
-                  compareMode === opt.id
+                aria-pressed={viewMode === 'list'}
+                onClick={() => setViewMode('list')}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-medium cursor-pointer ${
+                  viewMode === 'list'
                     ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
                     : 'text-mz-muted hover:text-mz-ink'
                 }`}
               >
-                {opt.label}
+                <List className="w-3 h-3" aria-hidden="true" />
+                Daftar Rute
               </button>
-            ))}
-          </div>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'flow'}
+                onClick={() => setViewMode('flow')}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md font-medium cursor-pointer ${
+                  viewMode === 'flow'
+                    ? 'bg-mz-surface text-mz-accent font-semibold shadow-xs'
+                    : 'text-mz-muted hover:text-mz-ink'
+                }`}
+              >
+                <Network className="w-3 h-3" aria-hidden="true" />
+                Diagram Alur
+              </button>
+            </div>
+          )}
 
-          {compareMode === 'off' && (
+          {compareMode === 'off' && viewMode === 'list' && (
             <div
               role="group"
               aria-label="Filter tipe jalur"
@@ -503,159 +741,178 @@ export function PathAnalysisCard({
         </div>
       </div>
 
-      {/* Grouped Paths List */}
-      <div className="space-y-2.5">
-        {filteredPaths.length === 0 ? (
-          <div className="text-xs text-mz-muted text-center py-6 border border-dashed border-mz-border rounded-xl">
-            Tidak ada jalur responden pada kategori ini.
-          </div>
-        ) : (
-          filteredPaths.slice(0, 8).map((path, idx) => {
-            const meta = OUTCOME_META[path.outcome];
-            const OutcomeIcon = meta.icon;
-            const isExpanded = expandedSig === path.signature;
-            return (
-              <div
-                key={path.signature}
-                className="rounded-xl border border-mz-border bg-mz-canvas/50 p-3.5 space-y-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] font-bold text-mz-muted tabular-nums">
-                      #{idx + 1}
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${meta.pillCls}`}
-                    >
-                      <OutcomeIcon className="w-3 h-3" aria-hidden="true" />
-                      {meta.label}
-                    </span>
-                    {path.hasLoop && (
-                      <span className="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-[10px] font-semibold">
-                        Bolak-balik
+      {/* Flow Diagram or Grouped Paths List */}
+      {viewMode === 'flow' ? (
+        <PathFlowDiagram analysis={analysis} />
+      ) : (
+        <div className="space-y-2.5">
+          {filteredPaths.length === 0 ? (
+            <div className="text-xs text-mz-muted text-center py-6 border border-dashed border-mz-border rounded-xl">
+              Tidak ada jalur responden pada kategori ini.
+            </div>
+          ) : (
+            (showAllPaths ? filteredPaths : filteredPaths.slice(0, 8)).map((path, idx) => {
+              const meta = OUTCOME_META[path.outcome];
+              const OutcomeIcon = meta.icon;
+              const isExpanded = expandedSig === path.signature;
+              return (
+                <div
+                  key={path.signature}
+                  className="rounded-xl border border-mz-border bg-mz-canvas/50 p-3.5 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-bold text-mz-muted tabular-nums">
+                        #{idx + 1}
                       </span>
-                    )}
-                    <span className="text-mz-muted tabular-nums">
-                      {path.steps.length} langkah · rata-rata {path.avgDurationSec} dtk
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2.5 tabular-nums">
-                    <span className="font-bold text-mz-ink">
-                      {path.pct}%{' '}
-                      <span className="font-normal text-mz-muted">
-                        ({path.respondentCount} resp.)
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${meta.pillCls}`}
+                      >
+                        <OutcomeIcon className="w-3 h-3" aria-hidden="true" />
+                        {meta.label}
                       </span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setExpandedSig(isExpanded ? null : path.signature)}
-                      className="text-[11px] font-semibold text-mz-accent hover:underline cursor-pointer"
-                    >
-                      {isExpanded ? 'Tutup Responden' : 'Lihat Responden'}
-                    </button>
-                  </div>
-                </div>
+                      {path.hasLoop && (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 text-[10px] font-semibold">
+                          Bolak-balik
+                        </span>
+                      )}
+                      <span className="text-mz-muted tabular-nums">
+                        {path.steps.length} langkah · rata-rata {path.avgDurationSec} dtk
+                      </span>
+                    </div>
 
-                {/* Horizontal Visual Step Flow */}
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                  {path.steps.map((step, sIdx) => (
-                    <div key={`${step.key}-${sIdx}`} className="flex items-center gap-1.5 shrink-0">
-                      {step.imageUrl ? (
-                        <div
-                          className={`w-[86px] rounded-lg border overflow-hidden bg-mz-surface ${
-                            step.issueClicks > 0
-                              ? 'border-rose-300 dark:border-rose-500/50'
-                              : 'border-mz-border'
-                          }`}
+                    <div className="flex items-center gap-2.5 tabular-nums">
+                      <span className="font-bold text-mz-ink">
+                        {path.pct}%{' '}
+                        <span className="font-normal text-mz-muted">
+                          ({path.respondentCount} resp.)
+                        </span>
+                      </span>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          onClick={() => setExpandedSig(isExpanded ? null : path.signature)}
+                          className="text-[11px] font-semibold text-mz-accent hover:underline cursor-pointer"
                         >
-                          <div className="h-[64px] bg-mz-tile flex items-center justify-center overflow-hidden p-1">
-                            <img
-                              src={step.imageUrl}
-                              alt={step.label}
-                              loading="lazy"
-                              className="max-h-full max-w-full object-contain rounded-xs"
-                            />
+                          {isExpanded ? 'Tutup Responden' : 'Lihat Responden'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Horizontal Visual Step Flow */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    {path.steps.map((step, sIdx) => (
+                      <div key={`${step.key}-${sIdx}`} className="flex items-center gap-1.5 shrink-0">
+                        {step.imageUrl ? (
+                          <div
+                            className={`w-[86px] rounded-lg border overflow-hidden bg-mz-surface ${
+                              step.issueClicks > 0
+                                ? 'border-rose-300 dark:border-rose-500/50'
+                                : 'border-mz-border'
+                            }`}
+                          >
+                            <div className="h-[64px] bg-mz-tile flex items-center justify-center overflow-hidden p-1">
+                              <img
+                                src={step.imageUrl}
+                                alt={step.label}
+                                loading="lazy"
+                                className="max-h-full max-w-full object-contain rounded-xs"
+                              />
+                            </div>
+                            <div className="px-1.5 py-1 border-t border-mz-border">
+                              <div
+                                className="text-[10px] font-medium text-mz-ink truncate"
+                                title={step.label}
+                              >
+                                {step.label}
+                              </div>
+                              <div className="text-[9px] text-mz-muted tabular-nums flex items-center justify-between">
+                                <span>{step.clickCount} klik</span>
+                                {step.issueClicks > 0 && (
+                                  <span className="text-rose-600 dark:text-rose-400 font-semibold">
+                                    !{step.issueClicks}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                          <div className="px-1.5 py-1 border-t border-mz-border">
+                        ) : (
+                          <div
+                            className={`px-2.5 py-1.5 rounded-lg border text-xs bg-mz-surface max-w-[200px] ${
+                              step.issueClicks > 0
+                                ? 'border-rose-300 dark:border-rose-500/50'
+                                : 'border-mz-border'
+                            }`}
+                          >
                             <div
-                              className="text-[10px] font-medium text-mz-ink truncate"
+                              className="font-mono text-[11px] font-medium text-mz-ink truncate"
                               title={step.label}
                             >
                               {step.label}
                             </div>
-                            <div className="text-[9px] text-mz-muted tabular-nums flex items-center justify-between">
+                            <div className="text-[10px] text-mz-muted tabular-nums mt-0.5 flex items-center gap-1.5">
                               <span>{step.clickCount} klik</span>
                               {step.issueClicks > 0 && (
                                 <span className="text-rose-600 dark:text-rose-400 font-semibold">
-                                  !{step.issueClicks}
+                                  · {step.issueClicks} isu
                                 </span>
                               )}
                             </div>
                           </div>
-                        </div>
-                      ) : (
-                        <div
-                          className={`px-2.5 py-1.5 rounded-lg border text-xs bg-mz-surface max-w-[200px] ${
-                            step.issueClicks > 0
-                              ? 'border-rose-300 dark:border-rose-500/50'
-                              : 'border-mz-border'
-                          }`}
-                        >
-                          <div
-                            className="font-mono text-[11px] font-medium text-mz-ink truncate"
-                            title={step.label}
-                          >
-                            {step.label}
-                          </div>
-                          <div className="text-[10px] text-mz-muted tabular-nums mt-0.5 flex items-center gap-1.5">
-                            <span>{step.clickCount} klik</span>
-                            {step.issueClicks > 0 && (
-                              <span className="text-rose-600 dark:text-rose-400 font-semibold">
-                                · {step.issueClicks} isu
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                      {sIdx < path.steps.length - 1 && (
-                        <ArrowRight
-                          className="w-3.5 h-3.5 text-mz-muted/70 shrink-0"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                {/* Expandable Respondent Replay Links */}
-                {isExpanded && (
-                  <div className="pt-2.5 border-t border-mz-border flex flex-wrap gap-1.5">
-                    {path.participants.map((p) => (
-                      <Link
-                        key={p.sessionId}
-                        to={`/studies/${studyId}/sessions/${p.sessionId}`}
-                        onMouseEnter={() => prefetchSessionReplay(queryClient, studyId, p.sessionId)}
-                        onFocus={() => prefetchSessionReplay(queryClient, studyId, p.sessionId)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-mz-border bg-mz-surface hover:border-mz-accent text-xs text-mz-ink transition-colors tabular-nums"
-                      >
-                        <Play className="w-3 h-3 text-mz-accent" aria-hidden="true" />
-                        <span className="font-semibold">{p.participantCode}</span>
-                        <span className="text-mz-muted">{p.durationSec} dtk</span>
-                        {p.usedHint && (
-                          <span className="text-[10px] text-amber-700 dark:text-amber-300 font-medium">
-                            +Hint
-                          </span>
                         )}
-                      </Link>
+                        {sIdx < path.steps.length - 1 && (
+                          <ArrowRight
+                            className="w-3.5 h-3.5 text-mz-muted/70 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </div>
                     ))}
                   </div>
-                )}
-              </div>
-            );
-          })
-        )}
-      </div>
+
+                  {/* Expandable Respondent Replay Links (deep-linked to missionId) */}
+                  {!readOnly && isExpanded && (
+                    <div className="pt-2.5 border-t border-mz-border flex flex-wrap gap-1.5">
+                      {path.participants.map((p) => (
+                        <Link
+                          key={p.sessionId}
+                          to={`/studies/${studyId}/sessions/${p.sessionId}?missionId=${encodeURIComponent(analysis.missionId)}`}
+                          onMouseEnter={() => prefetchSessionReplay(queryClient, studyId, p.sessionId)}
+                          onFocus={() => prefetchSessionReplay(queryClient, studyId, p.sessionId)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-mz-border bg-mz-surface hover:border-mz-accent text-xs text-mz-ink transition-colors tabular-nums"
+                        >
+                          <Play className="w-3 h-3 text-mz-accent" aria-hidden="true" />
+                          <span className="font-semibold">{p.participantCode}</span>
+                          <span className="text-mz-muted">{p.durationSec} dtk</span>
+                          {p.usedHint && (
+                            <span className="text-[10px] text-amber-700 dark:text-amber-300 font-medium">
+                              +Hint
+                            </span>
+                          )}
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+          {filteredPaths.length > 8 && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => setShowAllPaths((v) => !v)}
+                className="text-xs font-semibold text-mz-accent hover:underline cursor-pointer"
+              >
+                {showAllPaths
+                  ? 'Tampilkan 8 rute teratas'
+                  : `Tampilkan semua ${filteredPaths.length} rute`}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Drop-off / Friction Screen Hotspots */}
       {analysis.dropoffHotspots.length > 0 && (

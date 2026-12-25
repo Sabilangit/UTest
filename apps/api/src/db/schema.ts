@@ -32,6 +32,7 @@ import {
   type PrototypeScreenMeta,
   type PrototypeTriggerConfig,
   type PersistedReportMeta,
+  type ReportShareConfig,
 } from '@utest/shared';
 
 export const bytea = customType<{ data: Buffer; driverData: Buffer }>({
@@ -186,10 +187,7 @@ export const studies = pgTable(
     reportShareEnabled: boolean('report_share_enabled').default(false).notNull(),
     reportSharePinHash: text('report_share_pin_hash'),
     reportShareConfig: jsonb('report_share_config')
-      .$type<{
-        anonymizeParticipants: boolean;
-        defaultFormat: 'executive' | 'academic' | 'summary';
-      } | null>()
+      .$type<ReportShareConfig | null>()
       .default(null),
 
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -590,6 +588,7 @@ export const studyIssues = pgTable(
     missionId: uuid('mission_id').references(() => missions.id, { onDelete: 'set null' }),
     title: varchar('title', { length: 200 }).notNull(),
     description: text('description').default('').notNull(),
+    recommendation: text('recommendation').default('').notNull(),
     severity: smallint('severity').default(2).notNull(),
     status: varchar('status', { length: 24 }).default('open').notNull(),
     tag: varchar('tag', { length: 64 }).default('').notNull(),

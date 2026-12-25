@@ -195,7 +195,7 @@ export async function getStudyReportVisuals(
 
     const imageUrl = opts?.shareToken
       ? `/api/public/reports/${encodeURIComponent(opts.shareToken)}/snapshot/${snap.id}`
-      : `/api/studies/${study.id}/heatmap/snapshot/${snap.id}`;
+      : `/api/studies/${study.id}/snapshots/${snap.id}/asset`;
 
     visuals.push({
       missionId: m.id,
