@@ -34,6 +34,7 @@ interface ExecutiveReportPreviewProps {
   data: PrintReportData;
   metrics: UsabilityMetricsSummary;
   meta: AcademicReportMeta;
+  sections?: { sus?: boolean; susDiagnostics?: boolean };
   visuals?: ReportTaskVisual[];
   printDate: string;
   anonymizedBanner?: boolean;
@@ -43,6 +44,7 @@ export function ExecutiveReportPreview({
   data,
   metrics,
   meta,
+  sections,
   visuals = [],
   printDate,
   anonymizedBanner = false,
@@ -375,14 +377,14 @@ export function ExecutiveReportPreview({
       )}
 
       {/* SUS Benchmark, Subscales & Diagnostics */}
-      {data.sus.avgSusScore !== null && (
+      {sections?.sus !== false && data.sus.avgSusScore !== null && (
         <section className="space-y-4 break-inside-avoid">
           <h2 className="text-sm font-bold text-zinc-900 uppercase tracking-wider">
             Kepuasan Pengguna (SUS), Sub-Skala &amp; Diagnostik
           </h2>
           <SusRatingRuler score={data.sus.avgSusScore} variant="semantic" />
           <SusSubscaleBenchmarkCard susStats={susAdv} variant="semantic" />
-          {susConverted.length > 0 && (
+          {sections?.susDiagnostics !== false && susConverted.length > 0 && (
             <div className="rounded-xl border border-zinc-200 bg-white p-4 space-y-3">
               <h3 className="text-xs font-semibold text-zinc-900">
                 Profil Kontribusi per Butir SUS (Q1–Q10)

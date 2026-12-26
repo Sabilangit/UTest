@@ -13,7 +13,6 @@ import {
   type TaskScenarioRow,
   type UsabilityMetricsSummary,
 } from '@utest/shared';
-import { formatOffset } from './ReplayViewer.js';
 import {
   HeatmapVisualCard,
   SusItemDiagnosticChart,
@@ -28,6 +27,7 @@ import type { AcademicPdfSections } from '../utils/academicPdf.js';
 import {
   HINT_LABEL,
   fmtDec,
+  formatOffsetMs,
   parseAcademicAuthors,
   type AcademicReportMeta,
   type PrintReportData,
@@ -83,6 +83,36 @@ export function AcademicReportPreview({
     .map((l) => l.trim())
     .filter(Boolean);
 
+  let sectionCode = 65; // 'A'
+  const nextLetter = () => String.fromCharCode(sectionCode++);
+  const scenarioLetter = sections.scenarios && scenarios.length > 0 ? nextLetter() : '';
+  const utLetter =
+    sections.quantitative || sections.qualitative || sections.issues ? nextLetter() : '';
+  const susLetter = sections.sus ? nextLetter() : '';
+  const showCrossTabs = sections.crossTabs !== false && (data.crossTabs?.length ?? 0) > 0;
+  const crossTabLetter = showCrossTabs ? nextLetter() : '';
+  const showStats = meta.includeStatistics !== false;
+  const statsLetter = showStats ? nextLetter() : '';
+  const activeVisuals = meta.includeHeatmapThumbnails !== false ? visuals : [];
+  const heatmapLetter = activeVisuals.length > 0 ? nextLetter() : '';
+
+  const susConverted = data.sus.calculationTable.map((c) => c.convertedScores);
+  const susDiagnostics = computeSusItemDiagnostics(susConverted);
+  const susAdv = computeSusAdvancedStats(
+    susConverted,
+    data.sus.calculationTable.map((c) => c.totalScore),
+  );
+  const compCI = computeAdjustedWaldCI(metrics.totalSuccesses, metrics.totalOpportunities);
+  const digest = buildExecutiveDigest({
+    studyTitle: data.study.title,
+    participantCount: data.profiles.length,
+    metrics,
+    tasks: data.tasks,
+    susConvertedRows: susConverted,
+    avgSusScore: data.sus.avgSusScore,
+    issues,
+  });
+
   let tblNum = 0;
   const tblLabels: { label: string; id: string }[] = [];
   const registerTable = (label: string, id: string) => {
@@ -120,6 +150,27 @@ export function AcademicReportPreview({
     sections.profiles && data.profiles.length > 0
       ? registerTable('Profil Responden', 'acad-tbl-profiles')
       : '';
+  const crossTabCaptions = showCrossTabs
+    ? data.crossTabs!.map((grp) =>
+        registerTable(
+          `Perbandingan Metrik per Segmen (${grp.dimensionLabel})`,
+          `acad-tbl-ct-${grp.dimensionId}`,
+        ),
+      )
+    : [];
+  const statsSummaryCaption = showStats
+    ? registerTable(
+        'Ringkasan Statistik Deskriptif, Interval Kepercayaan 95% & Uji Reliabilitas',
+        'acad-tbl-stats-summary',
+      )
+    : '';
+  const statsTaskCaption =
+    showStats && digest.taskStats.length > 0
+      ? registerTable(
+          'Statistik Sebaran Waktu & Interval Kepercayaan 95% per Task',
+          'acad-tbl-stats-tasks',
+        )
+      : '';
   const summaryMetricCaption = registerTable('Hasil Perhitungan Metrik', 'acad-tbl-metrics');
 
   const avgRawPerQ = Array.from({ length: 10 }, (_, idx) => {
@@ -128,22 +179,6 @@ export function AcademicReportPreview({
     return fmtDec(sum / data.sus.rawTable.length, 1);
   });
 
-  const susConverted = data.sus.calculationTable.map((c) => c.convertedScores);
-  const susDiagnostics = computeSusItemDiagnostics(susConverted);
-  const susAdv = computeSusAdvancedStats(
-    susConverted,
-    data.sus.calculationTable.map((c) => c.totalScore),
-  );
-  const compCI = computeAdjustedWaldCI(metrics.totalSuccesses, metrics.totalOpportunities);
-  const digest = buildExecutiveDigest({
-    studyTitle: data.study.title,
-    participantCount: data.profiles.length,
-    metrics,
-    tasks: data.tasks,
-    susConvertedRows: susConverted,
-    avgSusScore: data.sus.avgSusScore,
-    issues,
-  });
   const taskChartData: TaskChartDatum[] = data.tasks.map((t, idx) => {
     const stat = digest.taskStats[idx];
     const unassisted = t.quantitative.filter((q) => q.status === 'success' && !q.usedHint).length;
@@ -175,7 +210,6 @@ export function AcademicReportPreview({
   const susRulerFigCap = sections.sus
     ? registerFigure('Rating scale SUS scores', 'acad-fig-sus')
     : '';
-  const showStats = meta.includeStatistics !== false;
   const taskSuccessFigCap =
     showStats && taskChartData.length > 0
       ? registerFigure('Grafik Perbandingan Tingkat Keberhasilan per Task', 'acad-fig-task-success')
@@ -188,7 +222,6 @@ export function AcademicReportPreview({
     showStats && sections.sus && sections.susDiagnostics && susConverted.length > 0
       ? registerFigure('Profil Kontribusi Rata-rata per Butir SUS (Q1–Q10)', 'acad-fig-sus-diag')
       : '';
-  const activeVisuals = meta.includeHeatmapThumbnails !== false ? visuals : [];
   const heatmapFigCaps = activeVisuals.map((v) =>
     registerFigure(`Heatmap Task ${v.orderIndex} — ${v.surfaceLabel}`, `acad-fig-hm-${v.missionId}`),
   );
@@ -208,11 +241,11 @@ export function AcademicReportPreview({
         ]
       : []),
     { label: 'PEMBAHASAN', href: '#acad-body', level: 0 },
-    ...(sections.scenarios && scenarios.length > 0
-      ? [{ label: 'A. Task Scenario', href: '#acad-scenarios', level: 1 as const }]
+    ...(scenarioLetter
+      ? [{ label: `${scenarioLetter}. Task Scenario`, href: '#acad-scenarios', level: 1 as const }]
       : []),
-    ...(sections.quantitative || sections.qualitative || sections.issues
-      ? [{ label: 'B. Usability Testing', href: '#acad-ut', level: 1 as const }]
+    ...(utLetter
+      ? [{ label: `${utLetter}. Usability Testing`, href: '#acad-ut', level: 1 as const }]
       : []),
     ...(sections.quantitative
       ? [
@@ -228,14 +261,29 @@ export function AcademicReportPreview({
     ...(sections.issues
       ? [{ label: 'a. Temuan Masalah', href: '#acad-issues', level: 3 as const }]
       : []),
-    ...(sections.sus
-      ? [{ label: 'C. System Usability Scale (SUS)', href: '#acad-sus', level: 1 as const }]
+    ...(susLetter
+      ? [{ label: `${susLetter}. System Usability Scale (SUS)`, href: '#acad-sus', level: 1 as const }]
       : []),
-    ...(showStats
-      ? [{ label: 'D. Statistik Lanjutan & Reliabilitas (ISO 25062)', href: '#acad-stats', level: 1 as const }]
+    ...(crossTabLetter
+      ? [
+          {
+            label: `${crossTabLetter}. Perbandingan Segmen (Cross-Tab)`,
+            href: '#acad-crosstabs',
+            level: 1 as const,
+          },
+        ]
       : []),
-    ...(activeVisuals.length > 0
-      ? [{ label: 'E. Bukti Visual Heatmap', href: '#acad-heatmaps', level: 1 as const }]
+    ...(statsLetter
+      ? [
+          {
+            label: `${statsLetter}. Analisis Statistik Lanjutan & Reliabilitas (ISO 25062)`,
+            href: '#acad-stats',
+            level: 1 as const,
+          },
+        ]
+      : []),
+    ...(heatmapLetter
+      ? [{ label: `${heatmapLetter}. Bukti Visual Heatmap & Pola Klik`, href: '#acad-heatmaps', level: 1 as const }]
       : []),
     ...(sections.narrative
       ? [{ label: 'PENUTUP', href: '#acad-close', level: 0 as const }]
@@ -324,7 +372,7 @@ export function AcademicReportPreview({
       {/* Page 2: Daftar Isi */}
       <section
         id="acad-toc"
-        className="utest-academic-page utest-page-break bg-white border border-zinc-200 print:border-none rounded-2xl print:rounded-none shadow-sm print:shadow-none px-10 py-10 print:px-4 print:py-4 space-y-5"
+        className={`utest-academic-page utest-page-break bg-white border border-zinc-200 print:border-none rounded-2xl print:rounded-none shadow-sm print:shadow-none ${kampusPad} space-y-5`}
       >
         <h2 className="text-base font-bold text-center text-zinc-950 tracking-wide">DAFTAR ISI</h2>
         <div className="space-y-2 text-sm text-zinc-900">
@@ -342,15 +390,14 @@ export function AcademicReportPreview({
           ))}
         </div>
         <p className="text-[11px] text-zinc-500 text-center print:hidden">
-          Nomor halaman dinamis otomatis disusun eksak saat mengunduh melalui tombol{' '}
-          <strong>Unduh PDF (.pdf)</strong>.
+          Nomor halaman Romawi/Arab disusun eksak saat mengunduh melalui <strong>Unduh PDF</strong>, dan struktur Heading 1–3 siap pakai pada ekspor <strong>Word (.docx)</strong>.
         </p>
       </section>
 
       {/* Page 3: Daftar Tabel */}
       <section
         id="acad-lot"
-        className="utest-academic-page utest-page-break bg-white border border-zinc-200 print:border-none rounded-2xl print:rounded-none shadow-sm print:shadow-none px-10 py-10 print:px-4 print:py-4 space-y-5"
+        className={`utest-academic-page utest-page-break bg-white border border-zinc-200 print:border-none rounded-2xl print:rounded-none shadow-sm print:shadow-none ${kampusPad} space-y-5`}
       >
         <h2 className="text-base font-bold text-center text-zinc-950 tracking-wide">
           DAFTAR TABEL
@@ -424,7 +471,7 @@ export function AcademicReportPreview({
           {/* A. Task Scenario */}
           {sections.scenarios && scenarios.length > 0 && (
             <div id="acad-scenarios" className="space-y-3">
-              <h3 className="text-[15px] font-bold text-zinc-950">A. Task Scenario</h3>
+              <h3 className="text-[15px] font-bold text-zinc-950">{scenarioLetter}. Task Scenario</h3>
               <p className="text-justify indent-8">
                 Task Scenario berfungsi sebagai panduan dan kerangka kerja inti pelaksanaan{' '}
                 <em>Usability Testing</em>. Skenario berikut merangkum konteks, instruksi, dan
@@ -469,7 +516,7 @@ export function AcademicReportPreview({
           {(sections.quantitative || sections.qualitative || sections.issues) && (
             <div id="acad-ut" className="space-y-5">
               <div className="space-y-2">
-                <h3 className="text-[15px] font-bold text-zinc-950">B. Usability Testing</h3>
+                <h3 className="text-[15px] font-bold text-zinc-950">{utLetter}. Usability Testing</h3>
                 <p className="text-justify indent-8">
                   <em>Usability Testing</em> digunakan untuk menilai kemudahan dan efektivitas
                   pengguna dalam berinteraksi dengan sistem melalui serangkaian tugas terukur.
@@ -747,7 +794,7 @@ export function AcademicReportPreview({
                                 <td className={`${tdCls} tabular-nums`}>
                                   {iss.evidence.length > 0
                                     ? iss.evidence
-                                        .map((ev) => `${ev.participantCode} (${formatOffset(ev.offsetMs)})`)
+                                        .map((ev) => `${ev.participantCode} (${formatOffsetMs(ev.offsetMs)})`)
                                         .join(', ')
                                     : `Task ${iss.missionOrderIndex ?? '-'}`}
                                 </td>
@@ -759,16 +806,16 @@ export function AcademicReportPreview({
                     </table>
                     <p className="text-xs font-bold text-center text-zinc-950">{issueCaption}</p>
                   </div>
-                  {issues
-                    .filter((iss) => iss.description.trim())
-                    .map((iss, idx) => (
+                  {issues.map((iss, idx) =>
+                    iss.description.trim() ? (
                       <p key={iss.id} className="text-justify indent-8">
                         <strong>
                           Masalah {idx + 1} ({iss.title}):
                         </strong>{' '}
                         {iss.description.trim()}
                       </p>
-                    ))}
+                    ) : null,
+                  )}
                 </div>
               )}
             </div>
@@ -779,7 +826,7 @@ export function AcademicReportPreview({
             <div id="acad-sus" className="space-y-5">
               <div className="space-y-2">
                 <h3 className="text-[15px] font-bold text-zinc-950">
-                  C. System Usability Scale (SUS)
+                  {susLetter}. System Usability Scale (SUS)
                 </h3>
                 <p className="text-justify indent-8">
                   Kuesioner SUS terdiri dari 10 pernyataan yang dinilai menggunakan skala Likert 5
@@ -1117,11 +1164,17 @@ export function AcademicReportPreview({
           )}
 
           {/* Optional Segment Cross-Tabs */}
-          {sections.crossTabs !== false && data.crossTabs && data.crossTabs.length > 0 && (
-            <div className="space-y-4 pt-2">
-              <h3 className="text-sm font-bold text-zinc-950">D. Perbandingan Segmen (Cross-Tab)</h3>
-              {data.crossTabs.map((grp) => (
-                <div key={grp.dimensionId} className="space-y-2 overflow-x-auto break-inside-avoid">
+          {showCrossTabs && (
+            <div id="acad-crosstabs" className="space-y-4 pt-2">
+              <h3 className="text-[15px] font-bold text-zinc-950">
+                {crossTabLetter}. Perbandingan Segmen (Cross-Tab)
+              </h3>
+              {data.crossTabs!.map((grp, grpIdx) => (
+                <div
+                  key={grp.dimensionId}
+                  id={`acad-tbl-ct-${grp.dimensionId}`}
+                  className="space-y-2 overflow-x-auto break-inside-avoid"
+                >
                   <table className="w-full text-xs border border-zinc-900 border-collapse tabular-nums">
                     <thead>
                       <tr>
@@ -1157,18 +1210,18 @@ export function AcademicReportPreview({
                     </tbody>
                   </table>
                   <p className="text-xs font-bold text-center text-zinc-950">
-                    Perbandingan Metrik per Segmen ({grp.dimensionLabel})
+                    {crossTabCaptions[grpIdx]}
                   </p>
                 </div>
               ))}
             </div>
           )}
 
-          {/* D. Statistik Lanjutan, Grafik Visual & Uji Reliabilitas (ISO 25062 + Sauro-Lewis) */}
+          {/* Statistik Lanjutan, Grafik Visual & Uji Reliabilitas (ISO 25062 + Sauro-Lewis) */}
           {showStats && (
             <div id="acad-stats" className="space-y-5 pt-2">
-              <h3 className="text-sm font-bold text-zinc-950">
-                D. Analisis Statistik Lanjutan &amp; Reliabilitas (ISO/IEC 25062 &amp; Sauro–Lewis)
+              <h3 className="text-[15px] font-bold text-zinc-950">
+                {statsLetter}. Analisis Statistik Lanjutan &amp; Reliabilitas (ISO/IEC 25062 &amp; Sauro–Lewis)
               </h3>
 
               {taskChartData.length > 0 && (
@@ -1204,7 +1257,7 @@ export function AcademicReportPreview({
                 </div>
               )}
 
-              <div className="space-y-2 overflow-x-auto break-inside-avoid">
+              <div id="acad-tbl-stats-summary" className="space-y-2 overflow-x-auto break-inside-avoid">
                 <table className="w-full text-xs border border-zinc-900 border-collapse tabular-nums">
                   <thead>
                     <tr>
@@ -1265,10 +1318,11 @@ export function AcademicReportPreview({
                     </tr>
                   </tbody>
                 </table>
+                <p className="text-xs font-bold text-center text-zinc-950">{statsSummaryCaption}</p>
               </div>
 
               {digest.taskStats.length > 0 && (
-                <div className="space-y-2 overflow-x-auto break-inside-avoid">
+                <div id="acad-tbl-stats-tasks" className="space-y-2 overflow-x-auto break-inside-avoid">
                   <table className="w-full text-xs border border-zinc-900 border-collapse tabular-nums">
                     <thead>
                       <tr>
@@ -1297,15 +1351,18 @@ export function AcademicReportPreview({
                       ))}
                     </tbody>
                   </table>
+                  <p className="text-xs font-bold text-center text-zinc-950">{statsTaskCaption}</p>
                 </div>
               )}
             </div>
           )}
 
-          {/* E. Bukti Visual Heatmap */}
+          {/* Bukti Visual Heatmap */}
           {activeVisuals.length > 0 && (
             <div id="acad-heatmaps" className="space-y-4 pt-2">
-              <h3 className="text-sm font-bold text-zinc-950">E. Bukti Visual Heatmap &amp; Pola Klik</h3>
+              <h3 className="text-[15px] font-bold text-zinc-950">
+                {heatmapLetter}. Bukti Visual Heatmap &amp; Pola Klik
+              </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {activeVisuals.map((v, idx) => (
                   <div key={v.missionId} id={`acad-fig-hm-${v.missionId}`} className="space-y-1.5 break-inside-avoid">

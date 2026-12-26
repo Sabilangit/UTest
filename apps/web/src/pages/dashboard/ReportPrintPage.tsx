@@ -33,7 +33,7 @@ import {
 import { apiFetch, type AuthUser } from '../../api/client.js';
 import { AcademicReportPreview } from '../../components/AcademicReportPreview.js';
 import { ExecutiveReportPreview } from '../../components/ExecutiveReportPreview.js';
-import { formatOffset } from '../../components/ReplayViewer.js';
+import { HeatmapVisualCard } from '../../components/ReportCharts.js';
 import { ReportShareModal, type ReportShareState } from '../../components/ReportShareModal.js';
 import { formatMissionStatusText } from '../../components/StatusBadge.js';
 import { SusRatingRuler } from '../../components/SusRatingRuler.js';
@@ -55,6 +55,7 @@ import {
   HINT_LABEL,
   createDefaultAcademicMeta,
   fmtDec,
+  formatOffsetMs,
   loadAcademicMeta,
   saveAcademicMeta,
   type AcademicReportMeta,
@@ -752,21 +753,26 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                 </span>
               )}
               {(
-                [
-                  { key: 'narrative', label: 'Narasi' },
-                  { key: 'scenarios', label: 'Skenario' },
-                  ...(format === 'summary' ? [{ key: 'funnel' as const, label: 'Funnel' }] : []),
-                  { key: 'quantitative', label: 'Kuantitatif' },
-                  { key: 'qualitative', label: 'Kualitatif' },
-                  { key: 'issues', label: 'Temuan Isu' },
-                  { key: 'sus', label: 'SUS Lengkap' },
-                  { key: 'susDiagnostics', label: 'Diagnostik Q1–Q10' },
-                  { key: 'customSurvey', label: 'Survei' },
-                  { key: 'profiles', label: 'Profil' },
-                  ...((data.crossTabs?.length ?? 0) > 0
-                    ? [{ key: 'crossTabs' as const, label: 'Cross-Tab Segmen' }]
-                    : []),
-                ] as const
+                format === 'executive'
+                  ? ([
+                      { key: 'sus', label: 'SUS & Benchmark' },
+                      { key: 'susDiagnostics', label: 'Diagnostik Q1–Q10' },
+                    ] as const)
+                  : ([
+                      { key: 'narrative', label: 'Narasi' },
+                      { key: 'scenarios', label: 'Skenario' },
+                      ...(format === 'summary' ? [{ key: 'funnel' as const, label: 'Funnel' }] : []),
+                      { key: 'quantitative', label: 'Kuantitatif' },
+                      { key: 'qualitative', label: 'Kualitatif' },
+                      { key: 'issues', label: 'Temuan Isu' },
+                      { key: 'sus', label: 'SUS Lengkap' },
+                      { key: 'susDiagnostics', label: 'Diagnostik Q1–Q10' },
+                      { key: 'customSurvey', label: 'Survei' },
+                      { key: 'profiles', label: 'Profil' },
+                      ...((data.crossTabs?.length ?? 0) > 0
+                        ? [{ key: 'crossTabs' as const, label: 'Cross-Tab Segmen' }]
+                        : []),
+                    ] as const)
               ).map((item) => (
                 <label key={item.key} className="inline-flex items-center gap-1 cursor-pointer hover:text-mz-ink">
                   <input
@@ -1023,6 +1029,7 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
               data={data}
               metrics={usabilityMetrics}
               meta={meta}
+              sections={sections}
               visuals={visuals}
               printDate={printDate}
             />
@@ -1428,7 +1435,7 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                                 {iss.evidence.map((ev) => (
                                   <li key={ev.noteId} className="tabular-nums">
                                     <strong>{ev.participantCode}</strong> (
-                                    {formatOffset(ev.offsetMs)}): {ev.note}
+                                    {formatOffsetMs(ev.offsetMs)}): {ev.note}
                                   </li>
                                 ))}
                               </ul>
@@ -1757,6 +1764,72 @@ export function ReportPrintPage({ user: _user }: { user: AuthUser }) {
                     ))}
                   </tbody>
                 </table>
+              </section>
+            )}
+
+            {sections.crossTabs && (data.crossTabs?.length ?? 0) > 0 && (
+              <section className="space-y-3 break-inside-avoid">
+                <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
+                  Perbandingan Segmen (Cross-Tab)
+                </h2>
+                {data.crossTabs!.map((grp) => (
+                  <div key={grp.dimensionId} className="space-y-1.5 overflow-x-auto">
+                    <h3 className="text-xs font-semibold text-zinc-800">{grp.dimensionLabel}</h3>
+                    <table className="w-full text-xs border border-zinc-200 border-collapse tabular-nums">
+                      <thead className="bg-zinc-50">
+                        <tr>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-left">Segmen</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-center">Resp.</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-center">Learnability</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-center">Efficiency</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-center">Error Rate</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-center">SUS</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-center">Grade</th>
+                          <th className="border border-zinc-200 px-2 py-1.5 text-center">Kategori</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {grp.rows.map((r) => (
+                          <tr key={r.segmentKey} className={r.isTotal ? 'bg-zinc-50 font-semibold' : ''}>
+                            <td className="border border-zinc-200 px-2 py-1.5">{r.segmentLabel}</td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-center">{r.respondentCount}</td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-center">
+                              {fmtDec(r.learnabilityPct, 2)}%
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-center">
+                              {fmtDec(r.efficiencyAvgSec, 2)} dtk
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-center">
+                              {fmtDec(r.errorRatePct, 2)}%
+                            </td>
+                            <td
+                              className={`border border-zinc-200 px-2 py-1.5 text-center font-semibold ${
+                                !r.isTotal && r.avgSusScore !== null ? susTintSummary(r.avgSusScore) : ''
+                              }`}
+                            >
+                              {r.avgSusScore !== null ? fmtDec(r.avgSusScore, 1) : '-'}
+                            </td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-center">{r.susGrade}</td>
+                            <td className="border border-zinc-200 px-2 py-1.5 text-center">{r.susAcceptability}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {meta.includeHeatmapThumbnails !== false && visuals.length > 0 && (
+              <section className="space-y-3 break-inside-avoid">
+                <h2 className="text-sm font-semibold text-zinc-900 uppercase tracking-wider">
+                  Bukti Visual Heatmap &amp; Pola Klik
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {visuals.map((v) => (
+                    <HeatmapVisualCard key={v.missionId} visual={v} compact />
+                  ))}
+                </div>
               </section>
             )}
 

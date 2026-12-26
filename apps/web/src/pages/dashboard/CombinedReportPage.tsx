@@ -14,6 +14,7 @@ import {
   Loader2,
   Printer,
   RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import {
   DEFAULT_COMBINED_TABLE_OPTIONS,
@@ -33,13 +34,16 @@ import { ThemeToggleButton } from '../../components/ThemeProvider.js';
 import { useToast } from '../../components/ToastProvider.js';
 import { Button, ErrorState, Input, TabList, Textarea, buttonClasses } from '../../components/ui/index.js';
 import {
+  generateBeforeAfterPdf,
   generateCombinedAcademicReportPdf,
   triggerPdfDownload,
   type AcademicPdfSections,
 } from '../../utils/academicPdf.js';
 import {
-  buildCombinedAcademicDocx,
+  buildBeforeAfterDocxWithCharts,
+  buildBeforeAfterMarkdown,
   buildCombinedAcademicMarkdown,
+  buildCombinedReportDocxWithCharts,
   triggerFileDownload,
 } from '../../utils/academicExport.js';
 import {
@@ -93,6 +97,7 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
   const [sourcesOpen, setSourcesOpen] = useState(true);
   const [metaOpen, setMetaOpen] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [downloadingDocx, setDownloadingDocx] = useState(false);
   const [viewMode, setViewMode] = useState<'merged' | 'compare'>(
     searchParams.get('mode') === 'compare' ? 'compare' : 'merged',
   );
@@ -220,10 +225,27 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
     reader.readAsDataURL(file);
   };
 
+  const bundles = reportsQuery.data?.bundles ?? [];
+  const compareBaseline =
+    bundles.find((b) => b.study.id === baselineId) ?? bundles[0] ?? null;
+  const compareFollowup =
+    bundles.find((b) => b.study.id === followupId) ?? bundles[1] ?? bundles[0] ?? null;
+  const isCompareActive = viewMode === 'compare' && bundles.length >= 2 && Boolean(compareBaseline && compareFollowup);
+
   const handleDownloadPdf = async () => {
     if (!merged) return;
     setDownloadingPdf(true);
     try {
+      if (isCompareActive && compareBaseline && compareFollowup) {
+        const blob = await generateBeforeAfterPdf({
+          baseline: compareBaseline,
+          followup: compareFollowup,
+          reportDate: meta.reportDate,
+        });
+        triggerPdfDownload(blob, 'utest-komparasi-before-vs-after.pdf');
+        toast('PDF Komparasi Before vs After berhasil diunduh');
+        return;
+      }
       const blob = await generateCombinedAcademicReportPdf({ merged, meta, sections });
       const modeSlug =
         options.preset === 'separated_by_study'
@@ -240,15 +262,43 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
     }
   };
 
-  const handleDownloadDocx = () => {
+  const handleDownloadDocx = async () => {
     if (!merged) return;
-    const blob = buildCombinedAcademicDocx({ merged, meta, sections });
-    triggerFileDownload(blob, `utest-laporan-gabungan-${merged.sources.length}-studi.docx`);
-    toast('File Word (.docx) gabungan berhasil diunduh');
+    setDownloadingDocx(true);
+    try {
+      if (isCompareActive && compareBaseline && compareFollowup) {
+        const blob = buildBeforeAfterDocxWithCharts({
+          baseline: compareBaseline,
+          followup: compareFollowup,
+          reportDate: meta.reportDate,
+        });
+        triggerFileDownload(blob, 'utest-komparasi-before-vs-after.docx');
+        toast('File Word (.docx) Before vs After berhasil diunduh');
+        return;
+      }
+      const blob = await buildCombinedReportDocxWithCharts({ merged, meta, sections });
+      triggerFileDownload(blob, `utest-laporan-gabungan-${merged.sources.length}-studi.docx`);
+      toast('File Word (.docx) gabungan + grafik berhasil diunduh');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Gagal membuat file Word gabungan', 'error');
+    } finally {
+      setDownloadingDocx(false);
+    }
   };
 
   const handleDownloadMarkdown = () => {
     if (!merged) return;
+    if (isCompareActive && compareBaseline && compareFollowup) {
+      const md = buildBeforeAfterMarkdown({
+        baseline: compareBaseline,
+        followup: compareFollowup,
+        reportDate: meta.reportDate,
+      });
+      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+      triggerFileDownload(blob, 'utest-komparasi-before-vs-after.md');
+      toast('File Markdown (.md) Before vs After berhasil diunduh');
+      return;
+    }
     const md = buildCombinedAcademicMarkdown({ merged, meta, sections });
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     triggerFileDownload(blob, `utest-laporan-gabungan-${merged.sources.length}-studi.md`);
@@ -333,31 +383,48 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setMetaOpen((v) => !v)}
-            >
-              Sampul &amp; Bab
-              {metaOpen ? (
-                <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-              )}
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setRulesOpen((v) => !v)}
-            >
-              Aturan Tabel
-              {rulesOpen ? (
-                <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-              )}
-            </Button>
+            {!isCompareActive && (
+              <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setMetaOpen((v) => !v)}
+                >
+                  Sampul &amp; Bab
+                  {metaOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setRulesOpen((v) => !v)}
+                >
+                  Aturan Tabel
+                  {rulesOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                </Button>
+              </>
+            )}
             <ThemeToggleButton className="rounded-lg border-mz-border bg-mz-surface text-mz-muted hover:text-mz-ink hover:bg-mz-tile" />
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!merged || downloadingDocx}
+              onClick={() => void handleDownloadDocx()}
+            >
+              {downloadingDocx ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              Word
+            </Button>
             <Button
               variant="secondary"
               size="sm"
@@ -387,53 +454,77 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
       <main className="max-w-5xl mx-auto px-4 py-6 space-y-4 print:p-0 print:max-w-none">
         {/* Control Panels (hidden on print) */}
         <div className="print:hidden space-y-3">
-          {/* Preset + Warnings */}
-          <div className="bg-mz-surface border border-mz-border rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <span className="text-xs font-medium text-zinc-600 dark:text-ios-secondary">
-                Mode Tabel
-              </span>
-              <TabList
-                variant="segmented"
-                idPrefix="combined-preset"
-                ariaLabel="Preset mode tabel gabungan"
-                value={options.preset}
-                onChange={applyPreset}
-                items={[
-                  { id: 'merged_all', label: 'Gabung Semua' },
-                  { id: 'separated_by_study', label: 'Pisah per Studi' },
-                  { id: 'custom', label: 'Kustom' },
-                ]}
-              />
-            </div>
+          {/* Preset + Warnings (Merged mode) */}
+          {!isCompareActive && (
+            <div className="bg-mz-surface border border-mz-border rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-medium text-zinc-600 dark:text-ios-secondary">
+                  Mode Tabel
+                </span>
+                <TabList
+                  variant="segmented"
+                  idPrefix="combined-preset"
+                  ariaLabel="Preset mode tabel gabungan"
+                  value={options.preset}
+                  onChange={applyPreset}
+                  items={[
+                    { id: 'merged_all', label: 'Gabung Semua' },
+                    { id: 'separated_by_study', label: 'Pisah per Studi' },
+                    { id: 'custom', label: 'Kustom' },
+                  ]}
+                />
+              </div>
 
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-              {(
-                [
-                  ['narrative', 'Narasi'],
-                  ['scenarios', 'Skenario'],
-                  ['quantitative', 'Kuantitatif'],
-                  ['qualitative', 'Kualitatif'],
-                  ['issues', 'Temuan Isu'],
-                  ['sus', 'SUS'],
-                  ['susDiagnostics', 'Diagnostik Q1–Q10'],
-                  ['profiles', 'Profil'],
-                ] as [keyof AcademicPdfSections, string][]
-              ).map(([key, label]) => (
-                <label key={key} className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+                {(
+                  [
+                    ['narrative', 'Narasi'],
+                    ['scenarios', 'Skenario'],
+                    ['quantitative', 'Kuantitatif'],
+                    ['qualitative', 'Kualitatif'],
+                    ['issues', 'Temuan Isu'],
+                    ['sus', 'SUS'],
+                    ['susDiagnostics', 'Diagnostik Q1–Q10'],
+                    ['profiles', 'Profil'],
+                  ] as [keyof AcademicPdfSections, string][]
+                ).map(([key, label]) => (
+                  <label key={key} className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(sections[key])}
+                      onChange={(e) =>
+                        setSections((prev) => ({ ...prev, [key]: e.target.checked }))
+                      }
+                      className="h-3.5 w-3.5 rounded accent-zinc-900"
+                    />
+                    <span className="text-zinc-700 dark:text-ios-ink">{label}</span>
+                  </label>
+                ))}
+                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                   <input
                     type="checkbox"
-                    checked={sections[key]}
+                    checked={meta.includeStatistics !== false}
                     onChange={(e) =>
-                      setSections((prev) => ({ ...prev, [key]: e.target.checked }))
+                      setMeta((prev) => ({ ...prev, includeStatistics: e.target.checked }))
                     }
                     className="h-3.5 w-3.5 rounded accent-zinc-900"
                   />
-                  <span className="text-zinc-700 dark:text-ios-ink">{label}</span>
+                  <span className="text-zinc-700 dark:text-ios-ink">Statistik &amp; 95% CI</span>
                 </label>
-              ))}
+                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={meta.includeReferences !== false}
+                    onChange={(e) =>
+                      setMeta((prev) => ({ ...prev, includeReferences: e.target.checked }))
+                    }
+                    className="h-3.5 w-3.5 rounded accent-zinc-900"
+                  />
+                  <span className="text-zinc-700 dark:text-ios-ink">Daftar Pustaka</span>
+                </label>
+              </div>
             </div>
-          </div>
+          )}
 
           {merged && merged.warnings.length > 0 && (
             <div
@@ -544,7 +635,7 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
           </div>
 
           {/* Collapsible: Aturan Tabel */}
-          {rulesOpen && (
+          {!isCompareActive && rulesOpen && (
             <div className="bg-white dark:bg-ios-surface border border-zinc-200 dark:border-ios-sep rounded-2xl p-4 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
@@ -622,20 +713,39 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
           )}
 
           {/* Collapsible: Sampul & Bab */}
-          {metaOpen && (
+          {!isCompareActive && metaOpen && (
             <div className="bg-white dark:bg-ios-surface border border-zinc-200 dark:border-ios-sep rounded-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold">Metadata Sampul &amp; Bab</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    setMeta(createDefaultAcademicMeta('Gabungan Multi-Studi'))
-                  }
-                >
-                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                  Reset
-                </Button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold">Pengaturan Sampul, Margin &amp; Bab Gabungan</span>
+                <div className="flex items-center gap-3">
+                  <div className="inline-flex items-center gap-1.5">
+                    <span className="text-[11px] text-zinc-500">Margin PDF/Word:</span>
+                    <select
+                      aria-label="Preset margin halaman gabungan"
+                      value={meta.marginPreset ?? 'standard'}
+                      onChange={(e) =>
+                        setMeta((p) => ({
+                          ...p,
+                          marginPreset: e.target.value === 'kampus_4433' ? 'kampus_4433' : 'standard',
+                        }))
+                      }
+                      className="px-2 py-1 text-[11px] rounded-md border border-mz-border bg-mz-surface text-mz-ink"
+                    >
+                      <option value="standard">Standar A4 (2 cm)</option>
+                      <option value="kampus_4433">Kampus / Skripsi (4-4-3-3 cm)</option>
+                    </select>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      setMeta(createDefaultAcademicMeta('Gabungan Multi-Studi'))
+                    }
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    Reset
+                  </Button>
+                </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <label className="space-y-1 sm:col-span-2">
@@ -678,20 +788,70 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
                     onChange={(e) => setMeta((p) => ({ ...p, institutionLines: e.target.value }))}
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="font-medium text-zinc-600">Dosen / Pembimbing</span>
-                  <Input
-                    value={meta.supervisorName}
-                    onChange={(e) => setMeta((p) => ({ ...p, supervisorName: e.target.value }))}
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1">
+                    <span className="font-medium text-zinc-600">Label Pembimbing</span>
+                    <Input
+                      value={meta.supervisorLabel}
+                      onChange={(e) => setMeta((p) => ({ ...p, supervisorLabel: e.target.value }))}
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-medium text-zinc-600">Dosen / Pembimbing</span>
+                    <Input
+                      value={meta.supervisorName}
+                      onChange={(e) => setMeta((p) => ({ ...p, supervisorName: e.target.value }))}
+                    />
+                  </label>
+                </div>
+                <div className="space-y-1">
+                  <span className="font-medium text-zinc-600 block">Logo Sampul</span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={handleLogoUpload}
+                      className="block w-full text-xs text-zinc-600"
+                    />
+                    {meta.logoDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setMeta((p) => ({ ...p, logoDataUrl: '' }))}
+                        className="inline-flex items-center gap-1 text-rose-700 hover:underline cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3 h-3" aria-hidden="true" />
+                        Hapus
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-zinc-600">Latar Belakang (kosong = otomatis)</span>
+                  <Textarea
+                    rows={2}
+                    value={meta.backgroundText}
+                    placeholder="Otomatis dari data studi..."
+                    onChange={(e) => setMeta((p) => ({ ...p, backgroundText: e.target.value }))}
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="font-medium text-zinc-600">Logo Sampul</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleLogoUpload}
-                    className="block w-full text-xs text-zinc-600"
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-zinc-600">Pendahuluan (kosong = otomatis)</span>
+                  <Textarea
+                    rows={2}
+                    value={meta.introductionText}
+                    placeholder="Otomatis dari data studi..."
+                    onChange={(e) => setMeta((p) => ({ ...p, introductionText: e.target.value }))}
+                  />
+                </label>
+                <label className="space-y-1 text-xs">
+                  <span className="font-medium text-zinc-600">Penutup (kosong = otomatis)</span>
+                  <Textarea
+                    rows={2}
+                    value={meta.conclusionText}
+                    placeholder="Otomatis dari metrik aktual..."
+                    onChange={(e) => setMeta((p) => ({ ...p, conclusionText: e.target.value }))}
                   />
                 </label>
               </div>
@@ -746,8 +906,17 @@ export function CombinedReportPage({ user: _user }: { user: AuthUser }) {
                 <FileText className="w-3.5 h-3.5" aria-hidden="true" />
                 Markdown (.md)
               </Button>
-              <Button variant="secondary" size="sm" onClick={handleDownloadDocx}>
-                <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={downloadingDocx}
+                onClick={() => void handleDownloadDocx()}
+              >
+                {downloadingDocx ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
                 Word (.docx)
               </Button>
               <a

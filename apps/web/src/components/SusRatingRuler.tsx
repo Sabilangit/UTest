@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { SUS_ADJECTIVE_RANGES, SUS_GRADE_RANGES } from '@utest/shared';
 
 interface SusRatingRulerProps {
@@ -27,6 +28,9 @@ export function SusRatingRuler({
   variant = 'semantic',
   decimalComma = false,
 }: SusRatingRulerProps) {
+  const uid = useId().replace(/:/g, '');
+  const lightPatternId = `utest-sus-hatch-light-${uid}`;
+  const darkPatternId = `utest-sus-hatch-dark-${uid}`;
   const isMono = variant === 'monochrome';
   const clampedScore = score !== null ? Math.max(0, Math.min(100, score)) : null;
   const markerX = clampedScore !== null ? xOf(clampedScore) : null;
@@ -48,7 +52,7 @@ export function SusRatingRuler({
       >
         <defs>
           <pattern
-            id="utest-sus-hatch-light"
+            id={lightPatternId}
             width="4"
             height="4"
             patternUnits="userSpaceOnUse"
@@ -57,7 +61,7 @@ export function SusRatingRuler({
             <line x1="0" y1="0" x2="0" y2="4" stroke="#71717a" strokeWidth="1.2" />
           </pattern>
           <pattern
-            id="utest-sus-hatch-dark"
+            id={darkPatternId}
             width="4"
             height="4"
             patternUnits="userSpaceOnUse"
@@ -101,7 +105,7 @@ export function SusRatingRuler({
           y="30"
           width={xOf(50) - xOf(0)}
           height="15"
-          fill={isMono ? 'url(#utest-sus-hatch-light)' : undefined}
+          fill={isMono ? `url(#${lightPatternId})` : undefined}
           className={isMono ? 'stroke-zinc-800' : 'fill-rose-100 stroke-rose-300 dark:fill-rose-500/25 dark:stroke-rose-500/40'}
           strokeWidth="0.8"
         />
@@ -128,7 +132,7 @@ export function SusRatingRuler({
           y="30"
           width={xOf(100) - xOf(70)}
           height="15"
-          fill={isMono ? 'url(#utest-sus-hatch-dark)' : undefined}
+          fill={isMono ? `url(#${darkPatternId})` : undefined}
           className={isMono ? 'stroke-zinc-800' : 'fill-emerald-100 stroke-emerald-300 dark:fill-emerald-500/25 dark:stroke-emerald-500/40'}
           strokeWidth="0.8"
         />

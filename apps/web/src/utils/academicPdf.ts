@@ -5,8 +5,10 @@ import {
   SUS_QUESTIONS_ID,
   UTEST_ATTRIBUTION,
   buildAcademicDefaultSections,
+  buildBeforeAfterComparison,
   buildExecutiveDigest,
   computeAdjustedWaldCI,
+  computeDescriptiveStats,
   computeSusAdvancedStats,
   computeSusItemDiagnostics,
   computeUsabilityMetrics,
@@ -14,6 +16,8 @@ import {
   getNielsenSeverityMeta,
   getSusInterpretation,
   selectApaReferences,
+  type BeforeAfterComparisonResult,
+  type MergeableReportBundle,
   type MergedReportOutput,
   type SusItemDiagnostic,
   type TaskScenarioRow,
@@ -38,6 +42,7 @@ import { renderHeatmapVisualPng } from './reportChartImages.js';
 export interface AcademicPdfSections {
   narrative: boolean;
   scenarios: boolean;
+  funnel?: boolean;
   quantitative: boolean;
   qualitative: boolean;
   issues: boolean;
@@ -124,7 +129,7 @@ const CHAR_WIDTH_MAP: Record<string, number> = {
   a: 0.44, b: 0.5, c: 0.44, d: 0.5, e: 0.44, f: 0.33, g: 0.5, h: 0.5, i: 0.28,
   j: 0.28, k: 0.5, l: 0.28, m: 0.78, n: 0.5, o: 0.5, p: 0.5, q: 0.5, r: 0.33,
   s: 0.39, t: 0.28, u: 0.5, v: 0.5, w: 0.72, x: 0.5, y: 0.5, z: 0.44,
-  '{': 0.48, '|': 0.2, '}': 0.48, '~': 0.54, '\u00d7': 0.56, '\u00b7': 0.25,
+  '{': 0.48, '|': 0.2, '}': 0.48, '~': 0.54, '\u00b1': 0.56, '\u00d7': 0.56, '\u00b7': 0.25,
 };
 
 function sanitizePdfText(raw: string): string {
@@ -141,8 +146,11 @@ function sanitizePdfText(raw: string): string {
     .replace(/\u2192/g, '->')
     .replace(/\u21a9/g, '<-')
     .replace(/\u2022/g, '-')
+    .replace(/\u03b1/g, 'alpha')
+    .replace(/\u0394/g, 'Delta')
+    .replace(/\u00b2/g, '^2')
     .replace(/\u00a0/g, ' ')
-    .replace(/[^\x20-\x7e\n\u00b7\u00d7]/g, '');
+    .replace(/[^\x20-\x7e\n\u00b1\u00b7\u00d7]/g, '');
 }
 
 function escapePdfLiteral(text: string): string {
@@ -555,7 +563,7 @@ class PdfDocBuilder {
       this.y += 9;
       opts.onCaptionPage?.(this.pageNumber);
       this.setFillRgb(0.06, 0.06, 0.07);
-      this.drawText(opts.caption, PAGE_W / 2, this.y + 8, 9.5, 'F2', 'center');
+      this.drawText(opts.caption, this.marginL + this.contentW / 2, this.y + 8, 9.5, 'F2', 'center');
       this.y += 20;
     } else {
       this.y += 10;
@@ -565,8 +573,8 @@ class PdfDocBuilder {
   drawSusRuler(score: number | null, caption: string, onCaptionPage?: (page: number) => void): void {
     const blockH = 156;
     this.ensureSpace(blockH + 22);
-    const boxX = MARGIN_L;
-    const boxW = CONTENT_W;
+    const boxX = this.marginL;
+    const boxW = this.contentW;
     const topY = this.y + 4;
 
     // Outer frame
@@ -692,7 +700,7 @@ class PdfDocBuilder {
     this.y = topY + 140;
     onCaptionPage?.(this.pageNumber);
     this.setFillRgb(0.06, 0.06, 0.07);
-    this.drawText(caption, PAGE_W / 2, this.y + 6, 9.5, 'F2', 'center');
+    this.drawText(caption, this.marginL + this.contentW / 2, this.y + 6, 9.5, 'F2', 'center');
     this.y += 18;
   }
 
@@ -904,6 +912,67 @@ class PdfDocBuilder {
     opts?.onCaptionPage?.(this.pageNumber);
     this.setFillRgb(0.06, 0.06, 0.07);
     this.drawText(caption, this.marginL + this.contentW / 2, this.y + 6, 9.5, 'F2', 'center');
+    this.y += 18;
+  }
+
+  drawBeforeAfterChart(cmp: BeforeAfterComparisonResult, caption: string): void {
+    if (cmp.tasks.length === 0) return;
+    const rowH = 30;
+    const boxH = 34 + cmp.tasks.length * rowH + 14;
+    this.ensureSpace(boxH + 28);
+    const topY = this.y;
+    const x0 = this.marginL;
+    const w = this.contentW;
+
+    this.setFillRgb(1, 1, 1);
+    this.setStrokeRgb(0.75, 0.77, 0.8);
+    this.setLineWidth(0.5);
+    this.drawRect(x0, topY, w, boxH, 'B');
+
+    this.setFillRgb(0.61, 0.64, 0.69);
+    this.drawRect(x0 + 10, topY + 10, 7, 7, 'f');
+    this.setFillRgb(0.25, 0.25, 0.28);
+    this.drawText('Before', x0 + 20, topY + 16, 7.2, 'F1', 'left');
+    this.setFillRgb(0.0, 0.41, 1.0);
+    this.drawRect(x0 + 70, topY + 10, 7, 7, 'f');
+    this.setFillRgb(0.25, 0.25, 0.28);
+    this.drawText('After', x0 + 80, topY + 16, 7.2, 'F1', 'left');
+
+    let ry = topY + 28;
+    const barW = w - 20;
+    for (const t of cmp.tasks) {
+      const bVal = t.successRate.before ?? 0;
+      const aVal = t.successRate.after ?? 0;
+      const dStr =
+        t.successRate.delta !== null
+          ? ` (${t.successRate.delta > 0 ? '+' : ''}${fmtDec(t.successRate.delta, 1)}%)`
+          : '';
+      const labelRaw = sanitizePdfText(`Task ${t.orderIndex}: ${t.displayTitle}`);
+      const label = labelRaw.length > 44 ? `${labelRaw.slice(0, 41)}...` : labelRaw;
+      const meta = `${t.successRate.before !== null ? `${fmtDec(bVal, 1)}%` : '-'} -> ${
+        t.successRate.after !== null ? `${fmtDec(aVal, 1)}%` : '-'
+      }${dStr}`;
+
+      this.setFillRgb(0.08, 0.08, 0.1);
+      this.drawText(label, x0 + 10, ry + 7, 7.5, 'F2', 'left');
+      this.setFillRgb(0.3, 0.3, 0.35);
+      this.drawText(meta, x0 + w - 10, ry + 7, 7.1, 'F2', 'right');
+
+      this.setFillRgb(0.95, 0.95, 0.96);
+      this.drawRect(x0 + 10, ry + 11, barW, 5.5, 'f');
+      this.setFillRgb(0.61, 0.64, 0.69);
+      this.drawRect(x0 + 10, ry + 11, (Math.max(0, Math.min(100, bVal)) / 100) * barW, 5.5, 'f');
+
+      this.setFillRgb(0.95, 0.95, 0.96);
+      this.drawRect(x0 + 10, ry + 18, barW, 6.5, 'f');
+      this.setFillRgb(0.0, 0.41, 1.0);
+      this.drawRect(x0 + 10, ry + 18, (Math.max(0, Math.min(100, aVal)) / 100) * barW, 6.5, 'f');
+      ry += rowH;
+    }
+
+    this.y = topY + boxH + 6;
+    this.setFillRgb(0.06, 0.06, 0.07);
+    this.drawText(caption, this.marginL + this.contentW / 2, this.y + 6, 9.2, 'F2', 'center');
     this.y += 18;
   }
 
@@ -1205,11 +1274,14 @@ function renderDocument(
   heatmapAssets: { visual: ReportTaskVisual; asset: PdfImageAsset }[] = [],
 ): { doc: PdfDocBuilder; snapshot: LayoutSnapshot } {
   const doc = new PdfDocBuilder(logo, meta.marginPreset ?? 'standard');
+  const cx = doc.marginL + doc.contentW / 2;
   const toc: TocEntry[] = [];
   const tables: TableEntry[] = [];
   const figures: TableEntry[] = [];
   let tableCounter = 0;
   let figureCounter = 0;
+  let secCode = 65; // 'A'
+  const nextLetter = () => String.fromCharCode(secCode++);
 
   const nextTableCaption = (label: string) => {
     tableCounter += 1;
@@ -1238,46 +1310,45 @@ function renderDocument(
   // ==========================================================
   // PAGE 1: COVER
   // ==========================================================
-  doc.y = 82;
+  doc.y = Math.max(doc.marginT + 20, 82);
   const titleLines = wrapText(
     meta.reportTitle || `Evaluasi UI/UX ${data.study.title}\ndengan Usability Testing dan System Usability Scale (SUS)`,
-    CONTENT_W - 20,
+    doc.contentW - 12,
     13.5,
     'F2',
   );
   doc.setFillRgb(0.05, 0.05, 0.06);
   for (const tl of titleLines) {
-    doc.drawText(tl, PAGE_W / 2, doc.y + 12, 13.5, 'F2', 'center');
+    doc.drawText(tl, cx, doc.y + 12, 13.5, 'F2', 'center');
     doc.y += 20;
   }
 
   // Logo space
-  doc.y = 195;
+  doc.y = Math.max(doc.y + 28, 195);
   if (logo) {
     const maxLogoW = 140;
     const maxLogoH = 140;
     const scale = Math.min(maxLogoW / logo.width, maxLogoH / logo.height);
     const lw = logo.width * scale;
     const lh = logo.height * scale;
-    doc.drawImage((PAGE_W - lw) / 2, doc.y, lw, lh);
+    doc.drawImage(cx - lw / 2, doc.y, lw, lh);
     doc.y += lh + 48;
   } else {
-    // Crisp minimal emblem box placeholder omitted when no logo uploaded
-    doc.y = 260;
+    doc.y = Math.max(doc.y + 30, 260);
   }
 
   const authors = parseAcademicAuthors(meta.authorsText);
   if (meta.groupName.trim() || authors.length > 0) {
     doc.setFillRgb(0.06, 0.06, 0.07);
-    doc.drawText('Disusun oleh:', PAGE_W / 2, doc.y + 11, 11, 'F1', 'center');
+    doc.drawText('Disusun oleh:', cx, doc.y + 11, 11, 'F1', 'center');
     doc.y += 19;
     if (meta.groupName.trim()) {
-      doc.drawText(meta.groupName.trim(), PAGE_W / 2, doc.y + 11, 11.5, 'F2', 'center');
+      doc.drawText(meta.groupName.trim(), cx, doc.y + 11, 11.5, 'F2', 'center');
       doc.y += 28;
     }
     if (authors.length > 0) {
-      const blockW = 300;
-      const xStart = (PAGE_W - blockW) / 2;
+      const blockW = Math.min(300, doc.contentW - 20);
+      const xStart = cx - blockW / 2;
       for (const a of authors) {
         doc.drawText(a.name, xStart, doc.y + 10.5, 11, 'F2', 'left');
         if (a.id) {
@@ -1292,36 +1363,40 @@ function renderDocument(
   if (meta.supervisorName.trim()) {
     doc.y = Math.max(doc.y + 16, 540);
     doc.setFillRgb(0.06, 0.06, 0.07);
-    doc.drawText(meta.supervisorLabel.trim() || 'Dosen Pengampu:', PAGE_W / 2, doc.y + 10, 10.5, 'F1', 'center');
+    doc.drawText(meta.supervisorLabel.trim() || 'Dosen Pengampu:', cx, doc.y + 10, 10.5, 'F1', 'center');
     doc.y += 18;
-    doc.drawText(meta.supervisorName.trim(), PAGE_W / 2, doc.y + 11, 11, 'F2', 'center');
+    doc.drawText(meta.supervisorName.trim(), cx, doc.y + 11, 11, 'F2', 'center');
   }
 
   const instLines = meta.institutionLines
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
-  doc.y = 700;
+  doc.y = Math.min(PAGE_H - doc.marginB - Math.max(3, instLines.length + 1) * 17, 700);
   doc.setFillRgb(0.05, 0.05, 0.06);
   if (instLines.length > 0) {
     for (const il of instLines) {
-      doc.drawText(il.toUpperCase(), PAGE_W / 2, doc.y + 11, 11, 'F2', 'center');
+      doc.drawText(il.toUpperCase(), cx, doc.y + 11, 11, 'F2', 'center');
       doc.y += 17;
     }
+    if (meta.reportDate.trim()) {
+      doc.drawText(meta.reportDate.trim(), cx, doc.y + 10, 9.5, 'F1', 'center');
+    }
   } else {
-    doc.drawText(data.study.title.toUpperCase(), PAGE_W / 2, doc.y + 11, 11, 'F2', 'center');
+    doc.drawText(data.study.title.toUpperCase(), cx, doc.y + 11, 11, 'F2', 'center');
     doc.y += 17;
     if (data.study.targetType !== 'prototype') {
-      doc.drawText(data.study.baseUrl, PAGE_W / 2, doc.y + 10, 9.5, 'F1', 'center');
+      doc.drawText(data.study.baseUrl, cx, doc.y + 10, 9.5, 'F1', 'center');
       doc.y += 16;
     }
-    doc.drawText(meta.reportDate, PAGE_W / 2, doc.y + 10, 10, 'F1', 'center');
+    doc.drawText(meta.reportDate, cx, doc.y + 10, 10, 'F1', 'center');
   }
 
   // ==========================================================
   // PAGE 2+: DAFTAR ISI (Roman numerals i, ii, iii...)
   // ==========================================================
   const prevBodyStart = prevSnapshot?.bodyStartPage;
+  const includeLofPage = prevSnapshot === null || prevSnapshot.figures.length > 0;
   doc.addPage();
   const tocStartPage = doc.pageNumber;
   const tocPlaceholder = prevSnapshot?.toc ?? [];
@@ -1333,7 +1408,7 @@ function renderDocument(
       : [
           { label: 'DAFTAR ISI', level: 0, page: 2, bold: true },
           { label: 'DAFTAR TABEL', level: 0, page: 3, bold: true },
-          { label: 'DAFTAR GAMBAR', level: 0, page: 4, bold: true },
+          ...(includeLofPage ? [{ label: 'DAFTAR GAMBAR', level: 0 as const, page: 4, bold: true }] : []),
         ],
     prevBodyStart,
   );
@@ -1355,18 +1430,21 @@ function renderDocument(
   toc.push({ label: 'DAFTAR TABEL', level: 0, page: lotStartPage, bold: true });
 
   // ==========================================================
-  // DAFTAR GAMBAR
+  // DAFTAR GAMBAR (only when figures exist)
   // ==========================================================
-  doc.addPage();
-  const lofStartPage = doc.pageNumber;
-  drawDotLeaderList(
-    doc,
-    'DAFTAR GAMBAR',
-    (prevSnapshot?.figures ?? []).map((f) => ({ label: f.caption, page: f.page, bold: true })),
-    prevBodyStart,
-  );
-  const lofPages = doc.pageNumber - lofStartPage + 1;
-  toc.push({ label: 'DAFTAR GAMBAR', level: 0, page: lofStartPage, bold: true });
+  let lofPages = 0;
+  if (includeLofPage) {
+    doc.addPage();
+    const lofStartPage = doc.pageNumber;
+    drawDotLeaderList(
+      doc,
+      'DAFTAR GAMBAR',
+      (prevSnapshot?.figures ?? []).map((f) => ({ label: f.caption, page: f.page, bold: true })),
+      prevBodyStart,
+    );
+    lofPages = doc.pageNumber - lofStartPage + 1;
+    toc.push({ label: 'DAFTAR GAMBAR', level: 0, page: lofStartPage, bold: true });
+  }
 
   // ==========================================================
   // BODY: LATAR BELAKANG & PENDAHULUAN (Arabic numerals 1, 2, 3...)
@@ -1376,7 +1454,7 @@ function renderDocument(
   if (sections.narrative) {
     toc.push({ label: 'LATAR BELAKANG', level: 0, page: doc.pageNumber, bold: true });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('LATAR BELAKANG', PAGE_W / 2, doc.y + 11, 11.5, 'F2', 'center');
+    doc.drawText('LATAR BELAKANG', cx, doc.y + 11, 11.5, 'F2', 'center');
     doc.y += 22;
     doc.writeParagraph(meta.backgroundText.trim() || defaults.background, {
       fontSize: 10.5,
@@ -1390,7 +1468,7 @@ function renderDocument(
     doc.ensureSpace(44);
     toc.push({ label: 'PENDAHULUAN', level: 0, page: doc.pageNumber, bold: true });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('PENDAHULUAN', PAGE_W / 2, doc.y + 11, 11.5, 'F2', 'center');
+    doc.drawText('PENDAHULUAN', cx, doc.y + 11, 11.5, 'F2', 'center');
     doc.y += 22;
     doc.writeParagraph(meta.introductionText.trim() || defaults.introduction, {
       fontSize: 10.5,
@@ -1409,14 +1487,15 @@ function renderDocument(
   }
   toc.push({ label: 'PEMBAHASAN', level: 0, page: doc.pageNumber, bold: true });
   doc.setFillRgb(0.05, 0.05, 0.06);
-  doc.drawText('PEMBAHASAN', PAGE_W / 2, doc.y + 11, 11.5, 'F2', 'center');
+  doc.drawText('PEMBAHASAN', cx, doc.y + 11, 11.5, 'F2', 'center');
   doc.y += 24;
 
   // A. Task Scenario
   if (sections.scenarios && scenarios.length > 0) {
-    toc.push({ label: 'A. Task Scenario', level: 1, page: doc.pageNumber });
+    const heading = `${nextLetter()}. Task Scenario`;
+    toc.push({ label: heading, level: 1, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('A. Task Scenario', MARGIN_L, doc.y + 10.5, 11, 'F2', 'left');
+    doc.drawText(heading, doc.marginL, doc.y + 10.5, 11, 'F2', 'left');
     doc.y += 18;
     doc.writeParagraph(
       'Task Scenario berfungsi sebagai panduan dan kerangka kerja utama dalam pelaksanaan Usability Testing. Skenario berikut merupakan rangkaian tugas spesifik yang dikerjakan responden untuk meniru alur penggunaan nyata.',
@@ -1443,9 +1522,10 @@ function renderDocument(
   // B. Usability Testing
   if (sections.quantitative || sections.qualitative || sections.issues) {
     doc.ensureSpace(46);
-    toc.push({ label: 'B. Usability Testing', level: 1, page: doc.pageNumber });
+    const heading = `${nextLetter()}. Usability Testing`;
+    toc.push({ label: heading, level: 1, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('B. Usability Testing', MARGIN_L, doc.y + 10.5, 11, 'F2', 'left');
+    doc.drawText(heading, doc.marginL, doc.y + 10.5, 11, 'F2', 'left');
     doc.y += 18;
     doc.writeParagraph(
       'Usability Testing digunakan untuk menilai kemudahan dan efektivitas pengguna saat berinteraksi dengan sistem melalui serangkaian skenario tugas yang terukur.',
@@ -1458,7 +1538,7 @@ function renderDocument(
     doc.ensureSpace(40);
     toc.push({ label: '1. Data Kuantitatif', level: 2, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('1. Data Kuantitatif', MARGIN_L + 12, doc.y + 10, 10.5, 'F2', 'left');
+    doc.drawText('1. Data Kuantitatif', doc.marginL + 12, doc.y + 10, 10.5, 'F2', 'left');
     doc.y += 16;
 
     for (const t of data.tasks) {
@@ -1516,7 +1596,7 @@ function renderDocument(
     doc.ensureSpace(88);
     toc.push({ label: 'a. Learnability', level: 3, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('a. Learnability', MARGIN_L + 22, doc.y + 10, 10.2, 'F4', 'left');
+    doc.drawText('a. Learnability', doc.marginL + 22, doc.y + 10, 10.2, 'F4', 'left');
     doc.y += 16;
     doc.writeParagraph(
       'Pengukuran learnability menilai seberapa mudah pengguna mempelajari dan menyelesaikan tugas. Indikator yang digunakan adalah tingkat keberhasilan penyelesaian tugas (task success rate).',
@@ -1548,7 +1628,7 @@ function renderDocument(
     doc.ensureSpace(82);
     toc.push({ label: 'b. Efficiency', level: 3, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('b. Efficiency', MARGIN_L + 22, doc.y + 10, 10.2, 'F4', 'left');
+    doc.drawText('b. Efficiency', doc.marginL + 22, doc.y + 10, 10.2, 'F4', 'left');
     doc.y += 16;
     doc.writeParagraph(
       'Efficiency mengukur seberapa cepat pengguna menyelesaikan task berdasarkan rata-rata waktu penyelesaian per tugas.',
@@ -1576,7 +1656,7 @@ function renderDocument(
     doc.ensureSpace(88);
     toc.push({ label: 'c. Error', level: 3, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('c. Error', MARGIN_L + 22, doc.y + 10, 10.2, 'F4', 'left');
+    doc.drawText('c. Error', doc.marginL + 22, doc.y + 10, 10.2, 'F4', 'left');
     doc.y += 16;
     doc.writeParagraph(
       'Metrik error mengukur persentase percobaan yang mengalami kegagalan (give up/drop-off) atau friksi interaksi (salah klik > 0, nyasar URL > 0, rage click > 0, atau dead click >= 2).',
@@ -1610,7 +1690,7 @@ function renderDocument(
     doc.ensureSpace(40);
     toc.push({ label: '2. Data Kualitatif', level: 2, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('2. Data Kualitatif', MARGIN_L + 12, doc.y + 10, 10.5, 'F2', 'left');
+    doc.drawText('2. Data Kualitatif', doc.marginL + 12, doc.y + 10, 10.5, 'F2', 'left');
     doc.y += 16;
 
     for (const t of data.tasks) {
@@ -1663,7 +1743,7 @@ function renderDocument(
     doc.ensureSpace(48);
     toc.push({ label: 'a. Temuan Masalah', level: 3, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('a. Temuan Masalah', MARGIN_L + 22, doc.y + 10, 10.2, 'F4', 'left');
+    doc.drawText('a. Temuan Masalah', doc.marginL + 22, doc.y + 10, 10.2, 'F4', 'left');
     doc.y += 16;
     doc.writeParagraph(
       'Berdasarkan hasil usability testing yang telah dilaksanakan, berikut rangkuman kendala utama yang dialami responden beserta tingkat keparahan (skala Nielsen S0-S4) dan sumber bukti sesi.',
@@ -1715,9 +1795,10 @@ function renderDocument(
   // C. System Usability Scale (SUS)
   if (sections.sus) {
     doc.ensureSpace(48);
-    toc.push({ label: 'C. System Usability Scale (SUS)', level: 1, page: doc.pageNumber });
+    const susHeading = `${nextLetter()}. System Usability Scale (SUS)`;
+    toc.push({ label: susHeading, level: 1, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('C. System Usability Scale (SUS)', MARGIN_L, doc.y + 10.5, 11, 'F2', 'left');
+    doc.drawText(susHeading, doc.marginL, doc.y + 10.5, 11, 'F2', 'left');
     doc.y += 18;
     doc.writeParagraph(
       'Kuesioner System Usability Scale (SUS) terdiri dari 10 pernyataan baku dengan skala Likert 5 tingkat (1 = Sangat Tidak Setuju hingga 5 = Sangat Setuju) untuk mengevaluasi kepuasan dan kemudahan penggunaan sistem secara menyeluruh.',
@@ -1905,8 +1986,8 @@ function renderDocument(
     const baseCols = [50, 96, 56];
     const dynW =
       pFields.length > 0
-        ? (CONTENT_W - 202) / pFields.length
-        : CONTENT_W - 202;
+        ? Math.max(40, (doc.contentW - 202) / pFields.length)
+        : Math.max(40, doc.contentW - 202);
     const profCaption = nextTableCaption('Profil Responden');
     doc.drawTable({
       headers: ['Resp.', 'Nama', 'Perangkat', ...pFields.map((f) => f.label)],
@@ -1930,15 +2011,16 @@ function renderDocument(
   // Optional Segment Cross-Tab Tables
   if (sections.crossTabs !== false && data.crossTabs && data.crossTabs.length > 0) {
     doc.ensureSpace(100);
-    toc.push({ label: 'D. Perbandingan Segmen (Cross-Tab)', level: 1, page: doc.pageNumber });
+    const ctHeading = `${nextLetter()}. Perbandingan Segmen (Cross-Tab)`;
+    toc.push({ label: ctHeading, level: 1, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('D. Perbandingan Segmen (Cross-Tab)', MARGIN_L, doc.y + 10.5, 11, 'F2', 'left');
+    doc.drawText(ctHeading, doc.marginL, doc.y + 10.5, 11, 'F2', 'left');
     doc.y += 18;
 
     for (const grp of data.crossTabs) {
       const ctCaption = nextTableCaption(`Perbandingan Metrik per Segmen (${grp.dimensionLabel})`);
       doc.drawTable({
-        headers: ['Segmen', 'Resp.', 'Learnability', 'Efficiency', 'Error Rate', 'SUS', 'Grade', 'Kategori'],
+        headers: [grp.dimensionLabel, 'Resp.', 'Learnability', 'Efficiency', 'Error Rate', 'SUS', 'Grade', 'Kategori'],
         rows: grp.rows.map((r) => [
           r.segmentLabel,
           String(r.respondentCount),
@@ -1981,7 +2063,7 @@ function renderDocument(
     const taskChartData = buildTaskChartDataForPdf(data, digest);
 
     doc.ensureSpace(120);
-    const statHeading = 'D. Analisis Statistik Lanjutan & Reliabilitas (ISO 25062)';
+    const statHeading = `${nextLetter()}. Analisis Statistik Lanjutan & Reliabilitas (ISO 25062)`;
     toc.push({ label: statHeading, level: 1, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
     doc.drawText(statHeading, doc.marginL, doc.y + 10.5, 11, 'F2', 'left');
@@ -2082,7 +2164,7 @@ function renderDocument(
   // Optional Heatmap Visual Evidence
   if (meta.includeHeatmapThumbnails !== false && heatmapAssets.length > 0) {
     doc.ensureSpace(180);
-    const hmHeading = 'E. Bukti Visual Heatmap & Pola Klik';
+    const hmHeading = `${nextLetter()}. Bukti Visual Heatmap & Pola Klik`;
     toc.push({ label: hmHeading, level: 1, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
     doc.drawText(hmHeading, doc.marginL, doc.y + 10.5, 11, 'F2', 'left');
@@ -2219,15 +2301,14 @@ export async function generateAcademicReportPdf(input: {
   });
 }
 
-export async function generateExecutiveOrSummaryPdf(input: {
-  format: 'executive' | 'summary';
+export async function generateExecutiveReportPdf(input: {
   data: PrintReportData;
   analytics?: PrintAnalyticsData['analytics'];
   meta: AcademicReportMeta;
   sections: AcademicPdfSections;
   visuals?: ReportTaskVisual[];
 }): Promise<Blob> {
-  const { format, data, analytics, meta, sections, visuals = [] } = input;
+  const { data, analytics, meta, sections, visuals = [] } = input;
   const [logo, heatmapAssets] = await Promise.all([
     prepareLogoAsset(meta.logoDataUrl),
     meta.includeHeatmapThumbnails !== false && visuals.length > 0
@@ -2252,40 +2333,49 @@ export async function generateExecutiveOrSummaryPdf(input: {
     issues: data.issues ?? [],
   });
   const taskChartData = buildTaskChartDataForPdf(data, digest);
+  const geos = digest.taskStats
+    .map((ts) => ts.durationStats.geometricMean)
+    .filter((v): v is number => v !== null);
+  const avgGeoSec = geos.length > 0 ? geos.reduce((a, b) => a + b, 0) / geos.length : null;
 
   // Header Banner
   doc.setFillRgb(0.0, 0.41, 1.0);
   doc.drawRect(doc.marginL, doc.y, doc.contentW, 4, 'f');
   doc.y += 14;
   doc.setFillRgb(0.35, 0.4, 0.48);
-  doc.drawText(
-    format === 'executive' ? 'UTEST - LAPORAN EKSEKUTIF USABILITY' : 'UTEST - LAPORAN RINGKAS USABILITY',
-    doc.marginL,
-    doc.y + 7,
-    8,
-    'F5',
-    'left',
-  );
+  doc.drawText('UTEST - LAPORAN EKSEKUTIF USABILITY', doc.marginL, doc.y + 7, 8, 'F5', 'left');
   doc.drawText(meta.reportDate, doc.marginL + doc.contentW, doc.y + 7, 8, 'F1', 'right');
   doc.y += 14;
   doc.setFillRgb(0.06, 0.09, 0.15);
   doc.writeParagraph(data.study.title, { fontSize: 16, font: 'F2', lineHeight: 20, spaceAfter: 4 });
+  if (data.study.description?.trim()) {
+    doc.writeParagraph(data.study.description.trim(), {
+      fontSize: 9.2,
+      lineHeight: 13.5,
+      color: [0.3, 0.34, 0.4],
+      spaceAfter: 4,
+    });
+  }
   doc.writeParagraph(
-    `${data.profiles.length} Responden | ${metrics.taskCount} Task | Verdict: ${digest.verdict.badge}`,
-    { fontSize: 9.5, font: 'F3', color: [0.32, 0.36, 0.44], spaceAfter: 10 },
+    `${data.study.targetType === 'prototype' ? 'Prototype Interaktif' : 'Website Live'} | ${data.profiles.length} Responden | ${metrics.taskCount} Task | Verdict: ${digest.verdict.badge}`,
+    { fontSize: 9.2, font: 'F3', color: [0.32, 0.36, 0.44], spaceAfter: 10 },
   );
 
-  // Verdict box
-  doc.ensureSpace(64);
+  // Verdict box (auto-sized height so long summaries never overflow)
+  const headlineLines = wrapText(digest.verdict.headline, doc.contentW - 20, 10.5, 'F2');
+  const summaryLines = wrapText(digest.verdict.summary, doc.contentW - 20, 8.8, 'F1');
+  const boxH = Math.max(54, 18 + headlineLines.length * 14 + summaryLines.length * 12.5 + 10);
+  doc.ensureSpace(boxH + 10);
   const vBoxY = doc.y;
   doc.setFillRgb(0.95, 0.97, 1.0);
   doc.setStrokeRgb(0.0, 0.41, 1.0);
   doc.setLineWidth(1.2);
-  doc.drawRect(doc.marginL, vBoxY, doc.contentW, 56, 'B');
-  doc.y = vBoxY + 10;
+  doc.drawRect(doc.marginL, vBoxY, doc.contentW, boxH, 'B');
+  doc.y = vBoxY + 9;
   doc.writeParagraph(digest.verdict.headline, {
     fontSize: 10.5,
     font: 'F2',
+    lineHeight: 14,
     indent: 10,
     spaceAfter: 3,
     color: [0.06, 0.09, 0.15],
@@ -2294,32 +2384,33 @@ export async function generateExecutiveOrSummaryPdf(input: {
     fontSize: 8.8,
     lineHeight: 12.5,
     indent: 10,
-    spaceAfter: 6,
+    spaceAfter: 4,
     color: [0.22, 0.27, 0.34],
   });
-  doc.y = Math.max(doc.y, vBoxY + 66);
+  doc.y = Math.max(doc.y, vBoxY + boxH + 8);
 
   // 4-metric KPI table
   doc.drawTable({
     headers: ['Learnability (95% CI)', 'Efficiency', 'Error Rate', 'Satisfaction (SUS)'],
     rows: [
       [
-        `${fmtDec(metrics.learnabilityPct, 1)}%\n(${fmtDec(digest.completionCI.lowPct, 0)}-${fmtDec(digest.completionCI.highPct, 0)}%)`,
-        `${fmtDec(metrics.efficiencyAvgSec, 1)} dtk\n(${metrics.attemptedTaskCount} task)`,
-        `${fmtDec(metrics.errorRatePct, 1)}%\n(${metrics.totalWrongClicks} salah klik)`,
+        `${fmtDec(metrics.learnabilityPct, 1)}%\n(95% CI: ${fmtDec(digest.completionCI.lowPct, 0)}-${fmtDec(digest.completionCI.highPct, 0)}%)`,
+        `${fmtDec(metrics.efficiencyAvgSec, 1)} dtk\n(${avgGeoSec !== null ? `Geo ~${fmtDec(avgGeoSec, 1)} dtk` : `${metrics.attemptedTaskCount} task`})`,
+        `${fmtDec(metrics.errorRatePct, 1)}%\n(${metrics.totalWrongClicks} salah · ${metrics.totalRageClicks} rage)`,
         data.sus.avgSusScore !== null
-          ? `${fmtDec(data.sus.avgSusScore, 1)}\n(${susAdv.cgs ? `CGS ${susAdv.cgs.grade}` : '-'})`
+          ? `${fmtDec(data.sus.avgSusScore, 1)}\n(${susAdv.cgs ? `CGS ${susAdv.cgs.grade} · ~P${susAdv.cgs.approxPercentile}` : '-'})`
           : '-',
       ],
     ],
     colWidths: [120.82, 120.82, 120.82, 120.82],
     colAligns: ['center', 'center', 'center', 'center'],
-    fontSize: 8.8,
+    fontSize: 8.5,
   });
 
   if (digest.topFindings.length > 0) {
+    doc.ensureSpace(50);
     doc.setFillRgb(0.06, 0.09, 0.15);
-    doc.drawText('TEMUAN TERATAS', doc.marginL, doc.y + 10, 10, 'F2', 'left');
+    doc.drawText('TEMUAN UTAMA (60-SECOND BRIEF)', doc.marginL, doc.y + 10, 10, 'F2', 'left');
     doc.y += 16;
     for (const f of digest.topFindings) {
       doc.writeBullet(f, 8, 9.2);
@@ -2337,7 +2428,7 @@ export async function generateExecutiveOrSummaryPdf(input: {
   if (digest.actionMatrix.length > 0) {
     doc.ensureSpace(80);
     doc.setFillRgb(0.06, 0.09, 0.15);
-    doc.drawText('MATRIKS PRIORITAS PERBAIKAN', doc.marginL, doc.y + 10, 10, 'F2', 'left');
+    doc.drawText('MATRIKS PRIORITAS PERBAIKAN & REKOMENDASI AKSI', doc.marginL, doc.y + 10, 10, 'F2', 'left');
     doc.y += 16;
     doc.drawTable({
       headers: ['Prioritas', 'Temuan & Rekomendasi', 'Task', 'Area / PIC'],
@@ -2354,7 +2445,45 @@ export async function generateExecutiveOrSummaryPdf(input: {
   }
 
   if (sections.sus && data.sus.avgSusScore !== null) {
+    doc.ensureSpace(90);
+    doc.setFillRgb(0.06, 0.09, 0.15);
+    doc.drawText('KEPUASAN PENGGUNA (SUS), SUB-SKALA & DIAGNOSTIK', doc.marginL, doc.y + 10, 10, 'F2', 'left');
+    doc.y += 16;
     doc.drawSusRuler(data.sus.avgSusScore, 'Skala Interpretasi SUS (Bangor et al.)');
+    doc.drawTable({
+      headers: ['Indikator SUS', 'Hasil', 'Benchmark / Interpretasi'],
+      rows: [
+        [
+          'Skor SUS & 95% CI',
+          `${fmtDec(data.sus.avgSusScore, 1)} (${data.sus.interpretation?.grade ?? '-'})`,
+          susAdv.ci95ClampedLow !== null && susAdv.ci95ClampedHigh !== null
+            ? `${data.sus.interpretation?.acceptability ?? '-'} | 95% CI: ${fmtDec(susAdv.ci95ClampedLow, 1)} - ${fmtDec(susAdv.ci95ClampedHigh, 1)}`
+            : (data.sus.interpretation?.acceptability ?? '-'),
+        ],
+        [
+          'Sauro-Lewis CGS & Benchmark (68)',
+          susAdv.cgs ? `Grade ${susAdv.cgs.grade} (~P${susAdv.cgs.approxPercentile})` : '-',
+          susAdv.benchmark68Delta !== null
+            ? `${susAdv.benchmark68Delta >= 0 ? '+' : ''}${fmtDec(susAdv.benchmark68Delta, 1)} poin vs rata-rata global 68`
+            : '-',
+        ],
+        [
+          'Sub-Skala Usability / Learnability',
+          susAdv.usabilitySubscale !== null && susAdv.learnabilitySubscale !== null
+            ? `${fmtDec(susAdv.usabilitySubscale, 1)} / ${fmtDec(susAdv.learnabilitySubscale, 1)}`
+            : '-',
+          'Lewis & Sauro (2009): 8 butir Usability vs Q4 & Q10 Learnability',
+        ],
+        [
+          "Reliabilitas (Cronbach's Alpha)",
+          susAdv.cronbachAlpha.alpha !== null ? fmtDec(susAdv.cronbachAlpha.alpha, 3) : '-',
+          `${susAdv.cronbachAlpha.interpretation}. ${susAdv.cronbachAlpha.note}`,
+        ],
+      ],
+      colWidths: [148, 102, 233.28],
+      colAligns: ['left', 'center', 'left'],
+      fontSize: 7.8,
+    });
     if (sections.susDiagnostics && susConverted.length > 0) {
       const diag = computeSusItemDiagnostics(susConverted);
       doc.drawSusDiagnosticsChart(diag, 'Diagnostik Kontribusi per Butir SUS (Q1-Q10)', {
@@ -2381,7 +2510,7 @@ export async function generateExecutiveOrSummaryPdf(input: {
   if (heatmapAssets.length > 0) {
     doc.ensureSpace(180);
     doc.setFillRgb(0.06, 0.09, 0.15);
-    doc.drawText('BUKTI VISUAL HEATMAP', doc.marginL, doc.y + 10, 10, 'F2', 'left');
+    doc.drawText('BUKTI VISUAL HEATMAP & POLA KLIK', doc.marginL, doc.y + 10, 10, 'F2', 'left');
     doc.y += 18;
     for (const hm of heatmapAssets) {
       const imKey = doc.registerImage(hm.asset);
@@ -2404,12 +2533,429 @@ export async function generateExecutiveOrSummaryPdf(input: {
     }
   }
 
-  if (format === 'summary' && sections.narrative && data.narrativeSummary) {
-    doc.ensureSpace(70);
+  doc.addPageNumbers(false, undefined, UTEST_ATTRIBUTION.pdfFooterText);
+  const bytes = doc.buildBytes();
+  return new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
+    type: 'application/pdf',
+  });
+}
+
+export async function generateSummaryReportPdf(input: {
+  data: PrintReportData;
+  analytics?: PrintAnalyticsData['analytics'];
+  meta: AcademicReportMeta;
+  sections: AcademicPdfSections;
+  visuals?: ReportTaskVisual[];
+}): Promise<Blob> {
+  const { data, analytics, meta, sections, visuals = [] } = input;
+  const [logo, heatmapAssets] = await Promise.all([
+    prepareLogoAsset(meta.logoDataUrl),
+    meta.includeHeatmapThumbnails !== false && visuals.length > 0
+      ? prepareHeatmapPdfAssets(visuals)
+      : Promise.resolve([]),
+  ]);
+
+  const doc = new PdfDocBuilder(logo, 'standard');
+  const metrics = getDerivedMetrics(data, analytics);
+  const scenarios = getDerivedScenarios(data, meta);
+  const susConverted = data.sus.calculationTable.map((c) => c.convertedScores);
+  const digest = buildExecutiveDigest({
+    studyTitle: data.study.title,
+    participantCount: data.profiles.length,
+    metrics,
+    tasks: data.tasks,
+    susConvertedRows: susConverted,
+    avgSusScore: data.sus.avgSusScore,
+    issues: data.issues ?? [],
+  });
+  const taskChartData = buildTaskChartDataForPdf(data, digest);
+
+  const sectionTitle = (label: string) => {
+    doc.ensureSpace(44);
+    doc.y += 4;
     doc.setFillRgb(0.06, 0.09, 0.15);
-    doc.drawText('RINGKASAN NARASI', doc.marginL, doc.y + 10, 10, 'F2', 'left');
-    doc.y += 16;
-    doc.writeParagraph(data.narrativeSummary, { fontSize: 9.5, lineHeight: 14.5, align: 'justify' });
+    doc.drawText(label.toUpperCase(), doc.marginL, doc.y + 10, 10, 'F2', 'left');
+    doc.setStrokeRgb(0.84, 0.85, 0.88);
+    doc.setLineWidth(0.5);
+    doc.drawLine(doc.marginL, doc.y + 14, doc.marginL + doc.contentW, doc.y + 14);
+    doc.y += 20;
+  };
+
+  // Header
+  doc.setFillRgb(0.09, 0.09, 0.11);
+  doc.drawRect(doc.marginL, doc.y, doc.contentW, 3, 'f');
+  doc.y += 12;
+  doc.setFillRgb(0.35, 0.37, 0.42);
+  doc.drawText(
+    `LAPORAN EVALUASI USABILITY: UTEST (${data.study.targetType === 'prototype' ? 'PROTOTYPE FIGMA' : 'WEBSITE LIVE'})`,
+    doc.marginL,
+    doc.y + 7,
+    7.8,
+    'F5',
+    'left',
+  );
+  doc.drawText(`Dicetak: ${meta.reportDate}`, doc.marginL + doc.contentW, doc.y + 7, 7.8, 'F1', 'right');
+  doc.y += 13;
+  doc.setFillRgb(0.06, 0.06, 0.08);
+  doc.writeParagraph(data.study.title, { fontSize: 15.5, font: 'F2', lineHeight: 19, spaceAfter: 3 });
+  if (data.study.targetType !== 'prototype' && data.study.baseUrl) {
+    doc.writeParagraph(data.study.baseUrl, { fontSize: 8.5, color: [0.38, 0.4, 0.46], spaceAfter: 6 });
+  }
+
+  // 4 KPI Cards Table
+  doc.drawTable({
+    headers: ['Learnability', 'Efficiency', 'Error Rate', 'Satisfaction (SUS)'],
+    rows: [
+      [
+        `${fmtDec(metrics.learnabilityPct, 1)}%`,
+        `${fmtDec(metrics.efficiencyAvgSec, 2)} dtk`,
+        `${fmtDec(metrics.errorRatePct, 1)}%`,
+        data.sus.avgSusScore !== null
+          ? `${fmtDec(data.sus.avgSusScore, 1)}${data.sus.interpretation ? ` (${data.sus.interpretation.grade})` : ''}`
+          : '-',
+      ],
+    ],
+    colWidths: [120.82, 120.82, 120.82, 120.82],
+    colAligns: ['center', 'center', 'center', 'center'],
+    fontSize: 9.2,
+    tintedColIndex: 3,
+    tintFn: (text) => getCombinedSusTint(text.split(' ')[0], false),
+  });
+
+  if (sections.narrative && data.narrativeSummary) {
+    sectionTitle('Ringkasan Narasi');
+    doc.writeParagraph(data.narrativeSummary, { fontSize: 9.6, lineHeight: 14.8, align: 'justify', spaceAfter: 8 });
+  }
+
+  if (sections.scenarios && scenarios.length > 0) {
+    sectionTitle('Skenario Task');
+    doc.drawTable({
+      headers: ['Task', 'Konteks & Instruksi', 'Tujuan Pengujian'],
+      rows: scenarios.map((sc) => [
+        `Task ${sc.orderIndex}: ${sc.title}`,
+        [sc.contextText?.trim() ? `Konteks: ${sc.contextText.trim()}` : '', sc.instruction?.trim() || '-']
+          .filter(Boolean)
+          .join('\n'),
+        sc.objectiveText,
+      ]),
+      colWidths: [125, 210, 148.28],
+      colAligns: ['left', 'left', 'left'],
+      fontSize: 8,
+    });
+  }
+
+  if (sections.funnel !== false && analytics && analytics.funnel.length > 0) {
+    sectionTitle('Funnel Keberhasilan per Task');
+    if (taskChartData.length > 0) {
+      doc.drawTaskSuccessChart(taskChartData, 'Funnel Keberhasilan per Task', { semantic: true });
+    }
+    doc.drawTable({
+      headers: ['Task', 'Sukses Murni', 'Sukses + Petunjuk', 'Gagal / Drop-off', 'Total Berhasil'],
+      rows: analytics.funnel.map((f) => {
+        const tot = Math.max(1, f.totalAttempts);
+        const uPct = f.totalAttempts > 0 ? Math.round((f.unassistedSuccess / tot) * 100) : 0;
+        const aPct = f.totalAttempts > 0 ? Math.round((f.assistedSuccess / tot) * 100) : 0;
+        const failCount = f.giveUp + f.dropOff;
+        const failPct = f.totalAttempts > 0 ? Math.max(0, 100 - uPct - aPct) : 0;
+        return [
+          `Task ${f.orderIndex}: ${f.title}`,
+          `${f.unassistedSuccess} (${uPct}%)`,
+          `${f.assistedSuccess} (${aPct}%)`,
+          `${failCount} (${failPct}%)`,
+          `${f.unassistedSuccess + f.assistedSuccess}/${f.totalAttempts}`,
+        ];
+      }),
+      colWidths: [176.28, 78, 86, 78, 65],
+      colAligns: ['left', 'center', 'center', 'center', 'center'],
+      fontSize: 7.8,
+    });
+  }
+
+  if (sections.quantitative && data.tasks.length > 0) {
+    sectionTitle('Hasil Kuantitatif per Task');
+    for (const t of data.tasks) {
+      doc.ensureSpace(46);
+      doc.setFillRgb(0.1, 0.1, 0.12);
+      doc.drawText(`Task ${t.orderIndex}: ${t.title}`, doc.marginL, doc.y + 9, 9.2, 'F2', 'left');
+      doc.y += 14;
+      const rows = t.quantitative.map((q) => [
+        q.participantCode,
+        fmtDec(q.durationSec, 2),
+        String(q.clickCount),
+        String(q.wrongClickCount),
+        String(q.offPathCount),
+        `${q.rageClickCount}/${q.deadClickCount}`,
+        HINT_LABEL[q.hintSource] ?? q.hintSource,
+        formatMissionStatusLabel(q.status),
+        `${q.successRatePct}%`,
+      ]);
+      if (rows.length > 0) {
+        rows.push([
+          'Rata-rata / Total',
+          fmtDec(t.summary.avgDurationSec, 2),
+          fmtDec(t.summary.avgClicks, 1),
+          String(t.summary.wrongClickTotal),
+          String(t.summary.offPathTotal),
+          `${t.summary.rageClickTotal}/${t.summary.deadClickTotal}`,
+          '-',
+          '-',
+          `${t.summary.successRatePct}%`,
+        ]);
+      } else {
+        rows.push(['-', '0,00', '0', '0', '0', '0/0', '-', 'Belum ada data', '0%']);
+      }
+      doc.drawTable({
+        headers: ['Responden', 'Waktu (s)', 'Klik', 'Salah', 'Nyasar', 'Rage/Dead', 'Petunjuk', 'Status', 'Success'],
+        rows,
+        colWidths: [64, 48, 34, 34, 38, 52, 74, 80, 59.28],
+        colAligns: ['left', 'right', 'right', 'right', 'right', 'center', 'left', 'left', 'center'],
+        fontSize: 7.3,
+        boldLastRow: t.quantitative.length > 0,
+      });
+    }
+  }
+
+  if (sections.qualitative && data.tasks.length > 0) {
+    sectionTitle('Temuan Kualitatif, Task Issue & Catatan Peneliti');
+    for (const t of data.tasks) {
+      doc.ensureSpace(46);
+      doc.setFillRgb(0.1, 0.1, 0.12);
+      doc.drawText(`Task ${t.orderIndex}: ${t.title}`, doc.marginL, doc.y + 9, 9.2, 'F2', 'left');
+      doc.y += 14;
+      const rows =
+        t.qualitative.length > 0
+          ? t.qualitative.map((q) => [
+              q.participantCode,
+              formatMissionStatusLabel(q.status),
+              HINT_LABEL[q.hintSource] ?? q.hintSource,
+              q.seqScore !== null ? `${q.seqScore}/7` : '-',
+              [q.feedbackTags?.length ? `[${q.feedbackTags.join(', ')}]` : '', q.feedbackText || '']
+                .filter(Boolean)
+                .join('\n') || '-',
+              [q.autoFlags.join('; '), q.usabilityIssue || ''].filter(Boolean).join('\n') || '-',
+              q.researcherNote || '-',
+            ])
+          : [['-', '-', '-', '-', 'Belum ada data kualitatif.', '-', '-']];
+      doc.drawTable({
+        headers: ['Resp.', 'Status', 'Petunjuk', 'SEQ', 'Feedback Responden', 'Task Issue', 'Catatan Peneliti'],
+        rows,
+        colWidths: [34, 58, 56, 30, 112, 100, 93.28],
+        colAligns: ['left', 'left', 'left', 'center', 'left', 'left', 'left'],
+        fontSize: 7.1,
+      });
+    }
+  }
+
+  if (sections.issues && (data.issues?.length ?? 0) > 0) {
+    sectionTitle('Sintesis Isu UX (Skala Severity Nielsen 0-4)');
+    doc.drawTable({
+      headers: ['Severity', 'Judul Isu & Deskripsi', 'Task / Tag', 'Bukti Timestamp Replay'],
+      rows: data.issues!.map((iss) => {
+        const metaSev = getNielsenSeverityMeta(iss.severity);
+        return [
+          `${metaSev.code} · ${metaSev.shortLabel}`,
+          [iss.title, iss.description?.trim() || ''].filter(Boolean).join('\n'),
+          [iss.missionOrderIndex ? `Task ${iss.missionOrderIndex}` : 'Umum', iss.tag || '']
+            .filter(Boolean)
+            .join('\n'),
+          iss.evidence.length > 0
+            ? iss.evidence.map((e) => `${e.participantCode} (${formatOffsetMs(e.offsetMs)}): ${e.note}`).join('\n')
+            : '-',
+        ];
+      }),
+      colWidths: [72, 178, 68, 165.28],
+      colAligns: ['left', 'left', 'left', 'left'],
+      fontSize: 7.6,
+    });
+  }
+
+  if (sections.sus) {
+    sectionTitle('System Usability Scale (SUS)');
+    doc.writeParagraph(
+      `Rata-rata Skor SUS: ${data.sus.avgSusScore !== null ? fmtDec(data.sus.avgSusScore, 1) : '-'}${
+        data.sus.interpretation
+          ? ` (${data.sus.interpretation.acceptability}, Grade ${data.sus.interpretation.grade}: ${data.sus.interpretation.adjective})`
+          : ''
+      }`,
+      { fontSize: 9.5, font: 'F2', spaceAfter: 6 },
+    );
+    doc.drawSusRuler(data.sus.avgSusScore, 'Skala Interpretasi Skor SUS (Bangor et al.)');
+    doc.drawTable({
+      headers: ['Skor', 'Keterangan Skala Likert'],
+      rows: SUS_LIKERT_SCALE.map((l) => [String(l.score), l.label]),
+      colWidths: [64, 419.28],
+      colAligns: ['center', 'left'],
+      fontSize: 8,
+    });
+    doc.drawTable({
+      headers: ['Grade', 'Rentang Skor SUS (Bangor et al.)'],
+      rows: SUS_GRADE_RANGES.map((g) => [g.grade, g.rangeLabel]),
+      colWidths: [64, 419.28],
+      colAligns: ['center', 'left'],
+      fontSize: 8,
+    });
+    doc.drawTable({
+      headers: ['Kode', 'Daftar 10 Pernyataan SUS (Ganjil: x - 1, Genap: 5 - x, Total x 2,5)'],
+      rows: SUS_QUESTIONS_ID.map((q) => [q.code, q.polarity === 'negative' ? `${q.text} (R)` : q.text]),
+      colWidths: [48, 435.28],
+      colAligns: ['center', 'left'],
+      fontSize: 7.9,
+    });
+
+    if (data.sus.rawTable.length > 0) {
+      const avgRaw = Array.from({ length: 10 }, (_, idx) =>
+        fmtDec(data.sus.rawTable.reduce((acc, r) => acc + (r.answers[idx] ?? 0), 0) / data.sus.rawTable.length, 1),
+      );
+      doc.drawTable({
+        headers: ['Responden', 'Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8', 'Q9', 'Q10'],
+        rows: [
+          ...data.sus.rawTable.map((r) => [r.participantCode, ...r.answers.map(String)]),
+          ['Rata-rata', ...avgRaw],
+        ],
+        colWidths: [83.28, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40],
+        colAligns: ['left', 'center', 'center', 'center', 'center', 'center', 'center', 'center', 'center', 'center', 'center'],
+        fontSize: 7.8,
+        boldLastRow: true,
+        caption: 'Tabel Skor Mentah SUS (Q1-Q10)',
+      });
+    }
+
+    if (data.sus.calculationTable.length > 0) {
+      const calcRows = data.sus.calculationTable.map((c) => [
+        c.participantCode,
+        ...c.convertedScores.map(String),
+        String(c.rawSum),
+        fmtDec(c.totalScore, 1),
+        c.grade,
+        c.acceptability,
+      ]);
+      if (data.sus.avgSusScore !== null) {
+        calcRows.push([
+          'Rata-rata',
+          '-', '-', '-', '-', '-', '-', '-', '-', '-', '-',
+          fmtDec(data.sus.avgSusScore / 2.5, 1),
+          fmtDec(data.sus.avgSusScore, 1),
+          data.sus.interpretation?.grade ?? '-',
+          data.sus.interpretation?.acceptability ?? '-',
+        ]);
+      }
+      doc.drawTable({
+        headers: ['Resp.', 'C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8', 'C9', 'C10', 'Jml', 'Skor', 'Gr.', 'Kategori'],
+        rows: calcRows,
+        colWidths: [40, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 30, 36, 26, 91.28],
+        colAligns: ['left', 'center', 'center', 'center', 'center', 'center', 'center', 'center', 'center', 'center', 'center', 'center', 'center', 'center', 'left'],
+        fontSize: 7.1,
+        boldLastRow: data.sus.avgSusScore !== null,
+        tintedColIndex: 12,
+        tintFn: (text, rowIdx) => getCombinedSusTint(text, rowIdx === data.sus.calculationTable.length),
+        caption: 'Tabel Perhitungan SUS',
+      });
+    }
+
+    if (sections.susDiagnostics && susConverted.length > 0) {
+      const diag = computeSusItemDiagnostics(susConverted);
+      doc.drawSusDiagnosticsChart(diag, 'Diagnostik per Butir SUS (Q1-Q10)', { semantic: true });
+      doc.drawTable({
+        headers: ['Kode', 'Polaritas', 'Pernyataan', 'Rata-rata / 4,0', 'Catatan'],
+        rows: diag.map((d) => [
+          d.code,
+          d.polarity === 'positive' ? 'Positif (+)' : 'Negatif (-)',
+          d.text,
+          fmtDec(d.avgConverted, 2),
+          d.isWeakest ? 'Prioritas' : '-',
+        ]),
+        colWidths: [40, 62, 241.28, 72, 68],
+        colAligns: ['center', 'center', 'left', 'center', 'center'],
+        fontSize: 7.5,
+      });
+    }
+  }
+
+  if (sections.customSurvey && data.customSurvey && data.customSurvey.length > 0) {
+    sectionTitle('Ringkasan Pertanyaan Tambahan');
+    doc.drawTable({
+      headers: ['No', 'Pertanyaan', 'Tipe', 'Ringkasan Jawaban'],
+      rows: data.customSurvey.map((q, idx) => {
+        const val =
+          q.questionType === 'open_text'
+            ? q.responses.map((r) => `${r.participantCode}: ${r.answerValue}`).join('\n') || '-'
+            : q.distribution.map((d) => `${d.label}: ${d.count} (${d.pct}%)`).join(', ') +
+              (q.questionType === 'scale_5' && q.avgScale !== null
+                ? `\nRata-rata: ${fmtDec(q.avgScale, 1)}/5`
+                : '');
+        return [String(idx + 1), q.prompt, q.questionType, val];
+      }),
+      colWidths: [30, 175, 76, 202.28],
+      colAligns: ['center', 'left', 'center', 'left'],
+      fontSize: 7.8,
+    });
+  }
+
+  if (sections.profiles && data.profiles.length > 0) {
+    sectionTitle('Profil Responden');
+    const pFields = data.study.profileFields;
+    const baseCols = [50, 96, 56];
+    const dynW = pFields.length > 0 ? Math.max(40, (doc.contentW - 202) / pFields.length) : 0;
+    doc.drawTable({
+      headers: ['Resp.', 'Nama', 'Perangkat', ...pFields.map((f) => f.label)],
+      rows: data.profiles.map((p) => [
+        p.participantCode,
+        p.participantName,
+        p.viewportBucket,
+        ...pFields.map((f) => p.profile[f.id] ?? '-'),
+      ]),
+      colWidths: pFields.length > 0 ? [...baseCols, ...pFields.map(() => dynW)] : [72, 230, 181.28],
+      colAligns: ['left', 'left', 'center', ...pFields.map(() => 'left' as const)],
+      fontSize: 7.7,
+    });
+  }
+
+  if (sections.crossTabs !== false && data.crossTabs && data.crossTabs.length > 0) {
+    sectionTitle('Perbandingan Segmen (Cross-Tab)');
+    for (const grp of data.crossTabs) {
+      doc.drawTable({
+        headers: [grp.dimensionLabel, 'Resp.', 'Learnability', 'Efficiency', 'Error Rate', 'SUS', 'Grade', 'Kategori'],
+        rows: grp.rows.map((r) => [
+          r.segmentLabel,
+          String(r.respondentCount),
+          `${fmtDec(r.learnabilityPct, 2)}%`,
+          `${fmtDec(r.efficiencyAvgSec, 2)} dtk`,
+          `${fmtDec(r.errorRatePct, 2)}%`,
+          r.avgSusScore !== null ? fmtDec(r.avgSusScore, 1) : '-',
+          r.susGrade,
+          r.susAcceptability,
+        ]),
+        colWidths: [96, 40, 66, 66, 62, 42, 34, 77.28],
+        colAligns: ['left', 'center', 'center', 'center', 'center', 'center', 'center', 'center'],
+        fontSize: 7.7,
+        boldLastRow: true,
+        tintedColIndex: 5,
+        tintFn: (text, rowIdx) => getCombinedSusTint(text, rowIdx === grp.rows.length - 1),
+      });
+    }
+  }
+
+  if (heatmapAssets.length > 0) {
+    sectionTitle('Bukti Visual Heatmap & Pola Klik');
+    for (const hm of heatmapAssets) {
+      const imKey = doc.registerImage(hm.asset);
+      const ratio = Math.min(doc.contentW / Math.max(1, hm.asset.width), 240 / Math.max(1, hm.asset.height));
+      const dw = hm.asset.width * ratio;
+      const dh = hm.asset.height * ratio;
+      doc.ensureSpace(dh + 28);
+      doc.drawRegisteredImage(imKey, doc.marginL + (doc.contentW - dw) / 2, doc.y, dw, dh);
+      doc.y += dh + 6;
+      doc.setFillRgb(0.25, 0.25, 0.28);
+      doc.drawText(
+        `Task ${hm.visual.orderIndex}: ${hm.visual.surfaceLabel} (${hm.visual.totalClicks} klik, ${hm.visual.issueClicks} bermasalah)`,
+        doc.marginL + doc.contentW / 2,
+        doc.y + 6,
+        8.2,
+        'F2',
+        'center',
+      );
+      doc.y += 18;
+    }
   }
 
   doc.addPageNumbers(false, undefined, UTEST_ATTRIBUTION.pdfFooterText);
@@ -2417,6 +2963,20 @@ export async function generateExecutiveOrSummaryPdf(input: {
   return new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
     type: 'application/pdf',
   });
+}
+
+export async function generateExecutiveOrSummaryPdf(input: {
+  format: 'executive' | 'summary';
+  data: PrintReportData;
+  analytics?: PrintAnalyticsData['analytics'];
+  meta: AcademicReportMeta;
+  sections: AcademicPdfSections;
+  visuals?: ReportTaskVisual[];
+}): Promise<Blob> {
+  if (input.format === 'summary') {
+    return generateSummaryReportPdf(input);
+  }
+  return generateExecutiveReportPdf(input);
 }
 
 export async function generateStudyReportPdf(input: {
@@ -2430,7 +2990,10 @@ export async function generateStudyReportPdf(input: {
   if (input.format === 'academic') {
     return generateAcademicReportPdf(input);
   }
-  return generateExecutiveOrSummaryPdf({ ...input, format: input.format });
+  if (input.format === 'summary') {
+    return generateSummaryReportPdf(input);
+  }
+  return generateExecutiveReportPdf(input);
 }
 
 export function triggerPdfDownload(blob: Blob, filename: string): void {
@@ -2466,7 +3029,7 @@ function drawCombinedMetricsBreakdown(
   doc.ensureSpace(92);
   toc.push({ label: 'a. Learnability', level: 3, page: doc.pageNumber });
   doc.setFillRgb(0.05, 0.05, 0.06);
-  doc.drawText('a. Learnability', MARGIN_L + 22, doc.y + 10, 10.2, 'F4', 'left');
+  doc.drawText('a. Learnability', doc.marginL + 22, doc.y + 10, 10.2, 'F4', 'left');
   doc.y += 16;
   doc.writeParagraph(
     'Pengukuran learnability menilai seberapa mudah pengguna mempelajari dan menyelesaikan tugas. Indikator yang digunakan adalah tingkat keberhasilan penyelesaian tugas (task success rate).',
@@ -2497,7 +3060,7 @@ function drawCombinedMetricsBreakdown(
   doc.ensureSpace(86);
   toc.push({ label: 'b. Efficiency', level: 3, page: doc.pageNumber });
   doc.setFillRgb(0.05, 0.05, 0.06);
-  doc.drawText('b. Efficiency', MARGIN_L + 22, doc.y + 10, 10.2, 'F4', 'left');
+  doc.drawText('b. Efficiency', doc.marginL + 22, doc.y + 10, 10.2, 'F4', 'left');
   doc.y += 16;
   doc.writeParagraph(
     'Efficiency mengukur seberapa cepat pengguna menyelesaikan task berdasarkan rata-rata waktu penyelesaian per tugas.',
@@ -2524,7 +3087,7 @@ function drawCombinedMetricsBreakdown(
   doc.ensureSpace(92);
   toc.push({ label: 'c. Error', level: 3, page: doc.pageNumber });
   doc.setFillRgb(0.05, 0.05, 0.06);
-  doc.drawText('c. Error', MARGIN_L + 22, doc.y + 10, 10.2, 'F4', 'left');
+  doc.drawText('c. Error', doc.marginL + 22, doc.y + 10, 10.2, 'F4', 'left');
   doc.y += 16;
   doc.writeParagraph(
     'Metrik error mengukur persentase percobaan yang mengalami kegagalan (give up/drop-off) atau friksi interaksi (salah klik > 0, nyasar URL > 0, rage click > 0, atau dead click >= 2).',
@@ -2601,12 +3164,15 @@ function renderCombinedDocument(
   logo: PdfImageAsset | null,
   prevSnapshot: LayoutSnapshot | null,
 ): { doc: PdfDocBuilder; snapshot: LayoutSnapshot } {
-  const doc = new PdfDocBuilder(logo);
+  const doc = new PdfDocBuilder(logo, meta.marginPreset ?? 'standard');
+  const cx = doc.marginL + doc.contentW / 2;
   const toc: TocEntry[] = [];
   const tables: TableEntry[] = [];
   const figures: TableEntry[] = [];
   let tableCounter = 0;
   let figureCounter = 0;
+  let secCode = 65; // 'A'
+  const nextLetter = () => String.fromCharCode(secCode++);
 
   const nextTableCaption = (label: string) => {
     tableCounter += 1;
@@ -2629,25 +3195,25 @@ function renderCombinedDocument(
   // ==========================================================
   // PAGE 1: COVER
   // ==========================================================
-  doc.y = 82;
+  doc.y = Math.max(doc.marginT + 20, 82);
   const titleLines = wrapText(
     meta.reportTitle ||
       `Evaluasi UI/UX Gabungan (${merged.sources.length} Studi)\ndengan Usability Testing dan System Usability Scale (SUS)`,
-    CONTENT_W - 20,
+    doc.contentW - 12,
     13.5,
     'F2',
   );
   doc.setFillRgb(0.05, 0.05, 0.06);
   for (const tl of titleLines) {
-    doc.drawText(tl, PAGE_W / 2, doc.y + 12, 13.5, 'F2', 'center');
+    doc.drawText(tl, cx, doc.y + 12, 13.5, 'F2', 'center');
     doc.y += 20;
   }
   doc.y += 10;
   doc.setFillRgb(0.28, 0.28, 0.31);
-  doc.drawText(`Laporan Gabungan Multi-Studi (${presetLabel})`, PAGE_W / 2, doc.y + 10, 10.2, 'F3', 'center');
+  doc.drawText(`Laporan Gabungan Multi-Studi (${presetLabel})`, cx, doc.y + 10, 10.2, 'F3', 'center');
   doc.y += 15;
-  for (const al of wrapText(aliasSummary, CONTENT_W - 20, 8.6, 'F1')) {
-    doc.drawText(al, PAGE_W / 2, doc.y + 8.6, 8.6, 'F1', 'center');
+  for (const al of wrapText(aliasSummary, doc.contentW - 12, 8.6, 'F1')) {
+    doc.drawText(al, cx, doc.y + 8.6, 8.6, 'F1', 'center');
     doc.y += 12.5;
   }
 
@@ -2656,24 +3222,24 @@ function renderCombinedDocument(
     const scale = Math.min(140 / logo.width, 140 / logo.height);
     const lw = logo.width * scale;
     const lh = logo.height * scale;
-    doc.drawImage((PAGE_W - lw) / 2, doc.y, lw, lh);
+    doc.drawImage(cx - lw / 2, doc.y, lw, lh);
     doc.y += lh + 42;
   } else {
-    doc.y = 260;
+    doc.y = Math.max(doc.y + 28, 260);
   }
 
   const authors = parseAcademicAuthors(meta.authorsText);
   if (meta.groupName.trim() || authors.length > 0) {
     doc.setFillRgb(0.06, 0.06, 0.07);
-    doc.drawText('Disusun oleh:', PAGE_W / 2, doc.y + 11, 11, 'F1', 'center');
+    doc.drawText('Disusun oleh:', cx, doc.y + 11, 11, 'F1', 'center');
     doc.y += 19;
     if (meta.groupName.trim()) {
-      doc.drawText(meta.groupName.trim(), PAGE_W / 2, doc.y + 11, 11.5, 'F2', 'center');
+      doc.drawText(meta.groupName.trim(), cx, doc.y + 11, 11.5, 'F2', 'center');
       doc.y += 28;
     }
     if (authors.length > 0) {
-      const blockW = 300;
-      const xStart = (PAGE_W - blockW) / 2;
+      const blockW = Math.min(300, doc.contentW - 20);
+      const xStart = cx - blockW / 2;
       for (const a of authors) {
         doc.drawText(a.name, xStart, doc.y + 10.5, 11, 'F2', 'left');
         if (a.id) {
@@ -2688,31 +3254,36 @@ function renderCombinedDocument(
   if (meta.supervisorName.trim()) {
     doc.y = Math.max(doc.y + 16, 540);
     doc.setFillRgb(0.06, 0.06, 0.07);
-    doc.drawText(meta.supervisorLabel.trim() || 'Dosen Pengampu:', PAGE_W / 2, doc.y + 10, 10.5, 'F1', 'center');
+    doc.drawText(meta.supervisorLabel.trim() || 'Dosen Pengampu:', cx, doc.y + 10, 10.5, 'F1', 'center');
     doc.y += 18;
-    doc.drawText(meta.supervisorName.trim(), PAGE_W / 2, doc.y + 11, 11, 'F2', 'center');
+    doc.drawText(meta.supervisorName.trim(), cx, doc.y + 11, 11, 'F2', 'center');
   }
 
   const instLines = meta.institutionLines
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
-  doc.y = 700;
+  doc.y = Math.min(PAGE_H - doc.marginB - Math.max(3, instLines.length + 1) * 17, 700);
   doc.setFillRgb(0.05, 0.05, 0.06);
   if (instLines.length > 0) {
     for (const il of instLines) {
-      doc.drawText(il.toUpperCase(), PAGE_W / 2, doc.y + 11, 11, 'F2', 'center');
+      doc.drawText(il.toUpperCase(), cx, doc.y + 11, 11, 'F2', 'center');
       doc.y += 17;
     }
+    if (meta.reportDate.trim()) {
+      doc.drawText(meta.reportDate.trim(), cx, doc.y + 10, 9.5, 'F1', 'center');
+    }
   } else {
-    doc.drawText(`LAPORAN GABUNGAN (${merged.sources.length} STUDI)`, PAGE_W / 2, doc.y + 11, 11, 'F2', 'center');
+    doc.drawText(`LAPORAN GABUNGAN (${merged.sources.length} STUDI)`, cx, doc.y + 11, 11, 'F2', 'center');
     doc.y += 17;
-    doc.drawText(meta.reportDate, PAGE_W / 2, doc.y + 10, 10, 'F1', 'center');
+    doc.drawText(meta.reportDate, cx, doc.y + 10, 10, 'F1', 'center');
   }
 
   // ==========================================================
-  // DAFTAR ISI, DAFTAR TABEL, DAFTAR GAMBAR
+  // DAFTAR ISI, DAFTAR TABEL, DAFTAR GAMBAR (Roman i, ii, iii...)
   // ==========================================================
+  const prevBodyStart = prevSnapshot?.bodyStartPage;
+  const includeLofPage = prevSnapshot === null || prevSnapshot.figures.length > 0;
   doc.addPage();
   const tocStartPage = doc.pageNumber;
   drawDotLeaderList(
@@ -2723,8 +3294,9 @@ function renderCombinedDocument(
       : [
           { label: 'DAFTAR ISI', level: 0, page: 2, bold: true },
           { label: 'DAFTAR TABEL', level: 0, page: 3, bold: true },
-          { label: 'DAFTAR GAMBAR', level: 0, page: 4, bold: true },
+          ...(includeLofPage ? [{ label: 'DAFTAR GAMBAR', level: 0 as const, page: 4, bold: true }] : []),
         ],
+    prevBodyStart,
   );
   const tocPages = doc.pageNumber - tocStartPage + 1;
   toc.push({ label: 'DAFTAR ISI', level: 0, page: tocStartPage, bold: true });
@@ -2735,28 +3307,34 @@ function renderCombinedDocument(
     doc,
     'DAFTAR TABEL',
     (prevSnapshot?.tables ?? []).map((t) => ({ label: t.caption, page: t.page, bold: true })),
+    prevBodyStart,
   );
   const lotPages = doc.pageNumber - lotStartPage + 1;
   toc.push({ label: 'DAFTAR TABEL', level: 0, page: lotStartPage, bold: true });
 
-  doc.addPage();
-  const lofStartPage = doc.pageNumber;
-  drawDotLeaderList(
-    doc,
-    'DAFTAR GAMBAR',
-    (prevSnapshot?.figures ?? []).map((f) => ({ label: f.caption, page: f.page, bold: true })),
-  );
-  const lofPages = doc.pageNumber - lofStartPage + 1;
-  toc.push({ label: 'DAFTAR GAMBAR', level: 0, page: lofStartPage, bold: true });
+  let lofPages = 0;
+  if (includeLofPage) {
+    doc.addPage();
+    const lofStartPage = doc.pageNumber;
+    drawDotLeaderList(
+      doc,
+      'DAFTAR GAMBAR',
+      (prevSnapshot?.figures ?? []).map((f) => ({ label: f.caption, page: f.page, bold: true })),
+      prevBodyStart,
+    );
+    lofPages = doc.pageNumber - lofStartPage + 1;
+    toc.push({ label: 'DAFTAR GAMBAR', level: 0, page: lofStartPage, bold: true });
+  }
 
   // ==========================================================
-  // LATAR BELAKANG & PENDAHULUAN
+  // LATAR BELAKANG & PENDAHULUAN (Arabic 1, 2, 3...)
   // ==========================================================
   doc.addPage();
+  const bodyStartPage = doc.pageNumber;
   if (sections.narrative) {
     toc.push({ label: 'LATAR BELAKANG', level: 0, page: doc.pageNumber, bold: true });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('LATAR BELAKANG', PAGE_W / 2, doc.y + 11, 11.5, 'F2', 'center');
+    doc.drawText('LATAR BELAKANG', cx, doc.y + 11, 11.5, 'F2', 'center');
     doc.y += 22;
     doc.writeParagraph(meta.backgroundText.trim() || merged.defaults.background, {
       fontSize: 10.5,
@@ -2770,7 +3348,7 @@ function renderCombinedDocument(
     doc.ensureSpace(44);
     toc.push({ label: 'PENDAHULUAN', level: 0, page: doc.pageNumber, bold: true });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('PENDAHULUAN', PAGE_W / 2, doc.y + 11, 11.5, 'F2', 'center');
+    doc.drawText('PENDAHULUAN', cx, doc.y + 11, 11.5, 'F2', 'center');
     doc.y += 22;
     doc.writeParagraph(meta.introductionText.trim() || merged.defaults.introduction, {
       fontSize: 10.5,
@@ -2787,7 +3365,7 @@ function renderCombinedDocument(
   // ==========================================================
   toc.push({ label: 'PEMBAHASAN', level: 0, page: doc.pageNumber, bold: true });
   doc.setFillRgb(0.05, 0.05, 0.06);
-  doc.drawText('PEMBAHASAN', PAGE_W / 2, doc.y + 11, 11.5, 'F2', 'center');
+  doc.drawText('PEMBAHASAN', cx, doc.y + 11, 11.5, 'F2', 'center');
   doc.y += 22;
 
   const legendCaption = nextTableCaption('Daftar Studi yang Digabungkan');
@@ -2809,7 +3387,7 @@ function renderCombinedDocument(
   });
 
   if (merged.warnings.length > 0) {
-    doc.writeParagraph(`Catatan Data: ${merged.warnings.join(' ')}`, {
+    doc.writeParagraph(`Catatan Penggabungan Data: ${merged.warnings.join(' ')}`, {
       fontSize: 8.8,
       font: 'F3',
       color: [0.42, 0.25, 0.04],
@@ -2820,10 +3398,15 @@ function renderCombinedDocument(
   // A. Task Scenario
   if (sections.scenarios && merged.scenariosMerged.length > 0) {
     doc.ensureSpace(96);
-    toc.push({ label: 'A. Task Scenario', level: 1, page: doc.pageNumber });
+    const scHeading = `${nextLetter()}. Task Scenario`;
+    toc.push({ label: scHeading, level: 1, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('A. Task Scenario', MARGIN_L, doc.y + 10.5, 11, 'F2', 'left');
+    doc.drawText(scHeading, doc.marginL, doc.y + 10.5, 11, 'F2', 'left');
     doc.y += 18;
+    doc.writeParagraph(
+      'Task Scenario berfungsi sebagai panduan dan kerangka kerja inti pelaksanaan Usability Testing pada seluruh studi yang digabungkan. Tabel berikut merangkum konteks, instruksi, dan tujuan pengujian tiap tugas.',
+      { fontSize: 10.2, lineHeight: 15.8, firstLineIndent: 24, align: 'justify', spaceAfter: 8 },
+    );
 
     if (opts.scenarios === 'merged') {
       const cap = nextTableCaption(
@@ -2877,10 +3460,15 @@ function renderCombinedDocument(
   // B. Usability Testing
   if (sections.quantitative || sections.qualitative || sections.issues) {
     doc.ensureSpace(100);
-    toc.push({ label: 'B. Usability Testing', level: 1, page: doc.pageNumber });
+    const utHeading = `${nextLetter()}. Usability Testing`;
+    toc.push({ label: utHeading, level: 1, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('B. Usability Testing', MARGIN_L, doc.y + 10.5, 11, 'F2', 'left');
+    doc.drawText(utHeading, doc.marginL, doc.y + 10.5, 11, 'F2', 'left');
     doc.y += 18;
+    doc.writeParagraph(
+      'Usability Testing digunakan untuk menilai kemudahan, kecepatan, dan tingkat kendala pengguna saat menyelesaikan serangkaian skenario tugas terukur pada studi-studi yang dievaluasi.',
+      { fontSize: 10.2, lineHeight: 15.8, firstLineIndent: 24, align: 'justify', spaceAfter: 8 },
+    );
   }
 
   // B.1 Data Kuantitatif
@@ -2888,7 +3476,7 @@ function renderCombinedDocument(
     doc.ensureSpace(100);
     toc.push({ label: '1. Data Kuantitatif', level: 2, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('1. Data Kuantitatif', MARGIN_L + 12, doc.y + 10, 10.5, 'F2', 'left');
+    doc.drawText('1. Data Kuantitatif', doc.marginL + 12, doc.y + 10, 10.5, 'F2', 'left');
     doc.y += 16;
 
     if (opts.quantitative === 'merged') {
@@ -2942,7 +3530,7 @@ function renderCombinedDocument(
         doc.setFillRgb(0.08, 0.08, 0.1);
         doc.drawText(
           `Studi ${si + 1} (${slice.descriptor.alias}): ${slice.descriptor.title}`,
-          MARGIN_L + 16,
+          doc.marginL + 16,
           doc.y + 9.5,
           9.8,
           'F4',
@@ -3001,7 +3589,7 @@ function renderCombinedDocument(
     doc.ensureSpace(100);
     toc.push({ label: '2. Data Kualitatif', level: 2, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('2. Data Kualitatif', MARGIN_L + 12, doc.y + 10, 10.5, 'F2', 'left');
+    doc.drawText('2. Data Kualitatif', doc.marginL + 12, doc.y + 10, 10.5, 'F2', 'left');
     doc.y += 16;
 
     if (opts.qualitative === 'merged') {
@@ -3047,7 +3635,7 @@ function renderCombinedDocument(
         doc.setFillRgb(0.08, 0.08, 0.1);
         doc.drawText(
           `Studi ${si + 1} (${slice.descriptor.alias}): ${slice.descriptor.title}`,
-          MARGIN_L + 16,
+          doc.marginL + 16,
           doc.y + 9.5,
           9.8,
           'F4',
@@ -3096,8 +3684,12 @@ function renderCombinedDocument(
     doc.ensureSpace(100);
     toc.push({ label: 'a. Temuan Masalah', level: 3, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('a. Temuan Masalah', MARGIN_L + 22, doc.y + 10, 10.2, 'F4', 'left');
+    doc.drawText('a. Temuan Masalah', doc.marginL + 22, doc.y + 10, 10.2, 'F4', 'left');
     doc.y += 16;
+    doc.writeParagraph(
+      'Berdasarkan hasil usability testing yang telah dilaksanakan, berikut rangkuman kendala utama beserta tingkat keparahan (skala Nielsen S0-S4) dan sumber bukti sesi.',
+      { fontSize: 10, lineHeight: 15, indent: 22, spaceAfter: 8 },
+    );
 
     if (opts.issues === 'merged') {
       const cap = nextTableCaption('Temuan Masalah (Gabungan)');
@@ -3186,10 +3778,15 @@ function renderCombinedDocument(
   // C. System Usability Scale (SUS)
   if (sections.sus) {
     doc.ensureSpace(100);
-    toc.push({ label: 'C. System Usability Scale (SUS)', level: 1, page: doc.pageNumber });
+    const susHeading = `${nextLetter()}. System Usability Scale (SUS)`;
+    toc.push({ label: susHeading, level: 1, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('C. System Usability Scale (SUS)', MARGIN_L, doc.y + 10.5, 11, 'F2', 'left');
+    doc.drawText(susHeading, doc.marginL, doc.y + 10.5, 11, 'F2', 'left');
     doc.y += 18;
+    doc.writeParagraph(
+      'Kuesioner System Usability Scale (SUS) terdiri dari 10 pernyataan baku dengan skala Likert 5 tingkat (1 = Sangat Tidak Setuju hingga 5 = Sangat Setuju) untuk mengevaluasi kepuasan dan kemudahan penggunaan sistem secara menyeluruh.',
+      { fontSize: 10.2, lineHeight: 15.8, firstLineIndent: 24, align: 'justify', spaceAfter: 8 },
+    );
     drawCombinedSusCommonIntro(doc, nextTableCaption, tables);
 
     if (opts.sus === 'merged') {
@@ -3296,7 +3893,7 @@ function renderCombinedDocument(
         doc.setFillRgb(0.05, 0.05, 0.06);
         doc.drawText(
           `${si + 1}. SUS Studi ${si + 1} (${slice.descriptor.alias}): ${slice.descriptor.title}`,
-          MARGIN_L + 12,
+          doc.marginL + 12,
           doc.y + 10,
           10.3,
           'F2',
@@ -3401,15 +3998,16 @@ function renderCombinedDocument(
   // D. Profil Responden
   if (sections.profiles && merged.totalParticipants > 0) {
     doc.ensureSpace(100);
-    toc.push({ label: 'D. Profil Responden', level: 1, page: doc.pageNumber });
+    const profHeading = `${nextLetter()}. Profil Responden`;
+    toc.push({ label: profHeading, level: 1, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('D. Profil Responden', MARGIN_L, doc.y + 10.5, 11, 'F2', 'left');
+    doc.drawText(profHeading, doc.marginL, doc.y + 10.5, 11, 'F2', 'left');
     doc.y += 18;
 
     if (opts.profiles === 'merged') {
       const labels = merged.unionProfileLabels;
       const baseCols = [34, 44, 84, 52]; // 214
-      const dynW = labels.length > 0 ? (CONTENT_W - 214) / labels.length : 0;
+      const dynW = labels.length > 0 ? Math.max(36, (doc.contentW - 214) / labels.length) : 0;
       const cap = nextTableCaption('Profil Responden (Gabungan Union)');
       doc.drawTable({
         headers: ['Studi', 'Resp.', 'Nama', 'Perangkat', ...labels],
@@ -3432,7 +4030,7 @@ function renderCombinedDocument(
         if (slice.profiles.length === 0) continue;
         const labels = slice.profileLabels;
         const baseCols = [50, 96, 56]; // 202
-        const dynW = labels.length > 0 ? (CONTENT_W - 202) / labels.length : 0;
+        const dynW = labels.length > 0 ? Math.max(36, (doc.contentW - 202) / labels.length) : 0;
         const cap = nextTableCaption(`Profil Responden - ${slice.descriptor.alias}`);
         doc.drawTable({
           headers: ['Resp.', 'Nama', 'Perangkat', ...labels],
@@ -3452,12 +4050,127 @@ function renderCombinedDocument(
     }
   }
 
-  // E. Perbandingan Antar Studi & Hasil Perhitungan Metrik
+  // Statistik Lanjutan, Grafik Visual & Reliabilitas (ISO 25062 + Sauro-Lewis)
+  if (meta.includeStatistics !== false) {
+    const susConverted = merged.susMerged.calculationTable.map((c) => c.convertedScores);
+    const susAdv = computeSusAdvancedStats(
+      susConverted,
+      merged.susMerged.calculationTable.map((c) => c.totalScore),
+    );
+    const compCI = computeAdjustedWaldCI(
+      merged.combinedMetrics.totalSuccesses,
+      merged.combinedMetrics.totalOpportunities,
+    );
+    const combinedTaskCharts: TaskChartDatum[] = merged.tasksMerged.map((tg, idx) => {
+      const durs = tg.quantitative.map((q) => q.durationSec).filter((v) => Number.isFinite(v));
+      const dStat = computeDescriptiveStats(durs, 2);
+      const seqs = tg.qualitative
+        .map((q) => q.seqScore)
+        .filter((v): v is number => v !== null && Number.isFinite(v));
+      const avgSeq = seqs.length > 0 ? seqs.reduce((a, b) => a + b, 0) / seqs.length : null;
+      return {
+        orderIndex: idx + 1,
+        title: tg.displayLabel,
+        totalAttempts: tg.quantitative.length,
+        unassistedSuccess: tg.summary.unassistedSuccessCount,
+        assistedSuccess: tg.summary.assistedSuccessCount,
+        failedCount: Math.max(
+          0,
+          tg.quantitative.length - tg.summary.unassistedSuccessCount - tg.summary.assistedSuccessCount,
+        ),
+        avgDurationSec: tg.summary.avgDurationSec,
+        medianDurationSec: dStat.median,
+        geometricMeanSec: dStat.geometricMean,
+        avgSeqScore: avgSeq,
+      };
+    });
+
+    doc.ensureSpace(120);
+    const statHeading = `${nextLetter()}. Analisis Statistik Lanjutan & Reliabilitas (ISO 25062)`;
+    toc.push({ label: statHeading, level: 1, page: doc.pageNumber });
+    doc.setFillRgb(0.05, 0.05, 0.06);
+    doc.drawText(statHeading, doc.marginL, doc.y + 10.5, 11, 'F2', 'left');
+    doc.y += 18;
+
+    if (combinedTaskCharts.length > 0) {
+      const figSuccessCap = nextFigureCaption('Grafik Perbandingan Tingkat Keberhasilan per Task (Gabungan)');
+      doc.drawTaskSuccessChart(combinedTaskCharts, figSuccessCap, {
+        semantic: false,
+        onCaptionPage: (p) => figures.push({ caption: figSuccessCap, page: p }),
+      });
+
+      const figDurCap = nextFigureCaption(
+        'Grafik Perbandingan Waktu Penyelesaian & Skor SEQ per Task (Gabungan)',
+      );
+      doc.drawTaskDurationChart(combinedTaskCharts, figDurCap, {
+        semantic: false,
+        onCaptionPage: (p) => figures.push({ caption: figDurCap, page: p }),
+      });
+    }
+
+    if (sections.sus && sections.susDiagnostics && susConverted.length > 0) {
+      const figDiagCap = nextFigureCaption('Profil Kontribusi Rata-rata per Butir SUS Gabungan (Q1-Q10)');
+      doc.drawSusDiagnosticsChart(merged.susMerged.diagnostics, figDiagCap, {
+        semantic: false,
+        onCaptionPage: (p) => figures.push({ caption: figDiagCap, page: p }),
+      });
+    }
+
+    const statCap = nextTableCaption(
+      'Ringkasan Statistik Deskriptif, Interval Kepercayaan 95% & Reliabilitas (Gabungan)',
+    );
+    doc.drawTable({
+      headers: ['Indikator Statistik', 'Nilai', 'Standar / Interpretasi'],
+      rows: [
+        [
+          'Completion Rate Gabungan (Adjusted-Wald 95% CI)',
+          `${fmtDec(compCI.ratePct, 1)}%`,
+          `95% CI: ${fmtDec(compCI.lowPct, 1)}% - ${fmtDec(compCI.highPct, 1)}% (${compCI.successes}/${compCI.trials})`,
+        ],
+        [
+          'SUS Mean ± SD Gabungan (Student-t 95% CI)',
+          susAdv.descriptive.n > 0
+            ? `${fmtDec(susAdv.descriptive.mean, 1)} ± ${fmtDec(susAdv.descriptive.sd, 1)}`
+            : '-',
+          susAdv.ci95ClampedLow !== null && susAdv.ci95ClampedHigh !== null
+            ? `Median ${fmtDec(susAdv.descriptive.median, 1)} | 95% CI: ${fmtDec(susAdv.ci95ClampedLow, 1)} - ${fmtDec(susAdv.ci95ClampedHigh, 1)}`
+            : 'Minimal 2 responden untuk SD & CI',
+        ],
+        [
+          'Sauro-Lewis CGS & Benchmark Global (68)',
+          susAdv.cgs ? `Grade ${susAdv.cgs.grade} (~Persentil ${susAdv.cgs.approxPercentile}%)` : '-',
+          susAdv.benchmark68Delta !== null
+            ? `${susAdv.benchmark68Delta >= 0 ? '+' : ''}${fmtDec(susAdv.benchmark68Delta, 1)} poin terhadap benchmark global 68`
+            : '-',
+        ],
+        [
+          'Sub-Skala SUS (Lewis & Sauro, 2009)',
+          susAdv.usabilitySubscale !== null && susAdv.learnabilitySubscale !== null
+            ? `Usability ${fmtDec(susAdv.usabilitySubscale, 1)} | Learnability ${fmtDec(susAdv.learnabilitySubscale, 1)}`
+            : '-',
+          '8 butir Usability (Q1-Q3, Q5-Q9) vs 2 butir Learnability (Q4, Q10)',
+        ],
+        [
+          "Reliabilitas SUS (Cronbach's Alpha)",
+          susAdv.cronbachAlpha.alpha !== null ? fmtDec(susAdv.cronbachAlpha.alpha, 3) : '-',
+          `${susAdv.cronbachAlpha.interpretation}. ${susAdv.cronbachAlpha.note}`,
+        ],
+      ],
+      colWidths: [148, 102, 233.28],
+      colAligns: ['left', 'center', 'left'],
+      fontSize: 7.8,
+      caption: statCap,
+      onCaptionPage: (p) => tables.push({ caption: statCap, page: p }),
+    });
+  }
+
+  // Perbandingan Antar Studi & Hasil Perhitungan Metrik
   if (opts.metrics === 'separated' && merged.perStudy.length >= 2) {
     doc.ensureSpace(120);
-    toc.push({ label: 'E. Perbandingan Antar Studi', level: 1, page: doc.pageNumber });
+    const cmpHeading = `${nextLetter()}. Perbandingan Antar Studi`;
+    toc.push({ label: cmpHeading, level: 1, page: doc.pageNumber });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('E. Perbandingan Antar Studi', MARGIN_L, doc.y + 10.5, 11, 'F2', 'left');
+    doc.drawText(cmpHeading, doc.marginL, doc.y + 10.5, 11, 'F2', 'left');
     doc.y += 18;
 
     const metricCap = nextTableCaption('Hasil Perhitungan Metrik (Per Studi dan Gabungan)');
@@ -3477,6 +4190,8 @@ function renderCombinedDocument(
       colAligns: ['left', 'center', 'center', 'center', 'center', 'center', 'center', 'center'],
       fontSize: 8.1,
       boldLastRow: true,
+      tintedColIndex: 5,
+      tintFn: (text, rowIdx) => getCombinedSusTint(text, rowIdx === merged.comparisonRows.length - 1),
       caption: metricCap,
       onCaptionPage: (p) => tables.push({ caption: metricCap, page: p }),
     });
@@ -3508,7 +4223,7 @@ function renderCombinedDocument(
     doc.y += 10;
     toc.push({ label: 'PENUTUP', level: 0, page: doc.pageNumber, bold: true });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('PENUTUP', PAGE_W / 2, doc.y + 11, 11.5, 'F2', 'center');
+    doc.drawText('PENUTUP', cx, doc.y + 11, 11.5, 'F2', 'center');
     doc.y += 22;
     doc.writeParagraph(meta.conclusionText.trim() || merged.defaults.conclusion, {
       fontSize: 10.5,
@@ -3528,7 +4243,7 @@ function renderCombinedDocument(
     doc.addPage();
     toc.push({ label: 'DAFTAR PUSTAKA', level: 0, page: doc.pageNumber, bold: true });
     doc.setFillRgb(0.05, 0.05, 0.06);
-    doc.drawText('DAFTAR PUSTAKA', PAGE_W / 2, doc.y + 11, 11.5, 'F2', 'center');
+    doc.drawText('DAFTAR PUSTAKA', cx, doc.y + 11, 11.5, 'F2', 'center');
     doc.y += 24;
     for (const ref of refs) {
       doc.writeParagraph(ref.citation, {
@@ -3542,10 +4257,10 @@ function renderCombinedDocument(
     }
   }
 
-  doc.addPageNumbers(true);
+  doc.addPageNumbers(true, bodyStartPage);
   return {
     doc,
-    snapshot: { toc, tables, figures, tocPages, lotPages, lofPages },
+    snapshot: { toc, tables, figures, tocPages, lotPages, lofPages, bodyStartPage },
   };
 }
 
@@ -3575,6 +4290,145 @@ export async function generateCombinedAcademicReportPdf(input: {
   }
 
   const bytes = finalDoc!.buildBytes();
+  return new Blob(
+    [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+    { type: 'application/pdf' },
+  );
+}
+
+export async function generateBeforeAfterPdf(input: {
+  baseline: MergeableReportBundle;
+  followup: MergeableReportBundle;
+  reportDate: string;
+}): Promise<Blob> {
+  const { baseline, followup, reportDate } = input;
+  const cmp = buildBeforeAfterComparison(baseline, followup);
+  const doc = new PdfDocBuilder(null, 'standard');
+
+  const fmtSigned = (d: number | null, suffix = '') => {
+    if (d === null) return '-';
+    return `${d > 0 ? '+' : ''}${fmtDec(d, 1)}${suffix}`;
+  };
+  const dirLabel = (dir: 'improved' | 'regressed' | 'unchanged') =>
+    dir === 'improved' ? 'Membaik' : dir === 'regressed' ? 'Menurun' : 'Stabil';
+
+  // Header
+  doc.setFillRgb(0.0, 0.41, 1.0);
+  doc.drawRect(doc.marginL, doc.y, doc.contentW, 4, 'f');
+  doc.y += 14;
+  doc.setFillRgb(0.0, 0.41, 1.0);
+  doc.drawText('UTEST - LAPORAN KOMPARASI ITERASI (BEFORE VS AFTER)', doc.marginL, doc.y + 7, 8, 'F5', 'left');
+  doc.setFillRgb(0.35, 0.4, 0.48);
+  doc.drawText(reportDate, doc.marginL + doc.contentW, doc.y + 7, 8, 'F1', 'right');
+  doc.y += 14;
+  doc.setFillRgb(0.06, 0.09, 0.15);
+  doc.writeParagraph(`${baseline.study.title} -> ${followup.study.title}`, {
+    fontSize: 15,
+    font: 'F2',
+    lineHeight: 19,
+    spaceAfter: 4,
+  });
+  doc.writeParagraph(
+    `Before: ${baseline.study.title} (n=${cmp.baselineRespondents})  |  After: ${followup.study.title} (n=${cmp.followupRespondents})`,
+    { fontSize: 9, font: 'F3', color: [0.35, 0.38, 0.45], spaceAfter: 10 },
+  );
+
+  // Summary box
+  const sLines = wrapText(cmp.summaryText, doc.contentW - 20, 9.2, 'F1');
+  const boxH = Math.max(40, 16 + sLines.length * 13.5 + 8);
+  doc.ensureSpace(boxH + 8);
+  const boxY = doc.y;
+  doc.setFillRgb(0.95, 0.97, 1.0);
+  doc.setStrokeRgb(0.0, 0.41, 1.0);
+  doc.setLineWidth(1.0);
+  doc.drawRect(doc.marginL, boxY, doc.contentW, boxH, 'B');
+  doc.y = boxY + 10;
+  doc.writeParagraph(cmp.summaryText, {
+    fontSize: 9.2,
+    lineHeight: 13.5,
+    indent: 10,
+    spaceAfter: 4,
+    color: [0.16, 0.2, 0.28],
+  });
+  doc.y = Math.max(doc.y, boxY + boxH + 10);
+
+  // 4 Core KPI Delta Table
+  doc.setFillRgb(0.06, 0.09, 0.15);
+  doc.drawText('PERBANDINGAN 4 METRIK UTAMA', doc.marginL, doc.y + 10, 10, 'F2', 'left');
+  doc.y += 16;
+  doc.drawTable({
+    headers: ['Metrik Usability', 'Before', 'After', 'Delta', 'Status'],
+    rows: [
+      [
+        'Learnability (Success)',
+        cmp.learnability.before !== null ? `${fmtDec(cmp.learnability.before, 1)}%` : '-',
+        cmp.learnability.after !== null ? `${fmtDec(cmp.learnability.after, 1)}%` : '-',
+        fmtSigned(cmp.learnability.delta, '%'),
+        dirLabel(cmp.learnability.direction),
+      ],
+      [
+        'Efficiency (Waktu)',
+        cmp.efficiencySec.before !== null ? `${fmtDec(cmp.efficiencySec.before, 1)} dtk` : '-',
+        cmp.efficiencySec.after !== null ? `${fmtDec(cmp.efficiencySec.after, 1)} dtk` : '-',
+        fmtSigned(cmp.efficiencySec.delta, ' dtk'),
+        dirLabel(cmp.efficiencySec.direction),
+      ],
+      [
+        'Error Rate',
+        cmp.errorRate.before !== null ? `${fmtDec(cmp.errorRate.before, 1)}%` : '-',
+        cmp.errorRate.after !== null ? `${fmtDec(cmp.errorRate.after, 1)}%` : '-',
+        fmtSigned(cmp.errorRate.delta, '%'),
+        dirLabel(cmp.errorRate.direction),
+      ],
+      [
+        'Satisfaction (SUS)',
+        cmp.susScore.before !== null ? fmtDec(cmp.susScore.before, 1) : '-',
+        cmp.susScore.after !== null ? fmtDec(cmp.susScore.after, 1) : '-',
+        fmtSigned(cmp.susScore.delta, ''),
+        dirLabel(cmp.susScore.direction),
+      ],
+    ],
+    colWidths: [148.28, 86, 86, 86, 77],
+    colAligns: ['left', 'center', 'center', 'center', 'center'],
+    fontSize: 8.5,
+  });
+
+  if (cmp.tasks.length > 0) {
+    doc.drawBeforeAfterChart(cmp, 'Perbandingan Keberhasilan per Task (Before vs After)');
+
+    doc.ensureSpace(64);
+    doc.setFillRgb(0.06, 0.09, 0.15);
+    doc.drawText('TABEL RINCIAN DELTA PER TASK', doc.marginL, doc.y + 10, 10, 'F2', 'left');
+    doc.y += 16;
+    doc.drawTable({
+      headers: [
+        'Task',
+        'Success (Before -> After)',
+        'Delta Success',
+        'Waktu (Before -> After)',
+        'Delta Waktu',
+        'Delta Error',
+      ],
+      rows: cmp.tasks.map((t) => [
+        `Task ${t.orderIndex}: ${t.displayTitle}`,
+        `${t.successRate.before !== null ? `${fmtDec(t.successRate.before, 1)}%` : '-'} -> ${
+          t.successRate.after !== null ? `${fmtDec(t.successRate.after, 1)}%` : '-'
+        }`,
+        fmtSigned(t.successRate.delta, '%'),
+        `${t.avgDurationSec.before !== null ? `${fmtDec(t.avgDurationSec.before, 1)} dtk` : '-'} -> ${
+          t.avgDurationSec.after !== null ? `${fmtDec(t.avgDurationSec.after, 1)} dtk` : '-'
+        }`,
+        fmtSigned(t.avgDurationSec.delta, ' dtk'),
+        fmtSigned(t.errorRate.delta, '%'),
+      ]),
+      colWidths: [130.28, 88, 62, 88, 60, 55],
+      colAligns: ['left', 'center', 'center', 'center', 'center', 'center'],
+      fontSize: 7.5,
+    });
+  }
+
+  doc.addPageNumbers(false, undefined, UTEST_ATTRIBUTION.pdfFooterText);
+  const bytes = doc.buildBytes();
   return new Blob(
     [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
     { type: 'application/pdf' },

@@ -39,7 +39,7 @@ import { ThemeToggleButton } from '../../components/ThemeProvider.js';
 import { useToast } from '../../components/ToastProvider.js';
 import { Button, Input, Select, buttonClasses } from '../../components/ui/index.js';
 import { UTestLogo } from '../../components/UTestLogo.js';
-import { triggerFileDownload } from '../../utils/academicExport.js';
+import { buildSingleReportDocxWithCharts, triggerFileDownload } from '../../utils/academicExport.js';
 import {
   generateStudyReportPdf,
   triggerPdfDownload,
@@ -123,6 +123,7 @@ export function SharedReportPage() {
   const [profileFilters, setProfileFilters] = useState<Record<string, string>>({});
   const [selectedPathIdx, setSelectedPathIdx] = useState(0);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [downloadingDocx, setDownloadingDocx] = useState(false);
   const [downloadingSlides, setDownloadingSlides] = useState(false);
 
   const segParams = new URLSearchParams();
@@ -374,6 +375,27 @@ export function SharedReportPage() {
     }
   };
 
+  const handleDownloadDocx = async () => {
+    setDownloadingDocx(true);
+    try {
+      const docxFormat = activeFormat === 'academic' ? 'academic' : 'executive';
+      const blob = await buildSingleReportDocxWithCharts({
+        format: docxFormat,
+        data,
+        analytics,
+        meta,
+        sections: DEFAULT_SECTIONS,
+        visuals,
+      });
+      triggerFileDownload(blob, `laporan-${docxFormat}-${fileSlug}.docx`);
+      toast('File Word (.docx) berhasil diunduh');
+    } catch {
+      toast('Gagal mengunduh Word', 'error');
+    } finally {
+      setDownloadingDocx(false);
+    }
+  };
+
   const handleDownloadSlides = async () => {
     setDownloadingSlides(true);
     try {
@@ -500,6 +522,19 @@ export function SharedReportPage() {
                 <Presentation className="w-3.5 h-3.5" aria-hidden="true" />
               )}
               Slide 16:9
+            </button>
+            <button
+              type="button"
+              disabled={downloadingDocx}
+              onClick={() => void handleDownloadDocx()}
+              className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+            >
+              {downloadingDocx ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              Word
             </button>
             <button
               type="button"
