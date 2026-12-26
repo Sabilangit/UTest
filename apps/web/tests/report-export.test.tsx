@@ -41,21 +41,64 @@ function validateDocxStrictOoxml(
   const entries = unzipSync(docxBytes);
   assert.ok(entries['[Content_Types].xml'], 'Missing [Content_Types].xml');
   assert.ok(entries['_rels/.rels'], 'Missing _rels/.rels');
+  assert.ok(entries['docProps/core.xml'], 'Missing docProps/core.xml');
+  assert.ok(entries['docProps/app.xml'], 'Missing docProps/app.xml');
   assert.ok(entries['word/_rels/document.xml.rels'], 'Missing word/_rels/document.xml.rels');
   assert.ok(entries['word/styles.xml'], 'Missing word/styles.xml');
+  assert.ok(entries['word/settings.xml'], 'Missing word/settings.xml');
   assert.ok(entries['word/footer1.xml'], 'Missing word/footer1.xml');
   assert.ok(entries['word/document.xml'], 'Missing word/document.xml');
 
   const docXml = strFromU8(entries['word/document.xml']);
   const stylesXml = strFromU8(entries['word/styles.xml']);
+  const settingsXml = strFromU8(entries['word/settings.xml']);
   assert.ok(stylesXml.includes('<w:outlineLvl w:val="0"/>'), 'Heading1 should declare outlineLvl');
+  assert.ok(stylesXml.includes('w:val="id-ID"'), 'Styles must declare Indonesian proofing language (id-ID)');
+  assert.ok(
+    settingsXml.includes('w:name="compatibilityMode"') && settingsXml.includes('w:val="15"'),
+    'settings.xml must target modern Word compatibilityMode 15 (no Compatibility Mode banner)',
+  );
+  assert.ok(
+    settingsXml.includes('<w:updateFields w:val="true"/>'),
+    'settings.xml must enable updateFields for dynamic PAGEREF / TOC numbers',
+  );
 
   // Verify zero illegal XML 1.0 control characters
   assert.equal(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(docXml), false, 'Illegal XML control chars found');
 
   if (opts?.expectTitlePg) {
     assert.ok(entries['word/footer2.xml'], 'Academic cover docx should include footer2.xml');
-    assert.ok(docXml.includes('<w:titlePg/>'), 'Academic cover docx should set <w:titlePg/>');
+    assert.ok(
+      docXml.includes('<w:pgNumType w:fmt="lowerRoman" w:start="1"/>'),
+      'Academic cover docx must use Roman numerals (i, ii, iii) for front matter section',
+    );
+    assert.ok(
+      docXml.includes('<w:pgNumType w:fmt="decimal" w:start="1"/>'),
+      'Academic cover docx must restart Arabic numerals (1, 2, 3) for body section',
+    );
+    assert.ok(
+      docXml.includes('<w:tab w:val="right" w:leader="dot"'),
+      'Academic cover docx TOC/LOT/LOF must render right-aligned dot leaders',
+    );
+    assert.ok(
+      docXml.includes('PAGEREF '),
+      'Academic cover docx TOC/LOT/LOF must include dynamic PAGEREF fields',
+    );
+    // Verify every bookmark referenced by <w:hyperlink w:anchor="..."> exists as a <w:bookmarkStart>
+    const definedBookmarks = new Set(
+      [...docXml.matchAll(/<w:bookmarkStart\s+w:id="\d+"\s+w:name="([^"]+)"\/>/g)].map((m) => m[1]),
+    );
+    const bookmarkIds = [...docXml.matchAll(/<w:bookmarkStart\s+w:id="(\d+)"/g)].map((m) => m[1]);
+    assert.equal(
+      new Set(bookmarkIds).size,
+      bookmarkIds.length,
+      'Duplicate bookmark IDs detected in document.xml',
+    );
+    const anchors = [...docXml.matchAll(/<w:hyperlink\s+w:anchor="([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(anchors.length > 0, 'Expected TOC/LOT/LOF internal hyperlinks');
+    for (const anchor of anchors) {
+      assert.ok(definedBookmarks.has(anchor), `Broken TOC hyperlink anchor: ${anchor}`);
+    }
   }
   if (opts?.expectKampusMargin) {
     assert.ok(
@@ -79,6 +122,12 @@ function validateDocxStrictOoxml(
     for (const row of rows) {
       const cells = row.match(/<w:tc>/g)?.length ?? 0;
       assert.equal(cells, gridCols, `Table row cell count (${cells}) must match tblGrid (${gridCols})`);
+      if (row.includes('<w:tblHeader/>')) {
+        assert.ok(
+          row.includes('<w:keepNext/>'),
+          'Table header row must set <w:keepNext/> to prevent orphaned headers at page bottom',
+        );
+      }
     }
   }
 

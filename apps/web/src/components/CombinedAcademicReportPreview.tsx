@@ -800,8 +800,8 @@ export function CombinedAcademicReportPreview({
                         </p>
                         <p className="font-bold">Langkah 2: Jumlah task yang berhasil</p>
                         <ul className="list-disc pl-6 space-y-0.5 tabular-nums">
-                          {merged.combinedMetrics.perTask.map((tm) => (
-                            <li key={tm.orderIndex}>
+                          {merged.combinedMetrics.perTask.map((tm, tmIdx) => (
+                            <li key={`learn-${tm.orderIndex}-${tmIdx}`}>
                               Task {tm.orderIndex} ({tm.title}) berhasil diselesaikan{' '}
                               <strong>{tm.successCount}</strong> dari {tm.totalAttempts} percobaan (
                               {fmtDec(tm.successRatePct, 1)}%).
@@ -830,8 +830,8 @@ export function CombinedAcademicReportPreview({
                         </p>
                         <p className="font-bold">Langkah 2: Hitung rata-rata waktu per task</p>
                         <ul className="list-disc pl-6 space-y-0.5 tabular-nums">
-                          {merged.combinedMetrics.perTask.map((tm) => (
-                            <li key={tm.orderIndex}>
+                          {merged.combinedMetrics.perTask.map((tm, tmIdx) => (
+                            <li key={`eff-${tm.orderIndex}-${tmIdx}`}>
                               Rata-rata Task {tm.orderIndex} ({tm.title}) ={' '}
                               {fmtDec(tm.avgDurationSec, 2)} detik
                             </li>
@@ -858,8 +858,8 @@ export function CombinedAcademicReportPreview({
                         </p>
                         <p className="font-bold">Langkah 2: Hitung percobaan dengan error per task</p>
                         <ul className="list-disc pl-6 space-y-0.5 tabular-nums">
-                          {merged.combinedMetrics.perTask.map((tm) => (
-                            <li key={tm.orderIndex}>
+                          {merged.combinedMetrics.perTask.map((tm, tmIdx) => (
+                            <li key={`err-${tm.orderIndex}-${tmIdx}`}>
                               Task {tm.orderIndex} ({tm.title}):{' '}
                               <strong>{tm.errorAttemptCount}</strong> percobaan (gagal:{' '}
                               {tm.failureCount}, salah klik: {tm.wrongClickTotal}, nyasar:{' '}

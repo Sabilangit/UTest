@@ -203,6 +203,17 @@ function mdCell(raw: string): string {
 
 type CellAlign = 'left' | 'center' | 'right';
 
+interface DocRichSegment {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+}
+
+interface DocBlockCoverTitle {
+  type: 'coverTitle';
+  text: string;
+}
+
 interface DocBlockHeading {
   type: 'heading';
   level: 1 | 2 | 3 | 4;
@@ -210,12 +221,17 @@ interface DocBlockHeading {
   center?: boolean;
   italic?: boolean;
   indentTwips?: number;
+  spaceBefore?: number;
+  pageBreakBefore?: boolean;
+  bookmarkName?: string;
   excludeFromToc?: boolean;
 }
 
 interface DocBlockParagraph {
   type: 'paragraph';
   text: string;
+  boldPrefix?: string;
+  richSegments?: DocRichSegment[];
   bold?: boolean;
   italic?: boolean;
   center?: boolean;
@@ -228,6 +244,19 @@ interface DocBlockParagraph {
   spaceBefore?: number;
   spaceAfter?: number;
   keepNext?: boolean;
+  pageBreakBefore?: boolean;
+  bookmarkName?: string;
+}
+
+interface DocBlockTocEntry {
+  type: 'tocEntry';
+  label: string;
+  boldPrefix?: string;
+  targetBookmark: string;
+  fallbackPage: string;
+  level: 0 | 1 | 2 | 3;
+  bold?: boolean;
+  spaceAfter?: number;
 }
 
 interface DocBlockBullet {
@@ -250,6 +279,7 @@ interface DocBlockTable {
   type: 'table';
   caption?: string;
   footnote?: string;
+  bookmarkName?: string;
   headers: string[];
   rows: string[][];
   colWeights?: number[];
@@ -259,29 +289,42 @@ interface DocBlockTable {
   fontSizeHalfPt?: number;
   borderless?: boolean;
   hideHeader?: boolean;
+  widthPct?: number;
+  centerTable?: boolean;
+  keepTogether?: boolean;
 }
 
 interface DocBlockPageBreak {
   type: 'pageBreak';
 }
 
+interface DocBlockSectionBreak {
+  type: 'sectionBreak';
+  prevSection: 'cover' | 'frontMatter';
+}
+
 interface DocBlockImage {
   type: 'image';
   png: RenderedChartPng;
   caption?: string;
+  bookmarkName?: string;
   alt?: string;
   maxWidthPct?: number;
   maxHeightInches?: number;
+  spaceBefore?: number;
 }
 
 type DocBlock =
+  | DocBlockCoverTitle
   | DocBlockHeading
   | DocBlockParagraph
+  | DocBlockTocEntry
   | DocBlockBullet
   | DocBlockCallout
   | DocBlockTable
   | DocBlockImage
-  | DocBlockPageBreak;
+  | DocBlockPageBreak
+  | DocBlockSectionBreak;
 
 function susCellFillHex(cellText: string, isSummary: boolean): string | null {
   if (isSummary) return 'F4F4F5';
@@ -320,13 +363,23 @@ function computeProportionalColWidths(
 function renderBlocksToMarkdown(blocks: DocBlock[]): string {
   const lines: string[] = [];
   for (const b of blocks) {
-    if (b.type === 'pageBreak') {
+    if (b.type === 'pageBreak' || b.type === 'sectionBreak') {
       lines.push('', '---', '');
+    } else if (b.type === 'coverTitle') {
+      lines.push(`# ${b.text.replace(/\n/g, ' ')}`, '');
     } else if (b.type === 'heading') {
       lines.push(`${'#'.repeat(b.level)} ${b.text}`, '');
+    } else if (b.type === 'tocEntry') {
+      const indent = '  '.repeat(b.level);
+      const label = b.boldPrefix ? `**${b.boldPrefix}** ${b.label}` : b.bold ? `**${b.label}**` : b.label;
+      lines.push(`${indent}- ${label} ...... ${b.fallbackPage}`);
     } else if (b.type === 'paragraph') {
-      const text = b.bold ? `**${b.text}**` : b.italic ? `*${b.text}*` : b.text;
-      lines.push(text, '');
+      if (b.boldPrefix) {
+        lines.push(`**${b.boldPrefix}** ${b.text}`, '');
+      } else {
+        const text = b.bold ? `**${b.text}**` : b.italic ? `*${b.text}*` : b.text;
+        lines.push(text, '');
+      }
     } else if (b.type === 'bullet') {
       const prefix = b.marker ? `${b.marker} ` : '- ';
       const body = b.boldPrefix ? `**${b.boldPrefix}** ${b.text}` : b.text;
@@ -371,6 +424,74 @@ interface DocxRenderOptions {
   fontFamily?: string;
   hasCoverPage?: boolean;
   footerLeftText?: string;
+  documentTitle?: string;
+}
+
+function toRomanLower(num: number): string {
+  const n = Math.max(1, Math.floor(num));
+  const vals: [number, string][] = [
+    [1000, 'm'],
+    [900, 'cm'],
+    [500, 'd'],
+    [400, 'cd'],
+    [100, 'c'],
+    [90, 'xc'],
+    [50, 'l'],
+    [40, 'xl'],
+    [10, 'x'],
+    [9, 'ix'],
+    [5, 'v'],
+    [4, 'iv'],
+    [1, 'i'],
+  ];
+  let rem = n;
+  let out = '';
+  for (const [v, sym] of vals) {
+    while (rem >= v) {
+      out += sym;
+      rem -= v;
+    }
+  }
+  return out;
+}
+
+function formatViewportLabel(bucket: string): string {
+  const clean = (bucket || '').trim().toLowerCase();
+  if (clean === 'desktop') return 'Desktop';
+  if (clean === 'mobile') return 'Mobile';
+  if (clean === 'tablet') return 'Tablet';
+  return bucket ? bucket.charAt(0).toUpperCase() + bucket.slice(1) : '-';
+}
+
+function parseApaCitationSegments(citation: string): DocRichSegment[] {
+  // Exact italic targets per APA 7th Edition while preserving every character verbatim.
+  const italicTargets = [
+    'UTest: Platform unmoderated web dan prototype usability testing',
+    'UTest: Platform Unmoderated Web & Prototype Usability Testing',
+    'International Journal of Human-Computer Interaction, 24',
+    'Journal of Usability Studies, 4',
+    'Usability evaluation in industry',
+    'Psychometrika, 16',
+    'Ergonomics of human-system interaction — Part 11: Usability: Definitions and concepts',
+    'Software engineering — Software product Quality Requirements and Evaluation (SQuaRE) — Common Industry Format (CIF) for usability test reports',
+    'Human Centered Design',
+    'Severity ratings for usability problems',
+    'Quantifying the user experience: Practical statistics for user research',
+  ];
+
+  const lower = citation.toLowerCase();
+  for (const target of italicTargets) {
+    const idx = lower.indexOf(target.toLowerCase());
+    if (idx >= 0) {
+      const segs: DocRichSegment[] = [];
+      if (idx > 0) segs.push({ text: citation.slice(0, idx) });
+      segs.push({ text: citation.slice(idx, idx + target.length), italic: true });
+      const rest = citation.slice(idx + target.length);
+      if (rest) segs.push({ text: rest });
+      return segs;
+    }
+  }
+  return [{ text: citation }];
 }
 
 function renderBlocksToDocxBytes(
@@ -383,10 +504,13 @@ function renderBlocksToDocxBytes(
   const fontFamily = opts.fontFamily ?? 'Times New Roman';
   const hasCoverPage = opts.hasCoverPage === true;
   const footerLeftText = opts.footerLeftText ?? '';
+  const documentTitle = opts.documentTitle ?? 'Laporan Evaluasi Usability UTest';
 
   const bodyXml: string[] = [];
   const mediaFiles: { name: string; content: Uint8Array; rId: string }[] = [];
   let nextDrawingId = 1;
+  let nextBookmarkId = 1;
+  let hasSectionBreak = false;
 
   const isKampus = marginPreset === 'kampus_4433';
   const pgMar = isKampus
@@ -394,46 +518,175 @@ function renderBlocksToDocxBytes(
     : { top: 1134, right: 1134, bottom: 1134, left: 1134 }; // 2 cm standard
   const usableTwips = 11906 - pgMar.left - pgMar.right;
   const maxImgWidthEmu = Math.round((usableTwips / 1440) * 914400);
+  const langXml = '<w:lang w:val="id-ID" w:eastAsia="id-ID" w:bidi="ar-SA"/>';
+  const pgSzMarXml = `<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${pgMar.top}" w:right="${pgMar.right}" w:bottom="${pgMar.bottom}" w:left="${pgMar.left}" w:header="708" w:footer="708"/>`;
 
-  const xmlTextRuns = (
-    text: string,
-    runOpts?: { bold?: boolean; italic?: boolean; sizeHalfPt?: number; colorHex?: string },
-  ) => {
-    const rPrParts = [
+  const buildRPr = (runOpts?: {
+    bold?: boolean;
+    italic?: boolean;
+    sizeHalfPt?: number;
+    colorHex?: string;
+    noUnderline?: boolean;
+  }) => {
+    // Strict ECMA-376 CT_RPr element order: rFonts, b, i, color, sz, szCs, u, lang
+    const parts = [
       `<w:rFonts w:ascii="${fontFamily}" w:hAnsi="${fontFamily}" w:cs="${fontFamily}"/>`,
-      runOpts?.bold ? '<w:b/>' : '',
-      runOpts?.italic ? '<w:i/>' : '',
-      runOpts?.colorHex ? `<w:color w:val="${runOpts.colorHex}"/>` : '',
+      runOpts?.bold ? '<w:b/><w:bCs/>' : '',
+      runOpts?.italic ? '<w:i/><w:iCs/>' : '',
+      `<w:color w:val="${runOpts?.colorHex ?? '111827'}"/>`,
       runOpts?.sizeHalfPt
         ? `<w:sz w:val="${runOpts.sizeHalfPt}"/><w:szCs w:val="${runOpts.sizeHalfPt}"/>`
         : '',
-    ]
-      .filter(Boolean)
-      .join('');
+      runOpts?.noUnderline ? '<w:u w:val="none"/>' : '',
+      langXml,
+    ];
+    return `<w:rPr>${parts.filter(Boolean).join('')}</w:rPr>`;
+  };
+
+  const xmlTextRuns = (
+    text: string,
+    runOpts?: {
+      bold?: boolean;
+      italic?: boolean;
+      sizeHalfPt?: number;
+      colorHex?: string;
+      noUnderline?: boolean;
+    },
+  ) => {
+    const rPr = buildRPr(runOpts);
     const lines = String(text ?? '').split(/\r?\n/);
     return lines
       .map(
         (ln, i) =>
-          `<w:r><w:rPr>${rPrParts}</w:rPr>${i > 0 ? '<w:br/>' : ''}<w:t xml:space="preserve">${escapeXml(ln)}</w:t></w:r>`,
+          `<w:r>${rPr}${i > 0 ? '<w:br/>' : ''}<w:t xml:space="preserve">${escapeXml(ln)}</w:t></w:r>`,
       )
       .join('');
   };
 
-  const jcXml = (align: CellAlign) =>
-    align === 'center'
-      ? '<w:jc w:val="center"/>'
-      : align === 'right'
-        ? '<w:jc w:val="right"/>'
-        : '<w:jc w:val="left"/>';
+  // Strict ECMA-376 CT_PPr order: pStyle, keepNext, keepLines, pageBreakBefore, tabs, spacing, ind, jc, sectPr
+  const buildPPr = (p: {
+    styleId?: string;
+    keepNext?: boolean;
+    keepLines?: boolean;
+    pageBreakBefore?: boolean;
+    tabsXml?: string;
+    spacingXml?: string;
+    indXml?: string;
+    jc?: 'left' | 'center' | 'right' | 'both';
+    sectPrXml?: string;
+  }) => {
+    const parts = [
+      p.styleId ? `<w:pStyle w:val="${p.styleId}"/>` : '',
+      p.keepNext ? '<w:keepNext/>' : '',
+      p.keepLines ? '<w:keepLines/>' : '',
+      p.pageBreakBefore ? '<w:pageBreakBefore/>' : '',
+      p.tabsXml ?? '',
+      p.spacingXml ?? '',
+      p.indXml ?? '',
+      p.jc ? `<w:jc w:val="${p.jc}"/>` : '',
+      p.sectPrXml ?? '',
+    ];
+    return `<w:pPr>${parts.filter(Boolean).join('')}</w:pPr>`;
+  };
+
+  const wrapBookmark = (bmName: string | undefined, innerXml: string): string => {
+    if (!bmName) return innerXml;
+    const id = nextBookmarkId++;
+    const safeName = bmName.replace(/[^A-Za-z0-9_]/g, '_').slice(0, 40);
+    return `<w:bookmarkStart w:id="${id}" w:name="${safeName}"/>${innerXml}<w:bookmarkEnd w:id="${id}"/>`;
+  };
+
+  const attachSectionBreak = (sectPrXml: string) => {
+    hasSectionBreak = true;
+    const lastIdx = bodyXml.length - 1;
+    if (lastIdx >= 0) {
+      const last = bodyXml[lastIdx];
+      if (last.startsWith('<w:p>') && last.endsWith('</w:p>') && !last.includes('<w:sectPr>')) {
+        if (last.includes('</w:pPr>')) {
+          bodyXml[lastIdx] = last.replace('</w:pPr>', `${sectPrXml}</w:pPr>`);
+          return;
+        }
+        bodyXml[lastIdx] = last.replace('<w:p>', `<w:p><w:pPr>${sectPrXml}</w:pPr>`);
+        return;
+      }
+    }
+    bodyXml.push(
+      `<w:p>${buildPPr({
+        spacingXml: '<w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>',
+        sectPrXml,
+      })}</w:p>`,
+    );
+  };
+
+  const makePagerefFieldXml = (
+    targetBookmark: string,
+    fallbackPage: string,
+    bold: boolean,
+    sizeHalfPt: number,
+  ): string => {
+    const safeTarget = targetBookmark.replace(/[^A-Za-z0-9_]/g, '_').slice(0, 40);
+    const rPr = buildRPr({ bold, sizeHalfPt, colorHex: '111827', noUnderline: true });
+    return (
+      `<w:r>${rPr}<w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>` +
+      `<w:r>${rPr}<w:instrText xml:space="preserve"> PAGEREF ${safeTarget} \\* MERGEFORMAT </w:instrText></w:r>` +
+      `<w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r>` +
+      `<w:r>${rPr}<w:t>${escapeXml(fallbackPage)}</w:t></w:r>` +
+      `<w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>`
+    );
+  };
 
   for (const b of blocks) {
     if (b.type === 'pageBreak') {
       bodyXml.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
+    } else if (b.type === 'sectionBreak') {
+      if (b.prevSection === 'cover') {
+        // Section 1 (Cover): empty footer, no page number
+        attachSectionBreak(
+          `<w:sectPr><w:footerReference w:type="default" r:id="rIdFtrFirst"/>${pgSzMarXml}</w:sectPr>`,
+        );
+      } else {
+        // Section 2 (Front Matter): starts on nextPage after Cover, lowerRoman i, ii, iii...
+        attachSectionBreak(
+          `<w:sectPr><w:footerReference w:type="default" r:id="rIdFtrDefault"/><w:type w:val="nextPage"/>${pgSzMarXml}<w:pgNumType w:fmt="lowerRoman" w:start="1"/></w:sectPr>`,
+        );
+      }
+    } else if (b.type === 'coverTitle') {
+      const pPr = buildPPr({
+        styleId: 'CoverTitle',
+        spacingXml: '<w:spacing w:before="360" w:after="140" w:line="300" w:lineRule="auto"/>',
+        jc: 'center',
+      });
+      bodyXml.push(`<w:p>${pPr}${xmlTextRuns(b.text, { bold: true, sizeHalfPt: 28 })}</w:p>`);
+    } else if (b.type === 'tocEntry') {
+      const indentTwips = b.level * 280;
+      const sz = 21;
+      const pPr = buildPPr({
+        styleId: 'TOCEntry',
+        tabsXml: `<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="${usableTwips}"/></w:tabs>`,
+        spacingXml: `<w:spacing w:before="0" w:after="${b.spaceAfter ?? 55}" w:line="264" w:lineRule="auto"/>`,
+        indXml: `<w:ind w:left="${indentTwips}" w:right="420"/>`,
+        jc: 'left',
+      });
+      const safeAnchor = b.targetBookmark.replace(/[^A-Za-z0-9_]/g, '_').slice(0, 40);
+      const labelRuns = b.boldPrefix
+        ? xmlTextRuns(`${b.boldPrefix} `, { bold: true, sizeHalfPt: sz, noUnderline: true }) +
+          xmlTextRuns(b.label, { bold: false, sizeHalfPt: sz, noUnderline: true })
+        : xmlTextRuns(b.label, { bold: b.bold, sizeHalfPt: sz, noUnderline: true });
+      const tabRun = `<w:r>${buildRPr({ sizeHalfPt: sz, colorHex: '52525B', noUnderline: true })}<w:tab/></w:r>`;
+      const pageRefXml = makePagerefFieldXml(safeAnchor, b.fallbackPage, Boolean(b.bold), sz);
+      bodyXml.push(
+        `<w:p>${pPr}<w:hyperlink w:anchor="${safeAnchor}" w:history="1">${labelRuns}${tabRun}${pageRefXml}</w:hyperlink></w:p>`,
+      );
     } else if (b.type === 'image') {
       if (!b.png || !b.png.bytes || b.png.bytes.length === 0) {
         if (b.caption) {
+          const capPPr = buildPPr({
+            styleId: 'Caption',
+            spacingXml: '<w:spacing w:before="60" w:after="160"/>',
+            jc: 'center',
+          });
           bodyXml.push(
-            `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="60" w:after="160"/></w:pPr>${xmlTextRuns(b.caption, { bold: true, sizeHalfPt: 19 })}</w:p>`,
+            `<w:p>${capPPr}${wrapBookmark(b.bookmarkName, xmlTextRuns(b.caption, { bold: true, sizeHalfPt: 19 }))}</w:p>`,
           );
         }
         continue;
@@ -449,7 +702,7 @@ function renderBlocksToDocxBytes(
       });
       const aspect = Math.max(0.05, b.png.height / Math.max(1, b.png.width));
       const targetMaxW = Math.round(maxImgWidthEmu * Math.max(0.15, Math.min(1, b.maxWidthPct ?? 1)));
-      const maxH = Math.round((b.maxHeightInches ?? 5.0) * 914400);
+      const maxH = Math.round((b.maxHeightInches ?? 4.6) * 914400);
       let cx = targetMaxW;
       let cy = Math.round(cx * aspect);
       if (cy > maxH) {
@@ -457,25 +710,34 @@ function renderBlocksToDocxBytes(
         cx = Math.round(cy / aspect);
       }
       const descr = escapeXml(b.alt || b.caption || `Gambar ${imgNum}`);
-      const keepNext = b.caption ? '<w:keepNext/>' : '';
-      bodyXml.push(
-        `<w:p><w:pPr><w:jc w:val="center"/>${keepNext}<w:spacing w:before="120" w:after="60"/></w:pPr><w:r><w:drawing>` +
-          `<wp:inline distT="0" distB="0" distL="0" distR="0">` +
-          `<wp:extent cx="${cx}" cy="${cy}"/>` +
-          `<wp:effectExtent l="0" t="0" r="0" b="0"/>` +
-          `<wp:docPr id="${docPrId}" name="Picture ${imgNum}" descr="${descr}"/>` +
-          `<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
-          `<a:graphic>` +
-          `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
-          `<pic:pic>` +
-          `<pic:nvPicPr><pic:cNvPr id="${cNvPrId}" name="image${imgNum}.png"/><pic:cNvPicPr/></pic:nvPicPr>` +
-          `<pic:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
-          `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
-          `</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`,
-      );
+      const imgPPr = buildPPr({
+        keepNext: Boolean(b.caption),
+        spacingXml: `<w:spacing w:before="${b.spaceBefore ?? 140}" w:after="70"/>`,
+        jc: 'center',
+      });
+      const drawingXml =
+        `<w:r><w:drawing>` +
+        `<wp:inline distT="0" distB="0" distL="0" distR="0">` +
+        `<wp:extent cx="${cx}" cy="${cy}"/>` +
+        `<wp:effectExtent l="0" t="0" r="0" b="0"/>` +
+        `<wp:docPr id="${docPrId}" name="Picture ${imgNum}" descr="${descr}"/>` +
+        `<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
+        `<a:graphic>` +
+        `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+        `<pic:pic>` +
+        `<pic:nvPicPr><pic:cNvPr id="${cNvPrId}" name="image${imgNum}.png"/><pic:cNvPicPr/></pic:nvPicPr>` +
+        `<pic:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+        `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+        `</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+      bodyXml.push(`<w:p>${imgPPr}${wrapBookmark(b.bookmarkName, drawingXml)}</w:p>`);
       if (b.caption) {
+        const capPPr = buildPPr({
+          styleId: 'Caption',
+          spacingXml: '<w:spacing w:before="30" w:after="200"/>',
+          jc: 'center',
+        });
         bodyXml.push(
-          `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="180"/></w:pPr>${xmlTextRuns(b.caption, { bold: true, sizeHalfPt: 19 })}</w:p>`,
+          `<w:p>${capPPr}${xmlTextRuns(b.caption, { bold: true, sizeHalfPt: 19 })}</w:p>`,
         );
       }
     } else if (b.type === 'heading') {
@@ -487,37 +749,89 @@ function renderBlocksToDocxBytes(
             : b.level === 3
               ? 'Heading3'
               : 'Heading4';
-      const jc = b.center ? '<w:jc w:val="center"/>' : '';
-      const ind = b.indentTwips ? `<w:ind w:left="${b.indentTwips}"/>` : '';
       const sz = b.level === 1 ? 26 : b.level === 2 ? 24 : b.level === 3 ? 22 : 21;
-      const before = b.level === 1 ? 220 : b.level === 2 ? 180 : 140;
+      const before =
+        b.spaceBefore ?? (b.pageBreakBefore ? 0 : b.level === 1 ? 260 : b.level === 2 ? 220 : 160);
+      const after = b.level === 1 ? 140 : 100;
+      const pPr = buildPPr({
+        styleId,
+        keepNext: true,
+        keepLines: true,
+        pageBreakBefore: b.pageBreakBefore,
+        spacingXml: `<w:spacing w:before="${before}" w:after="${after}" w:line="276" w:lineRule="auto"/>`,
+        indXml: b.indentTwips ? `<w:ind w:left="${b.indentTwips}"/>` : undefined,
+        jc: b.center ? 'center' : 'left',
+      });
       bodyXml.push(
-        `<w:p><w:pPr><w:pStyle w:val="${styleId}"/><w:keepNext/>${jc}${ind}<w:spacing w:before="${before}" w:after="90"/></w:pPr>${xmlTextRuns(b.text, { bold: true, italic: b.italic, sizeHalfPt: sz })}</w:p>`,
+        `<w:p>${pPr}${wrapBookmark(
+          b.bookmarkName,
+          xmlTextRuns(b.text, { bold: true, italic: b.italic, sizeHalfPt: sz }),
+        )}</w:p>`,
       );
     } else if (b.type === 'paragraph') {
-      const jc = b.center
-        ? '<w:jc w:val="center"/>'
+      const jc: 'left' | 'center' | 'both' = b.center
+        ? 'center'
         : b.justify === false
-          ? '<w:jc w:val="left"/>'
-          : '<w:jc w:val="both"/>';
+          ? 'left'
+          : 'both';
       const indAttrs: string[] = [];
       if (b.leftIndentTwips) indAttrs.push(`w:left="${b.leftIndentTwips}"`);
       if (b.hangingIndentTwips) indAttrs.push(`w:hanging="${b.hangingIndentTwips}"`);
       else if (b.indent) indAttrs.push('w:firstLine="560"');
-      const ind = indAttrs.length > 0 ? `<w:ind ${indAttrs.join(' ')}/>` : '';
-      const keepNext = b.keepNext ? '<w:keepNext/>' : '';
+      const indXml = indAttrs.length > 0 ? `<w:ind ${indAttrs.join(' ')}/>` : undefined;
       const spBefore = b.spaceBefore ? ` w:before="${b.spaceBefore}"` : '';
       const spAfter = b.spaceAfter ?? 110;
       const sz = b.sizeHalfPt ?? 22;
-      const chunks = b.text.split(/\n\s*\n/);
-      chunks.forEach((para, pIdx) => {
-        const trimmed = para.trim();
-        if (!trimmed) return;
-        const applyKeep = keepNext && pIdx === chunks.length - 1 ? keepNext : '';
-        bodyXml.push(
-          `<w:p><w:pPr>${jc}${ind}${applyKeep}<w:spacing${spBefore} w:after="${spAfter}" w:line="276" w:lineRule="auto"/></w:pPr>${xmlTextRuns(trimmed, { bold: b.bold, italic: b.italic, sizeHalfPt: sz, colorHex: b.colorHex })}</w:p>`,
-        );
-      });
+
+      if (b.richSegments && b.richSegments.length > 0) {
+        const pPr = buildPPr({
+          keepNext: b.keepNext,
+          pageBreakBefore: b.pageBreakBefore,
+          spacingXml: `<w:spacing${spBefore} w:after="${spAfter}" w:line="276" w:lineRule="auto"/>`,
+          indXml,
+          jc,
+        });
+        const segRuns = b.richSegments
+          .map((seg) =>
+            xmlTextRuns(seg.text, {
+              bold: seg.bold ?? b.bold,
+              italic: seg.italic ?? b.italic,
+              sizeHalfPt: sz,
+              colorHex: b.colorHex,
+            }),
+          )
+          .join('');
+        bodyXml.push(`<w:p>${pPr}${wrapBookmark(b.bookmarkName, segRuns)}</w:p>`);
+      } else {
+        const chunks = b.text.split(/\n\s*\n/);
+        chunks.forEach((para, pIdx) => {
+          const trimmed = para.trim();
+          if (!trimmed) return;
+          const pPr = buildPPr({
+            keepNext: Boolean(b.keepNext && pIdx === chunks.length - 1),
+            pageBreakBefore: Boolean(b.pageBreakBefore && pIdx === 0),
+            spacingXml: `<w:spacing${pIdx === 0 ? spBefore : ''} w:after="${spAfter}" w:line="276" w:lineRule="auto"/>`,
+            indXml,
+            jc,
+          });
+          const runs =
+            pIdx === 0 && b.boldPrefix
+              ? xmlTextRuns(`${b.boldPrefix} `, { bold: true, sizeHalfPt: sz, colorHex: b.colorHex }) +
+                xmlTextRuns(trimmed, {
+                  bold: b.bold,
+                  italic: b.italic,
+                  sizeHalfPt: sz,
+                  colorHex: b.colorHex,
+                })
+              : xmlTextRuns(trimmed, {
+                  bold: b.bold,
+                  italic: b.italic,
+                  sizeHalfPt: sz,
+                  colorHex: b.colorHex,
+                });
+          bodyXml.push(`<w:p>${pPr}${pIdx === 0 ? wrapBookmark(b.bookmarkName, runs) : runs}</w:p>`);
+        });
+      }
     } else if (b.type === 'bullet') {
       const left = b.leftIndentTwips ?? 540;
       const marker = b.marker ?? '•';
@@ -525,68 +839,106 @@ function renderBlocksToDocxBytes(
         ? xmlTextRuns(`${marker}  ${b.boldPrefix} `, { bold: true, sizeHalfPt: 21 }) +
           xmlTextRuns(b.text, { sizeHalfPt: 21 })
         : xmlTextRuns(`${marker}  ${b.text}`, { sizeHalfPt: 21 });
-      bodyXml.push(
-        `<w:p><w:pPr><w:ind w:left="${left}" w:hanging="260"/><w:spacing w:after="65" w:line="264" w:lineRule="auto"/></w:pPr>${runs}</w:p>`,
-      );
+      const pPr = buildPPr({
+        spacingXml: '<w:spacing w:before="0" w:after="65" w:line="264" w:lineRule="auto"/>',
+        indXml: `<w:ind w:left="${left}" w:hanging="260"/>`,
+        jc: 'left',
+      });
+      bodyXml.push(`<w:p>${pPr}${runs}</w:p>`);
     } else if (b.type === 'callout') {
       const accent = b.accentHex ?? '18181B';
       const fill = b.fillHex ?? 'F8FAFC';
       const borders =
         '<w:tblBorders>' +
-        '<w:top w:val="single" w:sz="4" w:space="0" w:color="E4E4E7"/>' +
+        '<w:top w:val="single" w:sz="4" w:space="0" w:color="D4D4D8"/>' +
         `<w:left w:val="single" w:sz="18" w:space="0" w:color="${accent}"/>` +
-        '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="E4E4E7"/>' +
-        '<w:right w:val="single" w:sz="4" w:space="0" w:color="E4E4E7"/>' +
+        '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="D4D4D8"/>' +
+        '<w:right w:val="single" w:sz="4" w:space="0" w:color="D4D4D8"/>' +
         '<w:insideH w:val="none"/><w:insideV w:val="none"/>' +
         '</w:tblBorders>';
       const innerParas: string[] = [];
       if (b.title) {
         innerParas.push(
-          `<w:p><w:pPr><w:spacing w:after="60"/></w:pPr>${xmlTextRuns(b.title, { bold: true, sizeHalfPt: 21, colorHex: '111827' })}</w:p>`,
+          `<w:p>${buildPPr({ spacingXml: '<w:spacing w:after="60"/>' })}${xmlTextRuns(b.title, { bold: true, sizeHalfPt: 21, colorHex: '111827' })}</w:p>`,
         );
       }
       innerParas.push(
-        `<w:p><w:pPr><w:spacing w:after="0" w:line="264" w:lineRule="auto"/></w:pPr>${xmlTextRuns(b.text, { sizeHalfPt: 19, colorHex: '27272A' })}</w:p>`,
+        `<w:p>${buildPPr({ spacingXml: '<w:spacing w:after="0" w:line="264" w:lineRule="auto"/>' })}${xmlTextRuns(b.text, { sizeHalfPt: 19, colorHex: '27272A' })}</w:p>`,
       );
       bodyXml.push(
-        `<w:tbl><w:tblPr><w:tblW w:w="${usableTwips}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${borders}` +
+        `<w:tbl><w:tblPr><w:tblW w:w="${usableTwips}" w:type="dxa"/>${borders}<w:tblLayout w:type="fixed"/>` +
           `<w:tblCellMar><w:top w:w="110" w:type="dxa"/><w:left w:w="160" w:type="dxa"/><w:bottom w:w="110" w:type="dxa"/><w:right w:w="140" w:type="dxa"/></w:tblCellMar>` +
           `</w:tblPr><w:tblGrid><w:gridCol w:w="${usableTwips}"/></w:tblGrid>` +
           `<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="${usableTwips}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="${fill}"/></w:tcPr>` +
           `${innerParas.join('')}</w:tc></w:tr></w:tbl>` +
-          `<w:p><w:pPr><w:spacing w:after="100"/></w:pPr></w:p>`,
+          `<w:p>${buildPPr({ spacingXml: '<w:spacing w:before="0" w:after="100" w:line="100" w:lineRule="exact"/>' })}</w:p>`,
       );
     } else if (b.type === 'table') {
       const colCount = Math.max(1, b.headers.length);
-      const colWidths = computeProportionalColWidths(colCount, usableTwips, b.colWeights);
+      const tblTwips = b.widthPct
+        ? Math.max(2400, Math.round(usableTwips * Math.max(0.3, Math.min(1, b.widthPct))))
+        : usableTwips;
+      const colWidths = computeProportionalColWidths(colCount, tblTwips, b.colWeights);
       const cellFontSz = b.fontSizeHalfPt ?? (colCount >= 14 ? 14 : colCount >= 9 ? 16 : 18);
-      const cellPadLR = colCount >= 14 ? 35 : colCount >= 9 ? 55 : 85;
+      const cellPadLR = b.borderless ? 45 : colCount >= 14 ? 28 : colCount >= 9 ? 48 : 80;
+      const cellPadTB = b.borderless ? 45 : 65;
+
+      // Render table caption ABOVE the table (standard Indonesian/APA academic convention)
+      // glued to the table header with keepNext + bookmark!
+      if (b.caption) {
+        const capPPr = buildPPr({
+          styleId: 'Caption',
+          keepNext: true,
+          keepLines: true,
+          spacingXml: '<w:spacing w:before="180" w:after="70" w:line="252" w:lineRule="auto"/>',
+          jc: 'center',
+        });
+        bodyXml.push(
+          `<w:p>${capPPr}${wrapBookmark(b.bookmarkName, xmlTextRuns(b.caption, { bold: true, sizeHalfPt: 19 }))}</w:p>`,
+        );
+      }
+
+      // Crisp 1pt outer frame + 0.5pt inner grid prevents vanishing top borders in Word
       const borders = b.borderless
         ? '<w:tblBorders>' +
           '<w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/>' +
           '<w:insideH w:val="none"/><w:insideV w:val="none"/>' +
           '</w:tblBorders>'
         : '<w:tblBorders>' +
-          '<w:top w:val="single" w:sz="4" w:space="0" w:color="18181B"/>' +
-          '<w:left w:val="single" w:sz="4" w:space="0" w:color="18181B"/>' +
-          '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="18181B"/>' +
-          '<w:right w:val="single" w:sz="4" w:space="0" w:color="18181B"/>' +
-          '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="27272A"/>' +
-          '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="27272A"/>' +
+          '<w:top w:val="single" w:sz="8" w:space="0" w:color="18181B"/>' +
+          '<w:left w:val="single" w:sz="8" w:space="0" w:color="18181B"/>' +
+          '<w:bottom w:val="single" w:sz="8" w:space="0" w:color="18181B"/>' +
+          '<w:right w:val="single" w:sz="8" w:space="0" w:color="18181B"/>' +
+          '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="52525B"/>' +
+          '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="52525B"/>' +
           '</w:tblBorders>';
+
+      const tblJc = b.centerTable ? '<w:jc w:val="center"/>' : '';
+      // Strict CT_TblPr order: tblW, jc, tblBorders, tblLayout, tblCellMar
       const tblPr =
-        `<w:tblPr><w:tblW w:w="${usableTwips}" w:type="dxa"/><w:tblLayout w:type="fixed"/>${borders}` +
-        `<w:tblCellMar><w:top w:w="65" w:type="dxa"/><w:left w:w="${cellPadLR}" w:type="dxa"/><w:bottom w:w="65" w:type="dxa"/><w:right w:w="${cellPadLR}" w:type="dxa"/></w:tblCellMar>` +
+        `<w:tblPr><w:tblW w:w="${tblTwips}" w:type="dxa"/>${tblJc}${borders}<w:tblLayout w:type="fixed"/>` +
+        `<w:tblCellMar><w:top w:w="${cellPadTB}" w:type="dxa"/><w:left w:w="${cellPadLR}" w:type="dxa"/><w:bottom w:w="${cellPadTB}" w:type="dxa"/><w:right w:w="${cellPadLR}" w:type="dxa"/></w:tblCellMar>` +
         '</w:tblPr>';
       const tblGrid = `<w:tblGrid>${colWidths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`;
+
+      const headerTcBorders = b.borderless
+        ? ''
+        : '<w:tcBorders>' +
+          '<w:top w:val="single" w:sz="8" w:space="0" w:color="18181B"/>' +
+          '<w:bottom w:val="single" w:sz="8" w:space="0" w:color="18181B"/>' +
+          '</w:tcBorders>';
 
       let headerRow = '';
       if (!b.hideHeader) {
         const headerCells = b.headers
           .map(
             (h, cIdx) =>
-              `<w:tc><w:tcPr><w:tcW w:w="${colWidths[cIdx]}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="F4F4F5"/><w:vAlign w:val="center"/></w:tcPr>` +
-              `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>${xmlTextRuns(h, { bold: true, sizeHalfPt: cellFontSz })}</w:p></w:tc>`,
+              `<w:tc><w:tcPr><w:tcW w:w="${colWidths[cIdx]}" w:type="dxa"/>${headerTcBorders}<w:shd w:val="clear" w:color="auto" w:fill="F4F4F5"/><w:vAlign w:val="center"/></w:tcPr>` +
+              `<w:p>${buildPPr({
+                keepNext: true,
+                spacingXml: '<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>',
+                jc: 'center',
+              })}${xmlTextRuns(h, { bold: true, sizeHalfPt: cellFontSz })}</w:p></w:tc>`,
           )
           .join('');
         headerRow = `<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>${headerCells}</w:tr>`;
@@ -597,9 +949,21 @@ function renderBlocksToDocxBytes(
           ? b.rows
           : [Array.from({ length: colCount }, (_, i) => (i === 0 ? '-' : ''))];
 
+      const keepEntireTable =
+        !b.borderless && (b.keepTogether !== undefined ? b.keepTogether : safeRows.length <= 8);
+
       const dataRows = safeRows
         .map((row, rIdx) => {
-          const isLastBold = Boolean(b.boldLastRow && rIdx === safeRows.length - 1);
+          const isLastRow = rIdx === safeRows.length - 1;
+          const isLastBold = Boolean(b.boldLastRow && isLastRow);
+          // Prevent 1-row orphan starts/tails & keep compact tables + footnotes together
+          const keepNextRow =
+            (isLastRow && Boolean(b.footnote)) ||
+            (!isLastRow &&
+              (keepEntireTable ||
+                rIdx === 0 ||
+                (safeRows.length >= 3 && rIdx === safeRows.length - 2)));
+
           const cells = Array.from({ length: colCount }, (_, cIdx) => {
             const cell = row[cIdx] ?? '';
             const tint =
@@ -609,11 +973,29 @@ function renderBlocksToDocxBytes(
                   ? 'F4F4F5'
                   : null;
             const shd = tint ? `<w:shd w:val="clear" w:color="auto" w:fill="${tint}"/>` : '';
-            const align = b.colAligns?.[cIdx] ?? 'left';
+            // Explicit >=0.75pt (sz=6) cell borders on shaded body cells prevent Word's fill overdraw from hiding gridlines
+            const cellTcBorders =
+              !b.borderless && tint
+                ? '<w:tcBorders>' +
+                  `<w:top w:val="single" w:sz="6" w:space="0" w:color="${isLastBold ? '27272A' : '52525B'}"/>` +
+                  `<w:left w:val="single" w:sz="${cIdx === 0 ? 8 : 6}" w:space="0" w:color="${cIdx === 0 ? '18181B' : '52525B'}"/>` +
+                  `<w:bottom w:val="single" w:sz="${isLastRow ? 8 : 6}" w:space="0" w:color="${isLastRow ? '18181B' : '52525B'}"/>` +
+                  `<w:right w:val="single" w:sz="${cIdx === colCount - 1 ? 8 : 6}" w:space="0" w:color="${cIdx === colCount - 1 ? '18181B' : '52525B'}"/>` +
+                  '</w:tcBorders>'
+                : '';
+            const trimmedCell = cell.trim();
+            const align: CellAlign =
+              trimmedCell === '-' || trimmedCell === '—'
+                ? 'center'
+                : (b.colAligns?.[cIdx] ?? 'left');
             const boldCell = isLastBold || (b.borderless && b.hideHeader);
             return (
-              `<w:tc><w:tcPr><w:tcW w:w="${colWidths[cIdx]}" w:type="dxa"/>${shd}<w:vAlign w:val="top"/></w:tcPr>` +
-              `<w:p><w:pPr>${jcXml(align)}<w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>${xmlTextRuns(cell, { bold: boldCell, sizeHalfPt: cellFontSz })}</w:p></w:tc>`
+              `<w:tc><w:tcPr><w:tcW w:w="${colWidths[cIdx]}" w:type="dxa"/>${cellTcBorders}${shd}<w:vAlign w:val="top"/></w:tcPr>` +
+              `<w:p>${buildPPr({
+                keepNext: keepNextRow,
+                spacingXml: '<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>',
+                jc: align,
+              })}${xmlTextRuns(cell, { bold: boldCell, sizeHalfPt: cellFontSz })}</w:p></w:tc>`
             );
           }).join('');
           return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cells}</w:tr>`;
@@ -623,45 +1005,55 @@ function renderBlocksToDocxBytes(
       bodyXml.push(`<w:tbl>${tblPr}${tblGrid}${headerRow}${dataRows}</w:tbl>`);
       if (b.footnote) {
         bodyXml.push(
-          `<w:p><w:pPr><w:keepNext/><w:spacing w:before="40" w:after="40"/></w:pPr>${xmlTextRuns(b.footnote, { italic: true, sizeHalfPt: 17, colorHex: '52525B' })}</w:p>`,
+          `<w:p>${buildPPr({
+            spacingXml: '<w:spacing w:before="50" w:after="160"/>',
+            jc: 'left',
+          })}${xmlTextRuns(b.footnote, { italic: true, sizeHalfPt: 17, colorHex: '52525B' })}</w:p>`,
         );
-      }
-      if (b.caption) {
+      } else if (!b.borderless) {
         bodyXml.push(
-          `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="70" w:after="180"/></w:pPr>${xmlTextRuns(b.caption, { bold: true, sizeHalfPt: 19 })}</w:p>`,
+          `<w:p>${buildPPr({
+            spacingXml: '<w:spacing w:before="0" w:after="120" w:line="100" w:lineRule="exact"/>',
+          })}</w:p>`,
         );
-      } else {
-        bodyXml.push('<w:p><w:pPr><w:spacing w:after="100"/></w:pPr></w:p>');
       }
     }
   }
 
   const pageFieldRuns =
-    `<w:r><w:rPr><w:rFonts w:ascii="${fontFamily}" w:hAnsi="${fontFamily}"/><w:sz w:val="18"/><w:color w:val="52525B"/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r>` +
-    `<w:r><w:rPr><w:rFonts w:ascii="${fontFamily}" w:hAnsi="${fontFamily}"/><w:sz w:val="18"/><w:color w:val="52525B"/></w:rPr><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>` +
-    `<w:r><w:rPr><w:rFonts w:ascii="${fontFamily}" w:hAnsi="${fontFamily}"/><w:sz w:val="18"/><w:color w:val="52525B"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>` +
-    `<w:r><w:rPr><w:rFonts w:ascii="${fontFamily}" w:hAnsi="${fontFamily}"/><w:sz w:val="18"/><w:color w:val="52525B"/></w:rPr><w:t>1</w:t></w:r>` +
-    `<w:r><w:rPr><w:rFonts w:ascii="${fontFamily}" w:hAnsi="${fontFamily}"/><w:sz w:val="18"/><w:color w:val="52525B"/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>`;
+    `<w:r>${buildRPr({ sizeHalfPt: 18, colorHex: '52525B' })}<w:fldChar w:fldCharType="begin"/></w:r>` +
+    `<w:r>${buildRPr({ sizeHalfPt: 18, colorHex: '52525B' })}<w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>` +
+    `<w:r>${buildRPr({ sizeHalfPt: 18, colorHex: '52525B' })}<w:fldChar w:fldCharType="separate"/></w:r>` +
+    `<w:r>${buildRPr({ sizeHalfPt: 18, colorHex: '52525B' })}<w:t>1</w:t></w:r>` +
+    `<w:r>${buildRPr({ sizeHalfPt: 18, colorHex: '52525B' })}<w:fldChar w:fldCharType="end"/></w:r>`;
 
   const footerXml = footerLeftText
     ? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
-      `<w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="${usableTwips}"/></w:tabs><w:spacing w:after="0"/></w:pPr>` +
+      `<w:p>${buildPPr({
+        tabsXml: `<w:tabs><w:tab w:val="right" w:pos="${usableTwips}"/></w:tabs>`,
+        spacingXml: '<w:spacing w:before="0" w:after="0"/>',
+      })}` +
       `${xmlTextRuns(footerLeftText, { sizeHalfPt: 16, colorHex: '71717A' })}` +
       '<w:r><w:tab/></w:r>' +
       `${xmlTextRuns('Hal. ', { sizeHalfPt: 16, colorHex: '52525B' })}${pageFieldRuns}</w:p></w:ftr>`
     : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
-      `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="0"/></w:pPr>${pageFieldRuns}</w:p></w:ftr>`;
+      `<w:p>${buildPPr({ spacingXml: '<w:spacing w:before="0" w:after="0"/>', jc: 'center' })}${pageFieldRuns}</w:p></w:ftr>`;
 
   const emptyFooterXml =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
-    '<w:p><w:pPr><w:spacing w:after="0"/></w:pPr></w:p></w:ftr>';
+    '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p></w:ftr>';
 
-  const sectPrFooterRefs = hasCoverPage
-    ? '<w:footerReference w:type="default" r:id="rIdFtrDefault"/><w:footerReference w:type="first" r:id="rIdFtrFirst"/><w:titlePg/>'
-    : '<w:footerReference w:type="default" r:id="rIdFtrDefault"/>';
+  // Final body section: when academic 3-section mode is active, starts on nextPage with Arabic 1, 2, 3...
+  const finalSectPrXml = hasSectionBreak
+    ? `<w:sectPr><w:footerReference w:type="default" r:id="rIdFtrDefault"/><w:type w:val="nextPage"/>${pgSzMarXml}<w:pgNumType w:fmt="decimal" w:start="1"/></w:sectPr>`
+    : hasCoverPage
+      ? `<w:sectPr><w:footerReference w:type="default" r:id="rIdFtrDefault"/><w:footerReference w:type="first" r:id="rIdFtrFirst"/>${pgSzMarXml}<w:titlePg/></w:sectPr>`
+      : `<w:sectPr><w:footerReference w:type="default" r:id="rIdFtrDefault"/>${pgSzMarXml}</w:sectPr>`;
+
+  const needsEmptyFooter = hasCoverPage || hasSectionBreak;
 
   const documentXml =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -672,8 +1064,43 @@ function renderBlocksToDocxBytes(
     'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
     '<w:body>' +
     bodyXml.join('') +
-    `<w:sectPr>${sectPrFooterRefs}<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="${pgMar.top}" w:right="${pgMar.right}" w:bottom="${pgMar.bottom}" w:left="${pgMar.left}" w:header="708" w:footer="708"/></w:sectPr>` +
+    finalSectPrXml +
     '</w:body></w:document>';
+
+  const settingsXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+    '<w:zoom w:percent="100"/>' +
+    '<w:defaultTabStop w:val="720"/>' +
+    '<w:characterSpacingControl w:val="doNotCompress"/>' +
+    '<w:updateFields w:val="true"/>' +
+    '<w:compat>' +
+    '<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>' +
+    '<w:compatSetting w:name="overrideTableStyleFontSizeAndJustification" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/>' +
+    '<w:compatSetting w:name="enableOpenTypeKerning" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/>' +
+    '<w:compatSetting w:name="doNotFlipMirrorIndents" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/>' +
+    '</w:compat>' +
+    '<w:themeFontLang w:val="id-ID" w:eastAsia="id-ID" w:bidi="ar-SA"/>' +
+    '</w:settings>';
+
+  const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const corePropsXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" ' +
+    'xmlns:dc="http://purl.org/dc/elements/1.1/" ' +
+    'xmlns:dcterms="http://purl.org/dc/terms/" ' +
+    'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
+    `<dc:title>${escapeXml(documentTitle)}</dc:title>` +
+    `<dc:creator>${escapeXml(UTEST_ATTRIBUTION.platformName)}</dc:creator>` +
+    `<dcterms:created xsi:type="dcterms:W3CDTF">${nowIso}</dcterms:created>` +
+    `<dcterms:modified xsi:type="dcterms:W3CDTF">${nowIso}</dcterms:modified>` +
+    '</cp:coreProperties>';
+
+  const appPropsXml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">' +
+    `<Application>${escapeXml(UTEST_ATTRIBUTION.platformName)}</Application>` +
+    '</Properties>';
 
   const contentTypesXml =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -683,16 +1110,21 @@ function renderBlocksToDocxBytes(
     '<Default Extension="png" ContentType="image/png"/>' +
     '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
     '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' +
+    '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>' +
     '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' +
-    (hasCoverPage
+    (needsEmptyFooter
       ? '<Override PartName="/word/footer2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>'
       : '') +
+    '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
+    '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>' +
     '</Types>';
 
   const rootRelsXml =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
     '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' +
+    '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>' +
     '</Relationships>';
 
   const mediaRels = mediaFiles
@@ -706,8 +1138,9 @@ function renderBlocksToDocxBytes(
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
     '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    '<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>' +
     '<Relationship Id="rIdFtrDefault" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' +
-    (hasCoverPage
+    (needsEmptyFooter
       ? '<Relationship Id="rIdFtrFirst" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer2.xml"/>'
       : '') +
     mediaRels +
@@ -716,21 +1149,41 @@ function renderBlocksToDocxBytes(
   const stylesXml =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
-    `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>` +
-    `<w:rPr><w:rFonts w:ascii="${fontFamily}" w:hAnsi="${fontFamily}" w:cs="${fontFamily}"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:style>` +
-    '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr></w:style>' +
-    '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:style>' +
-    '<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:style>' +
-    '<w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="heading 4"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:outlineLvl w:val="3"/></w:pPr><w:rPr><w:b/><w:i/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr></w:style>' +
+    '<w:docDefaults>' +
+    '<w:rPrDefault><w:rPr>' +
+    `<w:rFonts w:ascii="${fontFamily}" w:hAnsi="${fontFamily}" w:cs="${fontFamily}"/>` +
+    '<w:color w:val="111827"/><w:sz w:val="22"/><w:szCs w:val="22"/>' +
+    `${langXml}</w:rPr></w:rPrDefault>` +
+    '<w:pPrDefault><w:pPr><w:spacing w:after="100" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault>' +
+    '</w:docDefaults>' +
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/>' +
+    `<w:rPr><w:rFonts w:ascii="${fontFamily}" w:hAnsi="${fontFamily}" w:cs="${fontFamily}"/><w:color w:val="111827"/><w:sz w:val="22"/><w:szCs w:val="22"/>${langXml}</w:rPr></w:style>` +
+    '<w:style w:type="paragraph" w:styleId="CoverTitle"><w:name w:val="Cover Title"/><w:basedOn w:val="Normal"/>' +
+    '<w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:b/><w:bCs/><w:color w:val="111827"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:style>' +
+    '<w:style w:type="paragraph" w:styleId="TOCEntry"><w:name w:val="TOC Entry"/><w:basedOn w:val="Normal"/>' +
+    '<w:rPr><w:color w:val="111827"/><w:sz w:val="21"/><w:szCs w:val="21"/><w:u w:val="none"/></w:rPr></w:style>' +
+    '<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/>' +
+    '<w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:b/><w:bCs/><w:color w:val="111827"/><w:sz w:val="19"/><w:szCs w:val="19"/></w:rPr></w:style>' +
+    '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:qFormat/>' +
+    '<w:pPr><w:keepNext/><w:keepLines/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:bCs/><w:color w:val="111827"/><w:sz w:val="26"/><w:szCs w:val="26"/></w:rPr></w:style>' +
+    '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:qFormat/>' +
+    '<w:pPr><w:keepNext/><w:keepLines/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:bCs/><w:color w:val="111827"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:style>' +
+    '<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:qFormat/>' +
+    '<w:pPr><w:keepNext/><w:keepLines/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:bCs/><w:color w:val="111827"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:style>' +
+    '<w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="heading 4"/><w:basedOn w:val="Normal"/><w:qFormat/>' +
+    '<w:pPr><w:keepNext/><w:keepLines/><w:outlineLvl w:val="3"/></w:pPr><w:rPr><w:b/><w:bCs/><w:i/><w:iCs/><w:color w:val="111827"/><w:sz w:val="21"/><w:szCs w:val="21"/></w:rPr></w:style>' +
     '</w:styles>';
 
   const zipFiles: { name: string; content: string | Uint8Array }[] = [
     { name: '[Content_Types].xml', content: contentTypesXml },
     { name: '_rels/.rels', content: rootRelsXml },
+    { name: 'docProps/core.xml', content: corePropsXml },
+    { name: 'docProps/app.xml', content: appPropsXml },
     { name: 'word/_rels/document.xml.rels', content: docRelsXml },
     { name: 'word/styles.xml', content: stylesXml },
+    { name: 'word/settings.xml', content: settingsXml },
     { name: 'word/footer1.xml', content: footerXml },
-    ...(hasCoverPage ? [{ name: 'word/footer2.xml', content: emptyFooterXml }] : []),
+    ...(needsEmptyFooter ? [{ name: 'word/footer2.xml', content: emptyFooterXml }] : []),
     { name: 'word/document.xml', content: documentXml },
     ...mediaFiles.map((m) => ({ name: m.name, content: m.content })),
   ];
@@ -742,59 +1195,254 @@ function renderBlocksToDocxBytes(
 // Shared Academic Block Helpers (Cover, Front Matter, Metrics, SUS, Stats)
 // =========================================================================
 
-function buildFrontMatterBlocks(bodyBlocks: DocBlock[]): DocBlock[] {
-  const tocHeadings = bodyBlocks.filter(
-    (b): b is DocBlockHeading => b.type === 'heading' && !b.excludeFromToc,
-  );
-  const tableCaptions = bodyBlocks
-    .filter((b): b is DocBlockTable => b.type === 'table' && Boolean(b.caption))
-    .map((b) => b.caption!);
-  const figureCaptions = bodyBlocks
-    .filter((b): b is DocBlockImage => b.type === 'image' && Boolean(b.caption))
-    .map((b) => b.caption!);
+function splitCaptionPrefix(caption: string): { boldPrefix?: string; label: string } {
+  const m = caption.match(/^((?:Tabel|Gambar)\s+\d+\.)\s+(.+)$/);
+  if (m) return { boldPrefix: m[1], label: m[2] };
+  return { label: caption };
+}
+
+function estimateBodyPageNumbers(
+  bodyBlocks: DocBlock[],
+  marginPreset: ReportMarginPreset = 'standard',
+): Map<string, number> {
+  const isKampus = marginPreset === 'kampus_4433';
+  const usableH = isKampus ? 842 - 113.4 - 85 - 24 : 842 - 56.7 - 56.7 - 24;
+  const charsPerLine = isKampus ? 74 : 90;
+  let page = 1;
+  let y = 0;
+  const pageMap = new Map<string, number>();
+
+  const ensureSpace = (needed: number) => {
+    if (y > 0 && y + needed > usableH) {
+      page += 1;
+      y = 0;
+    }
+  };
+
+  for (const b of bodyBlocks) {
+    if (b.type === 'pageBreak') {
+      page += 1;
+      y = 0;
+      continue;
+    }
+    if (b.type === 'heading') {
+      if (b.pageBreakBefore && y > 0) {
+        page += 1;
+        y = 0;
+      } else {
+        ensureSpace(46);
+      }
+      if (b.bookmarkName) pageMap.set(b.bookmarkName, page);
+      y += b.level === 1 ? 30 : 24;
+    } else if (b.type === 'paragraph') {
+      if (b.pageBreakBefore && y > 0) {
+        page += 1;
+        y = 0;
+      }
+      if (b.bookmarkName) pageMap.set(b.bookmarkName, page);
+      const chunks = b.text.split(/\n\s*\n/).filter((c) => c.trim().length > 0);
+      for (const ch of chunks) {
+        const lines = Math.max(1, Math.ceil(ch.length / charsPerLine));
+        const h = lines * 14.5 + 7;
+        ensureSpace(Math.min(h, 40));
+        y += h;
+        while (y > usableH) {
+          y -= usableH;
+          page += 1;
+        }
+      }
+    } else if (b.type === 'bullet') {
+      const lines = Math.max(1, Math.ceil((b.text.length + (b.boldPrefix?.length ?? 0)) / (charsPerLine - 6)));
+      const h = lines * 13.8 + 4;
+      ensureSpace(h);
+      y += h;
+    } else if (b.type === 'callout') {
+      const lines = Math.max(2, Math.ceil(b.text.length / (charsPerLine - 6)) + (b.title ? 1 : 0));
+      const h = lines * 14 + 22;
+      ensureSpace(h);
+      y += h;
+    } else if (b.type === 'image') {
+      const aspect = Math.max(0.15, b.png.height / Math.max(1, b.png.width));
+      const wPt = (isKampus ? 397 : 482) * Math.max(0.2, Math.min(1, b.maxWidthPct ?? 1));
+      const hPt = Math.min((b.maxHeightInches ?? 4.6) * 72, wPt * aspect) + (b.caption ? 26 : 12);
+      ensureSpace(hPt);
+      if (b.bookmarkName) pageMap.set(b.bookmarkName, page);
+      y += hPt;
+    } else if (b.type === 'table') {
+      const rowCount = Math.max(1, b.rows.length);
+      const avgRowH = b.headers.length >= 12 ? 15.5 : b.headers.length <= 4 ? 26 : 19;
+      const totalH = 24 + rowCount * avgRowH + (b.caption ? 22 : 0) + (b.footnote ? 16 : 8);
+      const keepAll = !b.borderless && (b.keepTogether !== undefined ? b.keepTogether : rowCount <= 8);
+      if (keepAll && totalH <= usableH * 0.85) {
+        ensureSpace(totalH);
+      } else {
+        ensureSpace(24 + 2 * avgRowH + (b.caption ? 22 : 0));
+      }
+      if (b.bookmarkName) pageMap.set(b.bookmarkName, page);
+      y += totalH;
+      while (y > usableH) {
+        y -= usableH;
+        page += 1;
+      }
+    }
+  }
+  return pageMap;
+}
+
+function buildFrontMatterBlocks(
+  bodyBlocks: DocBlock[],
+  marginPreset: ReportMarginPreset = 'standard',
+): DocBlock[] {
+  // 1. Assign globally unique bookmarks to every TOC heading, captioned table, and captioned figure
+  let hIdx = 0;
+  let tIdx = 0;
+  let fIdx = 0;
+  const tocHeadings: DocBlockHeading[] = [];
+  const captionedTables: DocBlockTable[] = [];
+  const captionedFigures: DocBlockImage[] = [];
+
+  for (const b of bodyBlocks) {
+    if (b.type === 'heading' && !b.excludeFromToc) {
+      b.bookmarkName = b.bookmarkName || `ut_h_${++hIdx}`;
+      tocHeadings.push(b);
+    } else if (b.type === 'table' && b.caption) {
+      b.bookmarkName = b.bookmarkName || `ut_t_${++tIdx}`;
+      captionedTables.push(b);
+    } else if (b.type === 'image' && b.caption) {
+      b.bookmarkName = b.bookmarkName || `ut_f_${++fIdx}`;
+      captionedFigures.push(b);
+    }
+  }
+
+  // 2. Estimate front-matter Roman page numbers & body Arabic fallback page numbers
+  const entriesPerPage = marginPreset === 'kampus_4433' ? 30 : 35;
+  const tocTotalEntries = 2 + (captionedFigures.length > 0 ? 1 : 0) + tocHeadings.length;
+  const tocPages = Math.max(1, Math.ceil(tocTotalEntries / entriesPerPage));
+  const lotStartRoman = 1 + tocPages;
+  const lotPages = Math.max(1, Math.ceil(Math.max(1, captionedTables.length) / entriesPerPage));
+  const lofStartRoman = lotStartRoman + lotPages;
+  const bodyPageMap = estimateBodyPageNumbers(bodyBlocks, marginPreset);
 
   const fm: DocBlock[] = [];
 
-  // DAFTAR ISI
-  fm.push({ type: 'heading', level: 1, text: 'DAFTAR ISI', center: true, excludeFromToc: true });
-  fm.push({ type: 'paragraph', text: 'DAFTAR ISI', bold: true, justify: false, spaceAfter: 50 });
-  fm.push({ type: 'paragraph', text: 'DAFTAR TABEL', bold: true, justify: false, spaceAfter: 50 });
-  if (figureCaptions.length > 0) {
-    fm.push({ type: 'paragraph', text: 'DAFTAR GAMBAR', bold: true, justify: false, spaceAfter: 50 });
-  }
-  for (const h of tocHeadings) {
+  // DAFTAR ISI (starts Section 2 on Roman page i)
+  fm.push({
+    type: 'heading',
+    level: 1,
+    text: 'DAFTAR ISI',
+    center: true,
+    excludeFromToc: true,
+    bookmarkName: 'ut_fm_toc',
+    spaceBefore: 0,
+  });
+  fm.push({
+    type: 'tocEntry',
+    label: 'DAFTAR ISI',
+    targetBookmark: 'ut_fm_toc',
+    fallbackPage: toRomanLower(1),
+    level: 0,
+    bold: true,
+    spaceAfter: 50,
+  });
+  fm.push({
+    type: 'tocEntry',
+    label: 'DAFTAR TABEL',
+    targetBookmark: 'ut_fm_lot',
+    fallbackPage: toRomanLower(lotStartRoman),
+    level: 0,
+    bold: true,
+    spaceAfter: 50,
+  });
+  if (captionedFigures.length > 0) {
     fm.push({
-      type: 'paragraph',
-      text: h.text,
-      bold: h.level === 1,
-      italic: h.level === 4,
-      justify: false,
-      leftIndentTwips: (h.level - 1) * 320,
-      spaceAfter: 45,
-      sizeHalfPt: 21,
+      type: 'tocEntry',
+      label: 'DAFTAR GAMBAR',
+      targetBookmark: 'ut_fm_lof',
+      fallbackPage: toRomanLower(lofStartRoman),
+      level: 0,
+      bold: true,
+      spaceAfter: 50,
     });
   }
-  fm.push({ type: 'pageBreak' });
+  for (const h of tocHeadings) {
+    const targetBm = h.bookmarkName!;
+    const estPage = bodyPageMap.get(targetBm) ?? 1;
+    fm.push({
+      type: 'tocEntry',
+      label: h.text,
+      targetBookmark: targetBm,
+      fallbackPage: String(estPage),
+      level: Math.min(3, Math.max(0, h.level - 1)) as 0 | 1 | 2 | 3,
+      bold: h.level === 1,
+      spaceAfter: 48,
+    });
+  }
 
-  // DAFTAR TABEL
-  fm.push({ type: 'heading', level: 1, text: 'DAFTAR TABEL', center: true, excludeFromToc: true });
-  if (tableCaptions.length === 0) {
-    fm.push({ type: 'paragraph', text: 'Tidak ada tabel pada laporan ini.', italic: true, center: true });
+  // DAFTAR TABEL (pageBreakBefore prevents blank page if DAFTAR ISI ends at bottom)
+  fm.push({
+    type: 'heading',
+    level: 1,
+    text: 'DAFTAR TABEL',
+    center: true,
+    excludeFromToc: true,
+    pageBreakBefore: true,
+    bookmarkName: 'ut_fm_lot',
+  });
+  if (captionedTables.length === 0) {
+    fm.push({
+      type: 'paragraph',
+      text: 'Tidak ada tabel pada laporan ini.',
+      italic: true,
+      center: true,
+    });
   } else {
-    for (const cap of tableCaptions) {
-      fm.push({ type: 'paragraph', text: cap, bold: true, justify: false, spaceAfter: 55, sizeHalfPt: 21 });
+    for (const tbl of captionedTables) {
+      const targetBm = tbl.bookmarkName!;
+      const estPage = bodyPageMap.get(targetBm) ?? 1;
+      const parts = splitCaptionPrefix(tbl.caption!);
+      fm.push({
+        type: 'tocEntry',
+        boldPrefix: parts.boldPrefix,
+        label: parts.label,
+        targetBookmark: targetBm,
+        fallbackPage: String(estPage),
+        level: 0,
+        bold: false,
+        spaceAfter: 52,
+      });
     }
   }
-  fm.push({ type: 'pageBreak' });
 
-  // DAFTAR GAMBAR (only when figures exist)
-  if (figureCaptions.length > 0) {
-    fm.push({ type: 'heading', level: 1, text: 'DAFTAR GAMBAR', center: true, excludeFromToc: true });
-    for (const cap of figureCaptions) {
-      fm.push({ type: 'paragraph', text: cap, bold: true, justify: false, spaceAfter: 55, sizeHalfPt: 21 });
+  // DAFTAR GAMBAR (only when figures exist; pageBreakBefore prevents blank pages!)
+  if (captionedFigures.length > 0) {
+    fm.push({
+      type: 'heading',
+      level: 1,
+      text: 'DAFTAR GAMBAR',
+      center: true,
+      excludeFromToc: true,
+      pageBreakBefore: true,
+      bookmarkName: 'ut_fm_lof',
+    });
+    for (const fig of captionedFigures) {
+      const targetBm = fig.bookmarkName!;
+      const estPage = bodyPageMap.get(targetBm) ?? 1;
+      const parts = splitCaptionPrefix(fig.caption!);
+      fm.push({
+        type: 'tocEntry',
+        boldPrefix: parts.boldPrefix,
+        label: parts.label,
+        targetBookmark: targetBm,
+        fallbackPage: String(estPage),
+        level: 0,
+        bold: false,
+        spaceAfter: 55,
+      });
     }
-    fm.push({ type: 'pageBreak' });
   }
+
+  // End Section 2 (Front Matter, Roman i, ii, iii) cleanly onto Section 3 (Body, Arabic 1, 2, 3...)
+  fm.push({ type: 'sectionBreak', prevSection: 'frontMatter' });
 
   return fm;
 }
@@ -815,15 +1463,23 @@ function appendAcademicCoverBlocks(
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
+
+  // Dedicated CoverTitle (not Heading1) so Cover never pollutes Word Navigation Pane or TOC
   blocks.push({
-    type: 'heading',
-    level: 1,
+    type: 'coverTitle',
     text: titleLines.join('\n'),
-    center: true,
-    excludeFromToc: true,
   });
   if (subtitle) {
-    blocks.push({ type: 'paragraph', text: subtitle, italic: true, center: true, spaceAfter: 60 });
+    blocks.push({
+      type: 'paragraph',
+      text: subtitle,
+      italic: true,
+      center: true,
+      sizeHalfPt: 22,
+      colorHex: '3F3F46',
+      spaceBefore: 80,
+      spaceAfter: 60,
+    });
   }
   if (aliasSummary) {
     blocks.push({
@@ -832,27 +1488,36 @@ function appendAcademicCoverBlocks(
       center: true,
       sizeHalfPt: 19,
       colorHex: '52525B',
-      spaceAfter: 140,
+      spaceBefore: 40,
+      spaceAfter: 200,
     });
   }
+
+  const authors = parseAcademicAuthors(meta.authorsText);
+  const hasAnyAuthorId = authors.some((a) => Boolean(a.id));
+  const hasMiddleContent = Boolean(
+    logoPng || meta.groupName.trim() || authors.length > 0 || meta.supervisorName.trim(),
+  );
+
   if (logoPng) {
     blocks.push({
       type: 'image',
       png: logoPng,
       alt: 'Logo Sampul',
       maxWidthPct: 0.3,
-      maxHeightInches: 1.7,
+      maxHeightInches: 1.85,
+      spaceBefore: 760,
     });
   }
 
-  const authors = parseAcademicAuthors(meta.authorsText);
   if (meta.groupName.trim() || authors.length > 0) {
     blocks.push({
       type: 'paragraph',
       text: 'Disusun oleh:',
       center: true,
-      spaceBefore: 160,
-      spaceAfter: 40,
+      sizeHalfPt: 22,
+      spaceBefore: logoPng ? 720 : 1800,
+      spaceAfter: 60,
     });
     if (meta.groupName.trim()) {
       blocks.push({
@@ -860,20 +1525,36 @@ function appendAcademicCoverBlocks(
         text: meta.groupName.trim(),
         bold: true,
         center: true,
-        spaceAfter: 120,
+        sizeHalfPt: 23,
+        spaceAfter: 160,
       });
     }
     if (authors.length > 0) {
-      blocks.push({
-        type: 'table',
-        headers: ['Nama', 'NIM'],
-        rows: authors.map((a) => [a.name, a.id ? `(${a.id})` : '']),
-        colWeights: [65, 35],
-        colAligns: ['left', 'right'],
-        borderless: true,
-        hideHeader: true,
-        fontSizeHalfPt: 22,
-      });
+      if (hasAnyAuthorId) {
+        blocks.push({
+          type: 'table',
+          headers: ['Nama', 'NIM'],
+          rows: authors.map((a) => [a.name, a.id ? `(${a.id})` : '']),
+          colWeights: [62, 38],
+          colAligns: ['left', 'right'],
+          borderless: true,
+          hideHeader: true,
+          fontSizeHalfPt: 22,
+          widthPct: 0.64,
+          centerTable: true,
+        });
+      } else {
+        for (const a of authors) {
+          blocks.push({
+            type: 'paragraph',
+            text: a.name,
+            bold: true,
+            center: true,
+            sizeHalfPt: 22,
+            spaceAfter: 60,
+          });
+        }
+      }
     }
   }
 
@@ -882,17 +1563,29 @@ function appendAcademicCoverBlocks(
       type: 'paragraph',
       text: meta.supervisorLabel.trim() || 'Dosen Pengampu:',
       center: true,
-      spaceBefore: 140,
-      spaceAfter: 40,
+      sizeHalfPt: 21,
+      spaceBefore: 560,
+      spaceAfter: 50,
     });
     blocks.push({
       type: 'paragraph',
       text: meta.supervisorName.trim(),
       bold: true,
       center: true,
-      spaceAfter: 140,
+      sizeHalfPt: 22,
+      spaceAfter: 120,
     });
   }
+
+  // Calibrate bottom institution block vertical rhythm so cover fills ~84–90% of A4 gracefully without spilling
+  const authorRowPenalty = Math.min(6, authors.length) * 180;
+  const instSpaceBefore = Math.max(
+    520,
+    (logoPng ? 2100 : hasMiddleContent ? 2700 : 4200) -
+      authorRowPenalty -
+      (meta.supervisorName.trim() ? 320 : 0) -
+      (meta.marginPreset === 'kampus_4433' ? 760 : 0),
+  );
 
   const instLines = meta.institutionLines
     .split('\n')
@@ -904,8 +1597,9 @@ function appendAcademicCoverBlocks(
       text: instLines.map((l) => l.toUpperCase()).join('\n'),
       bold: true,
       center: true,
-      spaceBefore: 240,
-      spaceAfter: 80,
+      sizeHalfPt: 23,
+      spaceBefore: instSpaceBefore,
+      spaceAfter: 90,
     });
   } else {
     for (const ln of fallbackFooterLines) {
@@ -914,15 +1608,52 @@ function appendAcademicCoverBlocks(
         text: ln,
         bold: ln === fallbackFooterLines[0],
         center: true,
-        spaceBefore: ln === fallbackFooterLines[0] ? 240 : 0,
-        spaceAfter: 40,
+        sizeHalfPt: ln === fallbackFooterLines[0] ? 23 : 20,
+        spaceBefore: ln === fallbackFooterLines[0] ? instSpaceBefore : 0,
+        spaceAfter: 50,
       });
     }
   }
   if (instLines.length > 0 && meta.reportDate.trim()) {
-    blocks.push({ type: 'paragraph', text: meta.reportDate.trim(), center: true, spaceAfter: 60 });
+    blocks.push({
+      type: 'paragraph',
+      text: meta.reportDate.trim(),
+      center: true,
+      sizeHalfPt: 21,
+      spaceAfter: 0,
+    });
   }
-  blocks.push({ type: 'pageBreak' });
+
+  // Clean Section Break (attaches directly to last Cover paragraph -> NO blank page!)
+  blocks.push({ type: 'sectionBreak', prevSection: 'cover' });
+}
+
+function buildSmartProfileColConfig(
+  baseWeights: number[],
+  baseAligns: CellAlign[],
+  dynLabels: string[],
+  rows: string[][],
+  dynOffset: number,
+  dynBudget: number,
+): { colWeights: number[]; colAligns: CellAlign[] } {
+  if (dynLabels.length === 0) {
+    return { colWeights: baseWeights, colAligns: baseAligns };
+  }
+  const dynMetrics = dynLabels.map((lbl, idx) => {
+    const colIdx = dynOffset + idx;
+    const vals = rows.map((r) => (r[colIdx] ?? '').trim()).filter((v) => v && v !== '-');
+    const allShortNumeric = vals.length > 0 && vals.every((v) => /^\d+(?:[.,]\d+)?$/.test(v) && v.length <= 6);
+    const maxLen = Math.max(lbl.length, ...vals.map((v) => v.length), 4);
+    return {
+      isNumeric: allShortNumeric,
+      rawWeight: allShortNumeric ? Math.max(6, Math.min(12, maxLen + 2)) : Math.max(12, Math.min(34, maxLen + 4)),
+    };
+  });
+  const totalRaw = dynMetrics.reduce((s, m) => s + m.rawWeight, 0) || 1;
+  return {
+    colWeights: [...baseWeights, ...dynMetrics.map((m) => (m.rawWeight / totalRaw) * dynBudget)],
+    colAligns: [...baseAligns, ...dynMetrics.map((m) => (m.isNumeric ? ('center' as const) : ('left' as const)))],
+  };
 }
 
 function appendMetricsStepBreakdownBlocks(
@@ -935,6 +1666,7 @@ function appendMetricsStepBreakdownBlocks(
   blocks.push({
     type: 'paragraph',
     text: 'Tujuan pengukuran learnability adalah menilai seberapa mudah pengguna mempelajari dan menyelesaikan tugas melalui indikator tingkat keberhasilan penyelesaian tugas (task success rate).',
+    indent: true,
     leftIndentTwips: 360,
     spaceAfter: 70,
   });
@@ -976,6 +1708,7 @@ function appendMetricsStepBreakdownBlocks(
   blocks.push({
     type: 'paragraph',
     text: 'Efficiency mengukur seberapa cepat pengguna menyelesaikan task berdasarkan rata-rata waktu penyelesaian per tugas.',
+    indent: true,
     leftIndentTwips: 360,
     spaceAfter: 70,
   });
@@ -1017,6 +1750,7 @@ function appendMetricsStepBreakdownBlocks(
   blocks.push({
     type: 'paragraph',
     text: 'Metrik error mengukur persentase percobaan yang mengalami kegagalan (give up / drop-off) atau friksi interaksi (salah klik > 0, nyasar URL > 0, rage click > 0, atau dead click ≥ 2).',
+    indent: true,
     leftIndentTwips: 360,
     spaceAfter: 70,
   });
@@ -1041,7 +1775,7 @@ function appendMetricsStepBreakdownBlocks(
     blocks.push({
       type: 'bullet',
       leftIndentTwips: 720,
-      text: `Task ${tm.orderIndex} (${tm.title}): ${tm.errorAttemptCount} percobaan (gagal: ${tm.failureCount}, salah klik: ${tm.wrongClickTotal}, nyasar: ${tm.offPathTotal}, rage: ${tm.rageClickTotal}, dead: ${tm.deadClickTotal}).`,
+      text: `Task ${tm.orderIndex} (${tm.title}): ${tm.errorAttemptCount} percobaan (gagal:\u00A0${tm.failureCount}, salah klik:\u00A0${tm.wrongClickTotal}, nyasar:\u00A0${tm.offPathTotal}, rage:\u00A0${tm.rageClickTotal}, dead:\u00A0${tm.deadClickTotal}).`,
     });
   }
   blocks.push({
@@ -1094,7 +1828,7 @@ function appendSusCommonIntroBlocks(
     type: 'bullet',
     marker: '1.',
     boldPrefix: 'Mengonversi skor:',
-    text: 'pernyataan positif (Q1, Q3, Q5, Q7, Q9) dikurangkan 1 (x - 1); pernyataan negatif (Q2, Q4, Q6, Q8, Q10) dihitung 5 - x.',
+    text: 'pernyataan positif (Q1, Q3, Q5, Q7, Q9) dikurangkan 1 (x − 1); pernyataan negatif (Q2, Q4, Q6, Q8, Q10) dihitung 5 − x.',
   });
   blocks.push({
     type: 'bullet',
@@ -1333,22 +2067,27 @@ function buildSingleStudyBlocks(input: {
 
   // Body: Latar Belakang & Pendahuluan
   if (sections.narrative) {
-    bodyBlocks.push({ type: 'heading', level: 1, text: 'LATAR BELAKANG', center: true });
+    bodyBlocks.push({ type: 'heading', level: 1, text: 'LATAR BELAKANG', center: true, spaceBefore: 0 });
     bodyBlocks.push({
       type: 'paragraph',
       text: meta.backgroundText.trim() || defaults.background,
       indent: true,
     });
-    bodyBlocks.push({ type: 'heading', level: 1, text: 'PENDAHULUAN', center: true });
+    bodyBlocks.push({ type: 'heading', level: 1, text: 'PENDAHULUAN', center: true, spaceBefore: 320 });
     bodyBlocks.push({
       type: 'paragraph',
       text: meta.introductionText.trim() || defaults.introduction,
       indent: true,
     });
-    bodyBlocks.push({ type: 'pageBreak' });
   }
 
-  bodyBlocks.push({ type: 'heading', level: 1, text: 'PEMBAHASAN', center: true });
+  bodyBlocks.push({
+    type: 'heading',
+    level: 1,
+    text: 'PEMBAHASAN',
+    center: true,
+    pageBreakBefore: sections.narrative,
+  });
 
   // A. Task Scenario
   if (sections.scenarios && scenarios.length > 0) {
@@ -1432,7 +2171,7 @@ function buildSingleStudyBlocks(input: {
           'Success Rate',
         ],
         rows,
-        colWeights: [13, 10, 7, 7, 8, 11, 15, 17, 12],
+        colWeights: [13, 10, 7, 7.5, 8.5, 11, 14, 17, 12],
         colAligns: ['left', 'right', 'right', 'right', 'right', 'center', 'left', 'left', 'center'],
         boldLastRow: t.quantitative.length > 0,
         fontSizeHalfPt: 16,
@@ -1492,6 +2231,7 @@ function buildSingleStudyBlocks(input: {
     bodyBlocks.push({
       type: 'paragraph',
       text: 'Berdasarkan hasil usability testing yang telah dilaksanakan, berikut rangkuman kendala utama yang dialami responden beserta tingkat keparahan (skala Nielsen S0–S4) dan sumber bukti sesi.',
+      indent: true,
       leftIndentTwips: 360,
       spaceAfter: 90,
     });
@@ -1524,7 +2264,8 @@ function buildSingleStudyBlocks(input: {
       if (!iss.description.trim()) return;
       bodyBlocks.push({
         type: 'paragraph',
-        text: `Masalah ${idx + 1} (${iss.title}): ${iss.description.trim()}`,
+        boldPrefix: `Masalah ${idx + 1} (${iss.title}):`,
+        text: iss.description.trim(),
         indent: true,
         spaceAfter: 80,
       });
@@ -1646,7 +2387,11 @@ function buildSingleStudyBlocks(input: {
       type: 'table',
       caption: nextTbl('SUS Score Grade Scale (Bangor et al.)'),
       headers: ['No', 'Grade', 'Keterangan'],
-      rows: SUS_GRADE_RANGES.map((g, idx) => [String(idx + 1), g.grade, g.rangeLabel]),
+      rows: SUS_GRADE_RANGES.map((g, idx) => [
+        String(idx + 1),
+        g.grade,
+        g.rangeLabel.replace(/>=/g, '≥').replace(/<=/g, '≤'),
+      ]),
       colWeights: [14, 24, 62],
       colAligns: ['center', 'center', 'center'],
     });
@@ -1675,7 +2420,7 @@ function buildSingleStudyBlocks(input: {
       );
       bodyBlocks.push({
         type: 'table',
-        caption: nextTbl('Diagnostik per Butir SUS (Q1-Q10)'),
+        caption: nextTbl('Diagnostik per Butir SUS (Q1–Q10)'),
         headers: ['Kode', 'Polaritas', 'Pernyataan', 'Rata-rata / 4,0', 'Catatan'],
         rows: diag.map((d) => [
           d.code,
@@ -1714,22 +2459,28 @@ function buildSingleStudyBlocks(input: {
   // Optional Profiles
   if (sections.profiles && data.profiles.length > 0) {
     const pFields = data.study.profileFields;
-    const dynWeight = pFields.length > 0 ? 55 / pFields.length : 0;
+    const profileRows = data.profiles.map((p) => [
+      p.participantCode,
+      p.participantName,
+      formatViewportLabel(p.viewportBucket),
+      ...pFields.map((f) => p.profile[f.id] ?? '-'),
+    ]);
+    const profCol = buildSmartProfileColConfig(
+      pFields.length > 0 ? [12, 22, 13] : [18, 52, 30],
+      ['left', 'left', 'center'],
+      pFields.map((f) => f.label),
+      profileRows,
+      3,
+      53,
+    );
     bodyBlocks.push({
       type: 'table',
       caption: nextTbl('Profil Responden'),
       headers: ['Responden', 'Nama', 'Perangkat', ...pFields.map((f) => f.label)],
-      rows: data.profiles.map((p) => [
-        p.participantCode,
-        p.participantName,
-        p.viewportBucket,
-        ...pFields.map((f) => p.profile[f.id] ?? '-'),
-      ]),
-      colWeights:
-        pFields.length > 0
-          ? [12, 20, 13, ...pFields.map(() => dynWeight)]
-          : [18, 52, 30],
-      colAligns: ['left', 'left', 'center', ...pFields.map(() => 'left' as const)],
+      rows: profileRows,
+      colWeights: profCol.colWeights,
+      colAligns: profCol.colAligns,
+      fontSizeHalfPt: 16,
     });
   }
 
@@ -1766,6 +2517,11 @@ function buildSingleStudyBlocks(input: {
       level: 2,
       text: `${nextLetter()}. Analisis Statistik Lanjutan & Uji Reliabilitas (ISO/IEC 25062 & Sauro–Lewis)`,
     });
+    bodyBlocks.push({
+      type: 'paragraph',
+      text: 'Bagian ini menyajikan visualisasi komparatif, interval kepercayaan 95% (Adjusted-Wald dan Student\u2011t), pemeringkatan kurva Sauro–Lewis (CGS), dekomposisi sub-skala SUS, serta uji konsistensi internal Cronbach’s α.',
+      indent: true,
+    });
     if (charts?.taskSuccess) {
       bodyBlocks.push({
         type: 'image',
@@ -1798,7 +2554,7 @@ function buildSingleStudyBlocks(input: {
           `95% CI: ${fmtDec(compCI.lowPct, 1)}% – ${fmtDec(compCI.highPct, 1)}% (${compCI.successes}/${compCI.trials})`,
         ],
         [
-          'SUS Mean ± SD (Student-t 95% CI)',
+          'SUS Mean ± SD (Student\u2011t 95% CI)',
           susAdv.descriptive.n > 0
             ? `${fmtDec(susAdv.descriptive.mean, 1)} ± ${fmtDec(susAdv.descriptive.sd, 1)}`
             : '-',
@@ -1808,7 +2564,7 @@ function buildSingleStudyBlocks(input: {
         ],
         [
           'Sauro–Lewis CGS & Benchmark Global (68)',
-          susAdv.cgs ? `Grade ${susAdv.cgs.grade} (~Persentil ${susAdv.cgs.approxPercentile}%)` : '-',
+          susAdv.cgs ? `Grade ${susAdv.cgs.grade}\n(~Persentil ${susAdv.cgs.approxPercentile}%)` : '-',
           susAdv.benchmark68Delta !== null
             ? `${susAdv.benchmark68Delta >= 0 ? '+' : ''}${fmtDec(susAdv.benchmark68Delta, 1)} poin terhadap rata-rata global 68`
             : '-',
@@ -1816,12 +2572,12 @@ function buildSingleStudyBlocks(input: {
         [
           'Sub-Skala SUS (Usability vs Learnability)',
           susAdv.usabilitySubscale !== null && susAdv.learnabilitySubscale !== null
-            ? `Usability ${fmtDec(susAdv.usabilitySubscale, 1)} · Learnability ${fmtDec(susAdv.learnabilitySubscale, 1)}`
+            ? `Usability ${fmtDec(susAdv.usabilitySubscale, 1)}\nLearnability ${fmtDec(susAdv.learnabilitySubscale, 1)}`
             : '-',
           'Lewis & Sauro (2009): 8 butir Usability vs Q4 & Q10 Learnability',
         ],
         [
-          "Uji Reliabilitas SUS (Cronbach's α)",
+          'Uji Reliabilitas SUS (Cronbach’s α)',
           susAdv.cronbachAlpha.alpha !== null ? fmtDec(susAdv.cronbachAlpha.alpha, 3) : '-',
           `${susAdv.cronbachAlpha.interpretation} — ${susAdv.cronbachAlpha.note}`,
         ],
@@ -1884,7 +2640,13 @@ function buildSingleStudyBlocks(input: {
   });
 
   if (sections.narrative) {
-    bodyBlocks.push({ type: 'heading', level: 1, text: 'PENUTUP', center: true });
+    bodyBlocks.push({
+      type: 'heading',
+      level: 1,
+      text: 'PENUTUP',
+      center: true,
+      pageBreakBefore: true,
+    });
     bodyBlocks.push({
       type: 'paragraph',
       text: meta.conclusionText.trim() || defaults.conclusion,
@@ -1897,12 +2659,18 @@ function buildSingleStudyBlocks(input: {
       includeSus: sections.sus,
       includeIssues: sections.issues,
     });
-    bodyBlocks.push({ type: 'pageBreak' });
-    bodyBlocks.push({ type: 'heading', level: 1, text: 'DAFTAR PUSTAKA', center: true });
+    bodyBlocks.push({
+      type: 'heading',
+      level: 1,
+      text: 'DAFTAR PUSTAKA',
+      center: true,
+      pageBreakBefore: true,
+    });
     for (const ref of refs) {
       bodyBlocks.push({
         type: 'paragraph',
         text: ref.citation,
+        richSegments: parseApaCitationSegments(ref.citation),
         justify: false,
         leftIndentTwips: 540,
         hangingIndentTwips: 540,
@@ -1912,7 +2680,7 @@ function buildSingleStudyBlocks(input: {
     }
   }
 
-  const frontMatter = buildFrontMatterBlocks(bodyBlocks);
+  const frontMatter = buildFrontMatterBlocks(bodyBlocks, meta.marginPreset);
   return [...coverBlocks, ...frontMatter, ...bodyBlocks];
 }
 
@@ -2443,7 +3211,7 @@ function buildSummaryBlocks(input: {
       type: 'table',
       caption: 'Rentang Grade SUS (Bangor et al.)',
       headers: ['Grade', 'Keterangan'],
-      rows: SUS_GRADE_RANGES.map((g) => [g.grade, g.rangeLabel]),
+      rows: SUS_GRADE_RANGES.map((g) => [g.grade, g.rangeLabel.replace(/>=/g, '≥').replace(/<=/g, '≤')]),
       colWeights: [24, 76],
       colAligns: ['center', 'left'],
     });
@@ -2612,19 +3380,27 @@ function buildSummaryBlocks(input: {
   if (sections.profiles && data.profiles.length > 0) {
     blocks.push({ type: 'heading', level: 2, text: 'Profil Responden' });
     const pFields = data.study.profileFields;
-    const dynWeight = pFields.length > 0 ? 55 / pFields.length : 0;
+    const profileRows = data.profiles.map((p) => [
+      p.participantCode,
+      p.participantName,
+      formatViewportLabel(p.viewportBucket),
+      ...pFields.map((f) => p.profile[f.id] ?? '-'),
+    ]);
+    const profCol = buildSmartProfileColConfig(
+      pFields.length > 0 ? [12, 22, 13] : [18, 52, 30],
+      ['left', 'left', 'center'],
+      pFields.map((f) => f.label),
+      profileRows,
+      3,
+      53,
+    );
     blocks.push({
       type: 'table',
       headers: ['Responden', 'Nama', 'Perangkat', ...pFields.map((f) => f.label)],
-      rows: data.profiles.map((p) => [
-        p.participantCode,
-        p.participantName,
-        p.viewportBucket,
-        ...pFields.map((f) => p.profile[f.id] ?? '-'),
-      ]),
-      colWeights:
-        pFields.length > 0 ? [12, 20, 13, ...pFields.map(() => dynWeight)] : [18, 52, 30],
-      colAligns: ['left', 'left', 'center', ...pFields.map(() => 'left' as const)],
+      rows: profileRows,
+      colWeights: profCol.colWeights,
+      colAligns: profCol.colAligns,
+      fontSizeHalfPt: 16,
     });
   }
 
@@ -2702,22 +3478,32 @@ function buildCombinedStudyBlocks(input: {
 
   // Latar Belakang & Pendahuluan
   if (sections.narrative) {
-    bodyBlocks.push({ type: 'heading', level: 1, text: 'LATAR BELAKANG', center: true });
+    bodyBlocks.push({ type: 'heading', level: 1, text: 'LATAR BELAKANG', center: true, spaceBefore: 0 });
     bodyBlocks.push({
       type: 'paragraph',
       text: meta.backgroundText.trim() || merged.defaults.background,
       indent: true,
     });
-    bodyBlocks.push({ type: 'heading', level: 1, text: 'PENDAHULUAN', center: true });
+    bodyBlocks.push({ type: 'heading', level: 1, text: 'PENDAHULUAN', center: true, spaceBefore: 320 });
     bodyBlocks.push({
       type: 'paragraph',
       text: meta.introductionText.trim() || merged.defaults.introduction,
       indent: true,
     });
-    bodyBlocks.push({ type: 'pageBreak' });
   }
 
-  bodyBlocks.push({ type: 'heading', level: 1, text: 'PEMBAHASAN', center: true });
+  bodyBlocks.push({
+    type: 'heading',
+    level: 1,
+    text: 'PEMBAHASAN',
+    center: true,
+    pageBreakBefore: sections.narrative,
+  });
+  bodyBlocks.push({
+    type: 'paragraph',
+    text: `Bagian pembahasan ini merangkum hasil evaluasi dari ${merged.sources.length} studi yang digabungkan dengan total ${merged.totalParticipants} responden. Tabel berikut menyajikan daftar referensi studi beserta kode alias yang digunakan pada seluruh tabel data.`,
+    indent: true,
+  });
 
   // Legend Table + Warnings
   bodyBlocks.push({
@@ -2774,7 +3560,7 @@ function buildCombinedStudyBlocks(input: {
             .join('\n'),
           meta.taskObjectives[sc.missionId]?.trim() || sc.objectiveText,
         ]),
-        colWeights: [12, 22, 37, 29],
+        colWeights: [14, 22, 36, 28],
         colAligns: ['left', 'left', 'left', 'left'],
       });
     } else {
@@ -2861,7 +3647,7 @@ function buildCombinedStudyBlocks(input: {
             'Success',
           ],
           rows,
-          colWeights: [7, 10, 9.5, 6.5, 6.5, 7.5, 10, 15.5, 16.5, 11],
+          colWeights: [7, 10, 9.5, 7, 7.5, 8.5, 10.5, 13.5, 15.5, 11],
           colAligns: [
             'center',
             'left',
@@ -2930,7 +3716,7 @@ function buildCombinedStudyBlocks(input: {
               'Success Rate',
             ],
             rows,
-            colWeights: [13, 10, 7, 7, 8, 11, 15, 17, 12],
+            colWeights: [13, 10, 7, 7.5, 8.5, 11, 14, 17, 12],
             colAligns: ['left', 'right', 'right', 'right', 'right', 'center', 'left', 'left', 'center'],
             boldLastRow: tg.quantitative.length > 0,
             fontSizeHalfPt: 16,
@@ -3051,6 +3837,7 @@ function buildCombinedStudyBlocks(input: {
     bodyBlocks.push({
       type: 'paragraph',
       text: 'Berdasarkan hasil usability testing yang telah dilaksanakan, berikut rangkuman kendala utama beserta tingkat keparahan (skala Nielsen S0–S4) dan sumber bukti sesi.',
+      indent: true,
       leftIndentTwips: 360,
       spaceAfter: 90,
     });
@@ -3085,7 +3872,8 @@ function buildCombinedStudyBlocks(input: {
         if (!iss.description.trim()) return;
         bodyBlocks.push({
           type: 'paragraph',
-          text: `Masalah ${idx + 1} [${iss.sourceStudyAlias}] (${iss.title}): ${iss.description.trim()}`,
+          boldPrefix: `Masalah ${idx + 1} [${iss.sourceStudyAlias}] (${iss.title}):`,
+          text: iss.description.trim(),
           indent: true,
           spaceAfter: 80,
         });
@@ -3123,7 +3911,8 @@ function buildCombinedStudyBlocks(input: {
           if (!iss.description.trim()) return;
           bodyBlocks.push({
             type: 'paragraph',
-            text: `Masalah ${idx + 1} (${iss.title}): ${iss.description.trim()}`,
+            boldPrefix: `Masalah ${idx + 1} (${iss.title}):`,
+            text: iss.description.trim(),
             indent: true,
             spaceAfter: 80,
           });
@@ -3275,8 +4064,8 @@ function buildCombinedStudyBlocks(input: {
         ],
         rows: calcRows,
         colWeights: sb.showStudy
-          ? [6, 9, 4.9, 4.9, 4.9, 4.9, 4.9, 4.9, 4.9, 4.9, 4.9, 4.9, 6, 7.2, 5.3, 17.5]
-          : [9, 5.2, 5.2, 5.2, 5.2, 5.2, 5.2, 5.2, 5.2, 5.2, 5.2, 6.5, 7.5, 5.5, 19.5],
+          ? [6, 10.5, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 4.7, 6.2, 7.2, 5.1, 18]
+          : [10, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 6.5, 7.5, 5.5, 20.5],
         colAligns: [
           ...(sb.showStudy ? (['center'] as const) : []),
           'left',
@@ -3321,7 +4110,7 @@ function buildCombinedStudyBlocks(input: {
           type: 'table',
           caption: nextTbl(
             sb.showStudy
-              ? 'Diagnostik per Butir SUS (Q1-Q10 Gabungan)'
+              ? 'Diagnostik per Butir SUS (Q1–Q10 Gabungan)'
               : `Diagnostik per Butir SUS - ${sb.label}`,
           ),
           headers: ['Kode', 'Polaritas', 'Pernyataan', 'Rata-rata / 4,0', 'Catatan'],
@@ -3343,7 +4132,11 @@ function buildCombinedStudyBlocks(input: {
       type: 'table',
       caption: nextTbl('SUS Score Grade Scale (Bangor et al.)'),
       headers: ['No', 'Grade', 'Keterangan'],
-      rows: SUS_GRADE_RANGES.map((g, idx) => [String(idx + 1), g.grade, g.rangeLabel]),
+      rows: SUS_GRADE_RANGES.map((g, idx) => [
+        String(idx + 1),
+        g.grade,
+        g.rangeLabel.replace(/>=/g, '≥').replace(/<=/g, '≤'),
+      ]),
       colWeights: [14, 24, 62],
       colAligns: ['center', 'center', 'center'],
     });
@@ -3352,43 +4145,62 @@ function buildCombinedStudyBlocks(input: {
   // Optional Profil Responden (Previously COMPLETELY MISSING from Combined Word!)
   if (sections.profiles && merged.totalParticipants > 0) {
     bodyBlocks.push({ type: 'heading', level: 2, text: `${nextLetter()}. Profil Responden` });
+    bodyBlocks.push({
+      type: 'paragraph',
+      text: `Tabel berikut merangkum profil demografis dan kategori perangkat dari seluruh ${merged.totalParticipants} responden yang berpartisipasi dalam pengujian.`,
+      indent: true,
+    });
     if (opts.profiles === 'merged') {
       const labels = merged.unionProfileLabels;
-      const dynW = labels.length > 0 ? 50 / labels.length : 0;
+      const profileRows = merged.profilesMerged.map((p) => [
+        p.sourceStudyAlias,
+        p.participantCode,
+        p.participantName,
+        formatViewportLabel(p.viewportBucket),
+        ...labels.map((lbl) => p.valuesByLabel[lbl] || '-'),
+      ]);
+      const profCol = buildSmartProfileColConfig(
+        labels.length > 0 ? [8, 11, 21, 12] : [12, 16, 46, 26],
+        ['center', 'left', 'left', 'center'],
+        labels,
+        profileRows,
+        4,
+        48,
+      );
       bodyBlocks.push({
         type: 'table',
         caption: nextTbl('Profil Responden (Gabungan Union)'),
         headers: ['Studi', 'Resp.', 'Nama', 'Perangkat', ...labels],
-        rows: merged.profilesMerged.map((p) => [
-          p.sourceStudyAlias,
-          p.participantCode,
-          p.participantName,
-          p.viewportBucket,
-          ...labels.map((lbl) => p.valuesByLabel[lbl] || '-'),
-        ]),
-        colWeights:
-          labels.length > 0 ? [9, 11, 18, 12, ...labels.map(() => dynW)] : [12, 16, 46, 26],
-        colAligns: ['center', 'left', 'left', 'center', ...labels.map(() => 'left' as const)],
+        rows: profileRows,
+        colWeights: profCol.colWeights,
+        colAligns: profCol.colAligns,
         fontSizeHalfPt: 16,
       });
     } else {
       for (const slice of merged.perStudy) {
         if (slice.profiles.length === 0) continue;
         const labels = slice.profileLabels;
-        const dynW = labels.length > 0 ? 55 / labels.length : 0;
+        const profileRows = slice.profiles.map((p) => [
+          p.participantCode,
+          p.participantName,
+          formatViewportLabel(p.viewportBucket),
+          ...labels.map((lbl) => p.valuesByLabel[lbl] || '-'),
+        ]);
+        const profCol = buildSmartProfileColConfig(
+          labels.length > 0 ? [12, 22, 13] : [18, 52, 30],
+          ['left', 'left', 'center'],
+          labels,
+          profileRows,
+          3,
+          53,
+        );
         bodyBlocks.push({
           type: 'table',
           caption: nextTbl(`Profil Responden - ${slice.descriptor.alias}`),
           headers: ['Resp.', 'Nama', 'Perangkat', ...labels],
-          rows: slice.profiles.map((p) => [
-            p.participantCode,
-            p.participantName,
-            p.viewportBucket,
-            ...labels.map((lbl) => p.valuesByLabel[lbl] || '-'),
-          ]),
-          colWeights:
-            labels.length > 0 ? [12, 20, 13, ...labels.map(() => dynW)] : [18, 52, 30],
-          colAligns: ['left', 'left', 'center', ...labels.map(() => 'left' as const)],
+          rows: profileRows,
+          colWeights: profCol.colWeights,
+          colAligns: profCol.colAligns,
           fontSizeHalfPt: 16,
         });
       }
@@ -3411,6 +4223,11 @@ function buildCombinedStudyBlocks(input: {
       type: 'heading',
       level: 2,
       text: `${nextLetter()}. Analisis Statistik Lanjutan & Reliabilitas (ISO/IEC 25062 & Sauro–Lewis)`,
+    });
+    bodyBlocks.push({
+      type: 'paragraph',
+      text: 'Bagian ini menyajikan grafik perbandingan keberhasilan, waktu penyelesaian, profil kontribusi butir SUS, serta ringkasan interval kepercayaan 95% (Adjusted-Wald dan Student\u2011t), Sauro–Lewis CGS, dan uji reliabilitas Cronbach’s α.',
+      indent: true,
     });
     if (charts?.taskSuccess) {
       bodyBlocks.push({
@@ -3444,7 +4261,7 @@ function buildCombinedStudyBlocks(input: {
           `95% CI: ${fmtDec(compCI.lowPct, 1)}% – ${fmtDec(compCI.highPct, 1)}% (${compCI.successes}/${compCI.trials})`,
         ],
         [
-          'SUS Mean ± SD Gabungan (Student-t 95% CI)',
+          'SUS Mean ± SD Gabungan (Student\u2011t 95% CI)',
           susAdv.descriptive.n > 0
             ? `${fmtDec(susAdv.descriptive.mean, 1)} ± ${fmtDec(susAdv.descriptive.sd, 1)}`
             : '-',
@@ -3454,7 +4271,7 @@ function buildCombinedStudyBlocks(input: {
         ],
         [
           'Sauro–Lewis CGS & Benchmark Global (68)',
-          susAdv.cgs ? `Grade ${susAdv.cgs.grade} (~Persentil ${susAdv.cgs.approxPercentile}%)` : '-',
+          susAdv.cgs ? `Grade ${susAdv.cgs.grade}\n(~Persentil ${susAdv.cgs.approxPercentile}%)` : '-',
           susAdv.benchmark68Delta !== null
             ? `${susAdv.benchmark68Delta >= 0 ? '+' : ''}${fmtDec(susAdv.benchmark68Delta, 1)} poin terhadap rata-rata global 68`
             : '-',
@@ -3462,12 +4279,12 @@ function buildCombinedStudyBlocks(input: {
         [
           'Sub-Skala SUS (Usability vs Learnability)',
           susAdv.usabilitySubscale !== null && susAdv.learnabilitySubscale !== null
-            ? `Usability ${fmtDec(susAdv.usabilitySubscale, 1)} · Learnability ${fmtDec(susAdv.learnabilitySubscale, 1)}`
+            ? `Usability ${fmtDec(susAdv.usabilitySubscale, 1)}\nLearnability ${fmtDec(susAdv.learnabilitySubscale, 1)}`
             : '-',
           'Lewis & Sauro (2009): 8 butir Usability vs Q4 & Q10 Learnability',
         ],
         [
-          "Uji Reliabilitas SUS (Cronbach's α)",
+          'Uji Reliabilitas SUS (Cronbach’s α)',
           susAdv.cronbachAlpha.alpha !== null ? fmtDec(susAdv.cronbachAlpha.alpha, 3) : '-',
           `${susAdv.cronbachAlpha.interpretation} — ${susAdv.cronbachAlpha.note}`,
         ],
@@ -3524,7 +4341,13 @@ function buildCombinedStudyBlocks(input: {
   }
 
   if (sections.narrative) {
-    bodyBlocks.push({ type: 'heading', level: 1, text: 'PENUTUP', center: true });
+    bodyBlocks.push({
+      type: 'heading',
+      level: 1,
+      text: 'PENUTUP',
+      center: true,
+      pageBreakBefore: true,
+    });
     bodyBlocks.push({
       type: 'paragraph',
       text: meta.conclusionText.trim() || merged.defaults.conclusion,
@@ -3537,12 +4360,18 @@ function buildCombinedStudyBlocks(input: {
       includeSus: sections.sus,
       includeIssues: sections.issues,
     });
-    bodyBlocks.push({ type: 'pageBreak' });
-    bodyBlocks.push({ type: 'heading', level: 1, text: 'DAFTAR PUSTAKA', center: true });
+    bodyBlocks.push({
+      type: 'heading',
+      level: 1,
+      text: 'DAFTAR PUSTAKA',
+      center: true,
+      pageBreakBefore: true,
+    });
     for (const ref of refs) {
       bodyBlocks.push({
         type: 'paragraph',
         text: ref.citation,
+        richSegments: parseApaCitationSegments(ref.citation),
         justify: false,
         leftIndentTwips: 540,
         hangingIndentTwips: 540,
@@ -3552,7 +4381,7 @@ function buildCombinedStudyBlocks(input: {
     }
   }
 
-  const frontMatter = buildFrontMatterBlocks(bodyBlocks);
+  const frontMatter = buildFrontMatterBlocks(bodyBlocks, meta.marginPreset);
   return [...coverBlocks, ...frontMatter, ...bodyBlocks];
 }
 
@@ -3729,6 +4558,10 @@ export function buildSingleAcademicDocxBytes(input: {
     fontFamily: mode === 'academic' ? 'Times New Roman' : 'Calibri',
     hasCoverPage: mode === 'academic',
     footerLeftText: mode === 'academic' ? undefined : UTEST_ATTRIBUTION.footerText,
+    documentTitle:
+      mode === 'academic'
+        ? (input.meta.reportTitle || input.data.study.title).replace(/\n/g, ' ')
+        : `Laporan Usability - ${input.data.study.title}`,
   });
 }
 
@@ -3828,6 +4661,9 @@ export function buildCombinedAcademicDocxBytes(input: {
     marginPreset: input.meta.marginPreset ?? 'standard',
     fontFamily: 'Times New Roman',
     hasCoverPage: true,
+    documentTitle: (
+      input.meta.reportTitle || `Evaluasi UI/UX Gabungan (${input.merged.sources.length} Studi)`
+    ).replace(/\n/g, ' '),
   });
 }
 
@@ -3909,6 +4745,7 @@ export function buildBeforeAfterDocxBytes(input: {
     fontFamily: 'Calibri',
     hasCoverPage: false,
     footerLeftText: UTEST_ATTRIBUTION.footerText,
+    documentTitle: `Komparasi Before vs After: ${input.baseline.study.title} -> ${input.followup.study.title}`,
   });
 }
 

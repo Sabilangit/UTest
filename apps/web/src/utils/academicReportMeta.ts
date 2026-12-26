@@ -109,8 +109,12 @@ export function createDefaultAcademicMeta(studyTitle: string): AcademicReportMet
     month: 'long',
     year: 'numeric',
   });
+  const normalizedTitle = studyTitle.trim();
+  const reportTitle = /^evaluasi\s+ui\/ux\b/i.test(normalizedTitle)
+    ? `${normalizedTitle}\ndengan Usability Testing dan System Usability Scale (SUS)`
+    : `Evaluasi UI/UX ${normalizedTitle}\ndengan Usability Testing dan System Usability Scale (SUS)`;
   return {
-    reportTitle: `Evaluasi UI/UX ${studyTitle}\ndengan Usability Testing dan System Usability Scale (SUS)`,
+    reportTitle,
     groupName: '',
     authorsText: '',
     supervisorLabel: 'Dosen Pengampu:',
@@ -168,11 +172,21 @@ export function parseAcademicAuthors(authorsText: string): AcademicAuthor[] {
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
-      const [namePart, ...rest] = line.split('|');
-      return {
-        name: (namePart ?? '').trim(),
-        id: rest.join('|').trim(),
-      };
+      if (line.includes('|')) {
+        const [namePart, ...rest] = line.split('|');
+        return {
+          name: (namePart ?? '').trim(),
+          id: rest.join('|').trim(),
+        };
+      }
+      const parenMatch = line.match(/^(.+?)\s*\(([^()]+)\)$/);
+      if (parenMatch) {
+        return {
+          name: parenMatch[1].trim(),
+          id: parenMatch[2].trim(),
+        };
+      }
+      return { name: line, id: '' };
     })
     .filter((a) => a.name.length > 0);
 }
