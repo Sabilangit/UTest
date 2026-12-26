@@ -1,5 +1,10 @@
 import ExcelJS from 'exceljs';
-import { UTEST_ATTRIBUTION, getSusInterpretation } from '@utest/shared';
+import {
+  UTEST_ATTRIBUTION,
+  getNielsenSeverityMeta,
+  getSusInterpretation,
+} from '@utest/shared';
+import { formatOffsetClock } from './issue-synthesis.js';
 import type { getStudyAnalyticsAndTables } from './report-tables.js';
 
 export type ReportBundle = NonNullable<Awaited<ReturnType<typeof getStudyAnalyticsAndTables>>>;
@@ -390,6 +395,7 @@ export async function buildCombinedXlsxExport(bundles: ReportBundle[]): Promise<
     'Status',
     'Petunjuk',
     'SEQ',
+    'Feedback Tags',
     'Feedback Responden',
     'Auto Flags',
     'Task Issue',
@@ -404,6 +410,7 @@ export async function buildCombinedXlsxExport(bundles: ReportBundle[]): Promise<
       q.status,
       q.hintSource,
       q.seqScore ?? '',
+      (q.feedbackTags ?? []).join(', '),
       q.feedbackText,
       q.autoFlags.join('; '),
       q.usabilityIssue,
@@ -411,6 +418,88 @@ export async function buildCombinedXlsxExport(bundles: ReportBundle[]): Promise<
     ]);
   }
   autoFitColumns(qualSheet);
+
+  // 7. Skenario Task
+  const scenarioSheet = wb.addWorksheet('Skenario Task');
+  const scenarioHeader = scenarioSheet.addRow([
+    'Studi',
+    'No',
+    'Judul Task',
+    'Konteks Awal',
+    'Instruksi Tugas',
+    'Tujuan Pengujian',
+  ]);
+  styleHeaderRow(scenarioHeader);
+  for (const b of bundles) {
+    for (const sc of b.tables.taskScenarios ?? []) {
+      scenarioSheet.addRow([
+        b.study.title,
+        `Task ${sc.orderIndex}`,
+        sc.title,
+        sc.contextText,
+        sc.instruction,
+        sc.objectiveText,
+      ]);
+    }
+  }
+  autoFitColumns(scenarioSheet);
+
+  // 8. Metrik Usability per Studi
+  const metricsSheet = wb.addWorksheet('Metrik Usability');
+  const metricsHeader = metricsSheet.addRow([
+    'Studi',
+    'Responden',
+    'Learnability (%)',
+    'Efficiency (dtk)',
+    'Error Rate (%)',
+    'Rata-rata SUS',
+    'Grade',
+    'Kategori',
+  ]);
+  styleHeaderRow(metricsHeader);
+  for (const b of bundles) {
+    const m = b.tables.usabilityMetrics;
+    metricsSheet.addRow([
+      b.study.title,
+      b.tables.profiles.length,
+      m.learnabilityPct,
+      m.efficiencyAvgSec,
+      m.errorRatePct,
+      b.analytics.avgSusScore ?? '—',
+      b.analytics.susInterpretation?.grade ?? '—',
+      b.analytics.susInterpretation?.acceptability ?? '—',
+    ]);
+  }
+  autoFitColumns(metricsSheet);
+
+  // 9. Temuan Masalah
+  const issuesSheet = wb.addWorksheet('Temuan Masalah');
+  const issuesHeader = issuesSheet.addRow([
+    'Studi',
+    'Severity',
+    'Judul Masalah',
+    'Deskripsi',
+    'Task',
+    'Sumber Bukti',
+  ]);
+  styleHeaderRow(issuesHeader);
+  for (const b of bundles) {
+    for (const iss of b.tables.issues ?? []) {
+      const sev = getNielsenSeverityMeta(iss.severity);
+      const ev = iss.evidence
+        .map((e) => `${e.participantCode} (${formatOffsetClock(e.offsetMs)})`)
+        .join(', ');
+      issuesSheet.addRow([
+        b.study.title,
+        `${sev.code} (${sev.shortLabel})`,
+        iss.title,
+        iss.description,
+        iss.missionOrderIndex ? `Task ${iss.missionOrderIndex}` : 'Umum',
+        ev || (iss.missionOrderIndex ? `Task ${iss.missionOrderIndex}` : '-'),
+      ]);
+    }
+  }
+  autoFitColumns(issuesSheet);
 
   const arrayBuffer = await wb.xlsx.writeBuffer();
   return Buffer.from(arrayBuffer);
