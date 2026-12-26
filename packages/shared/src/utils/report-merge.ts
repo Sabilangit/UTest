@@ -408,10 +408,15 @@ function computeTaskSummary(rows: MergedQuantitativeRow[]): MergedTaskGroup['sum
 }
 
 function buildMetricsFromGroups(groups: MergedTaskGroup[]): UsabilityMetricsSummary {
+  const distinctAliases = new Set(groups.map((g) => g.sourceStudyAlias).filter(Boolean));
+  const includeAliasPrefix = distinctAliases.size > 1;
   return computeUsabilityMetrics(
     groups.map((g) => ({
       orderIndex: g.orderIndex,
-      title: g.title,
+      title:
+        includeAliasPrefix && g.sourceStudyAlias && !g.title.startsWith(`[${g.sourceStudyAlias}]`)
+          ? `[${g.sourceStudyAlias}] ${g.title}`
+          : g.title,
       totalAttempts: g.quantitative.length,
       unassistedSuccessCount: g.summary.unassistedSuccessCount,
       assistedSuccessCount: g.summary.assistedSuccessCount,
@@ -540,7 +545,7 @@ function buildCombinedNarrativeDefaults(input: {
 
   const susClause =
     combinedSus.avgSusScore !== null && combinedSus.interpretation
-      ? `rata-rata skor SUS gabungan sebesar ${fmtComma(combinedSus.avgSusScore, 1)} (kategori "${combinedSus.interpretation.acceptability}", Grade ${combinedSus.interpretation.grade} - "${combinedSus.interpretation.adjective}")`
+      ? `rata-rata skor SUS gabungan sebesar ${fmtComma(combinedSus.avgSusScore, 1)} (kategori "${combinedSus.interpretation.acceptability}", Grade ${combinedSus.interpretation.grade} ("${combinedSus.interpretation.adjective}"))`
       : 'skor SUS gabungan yang belum tersedia karena belum ada responden yang mengisi kuesioner SUS lengkap';
 
   let comparisonSentence = '';
@@ -550,7 +555,10 @@ function buildCombinedNarrativeDefaults(input: {
     if (first.sus.avgSusScore !== null && last.sus.avgSusScore !== null) {
       const delta = round1(last.sus.avgSusScore - first.sus.avgSusScore);
       const sign = delta > 0 ? '+' : '';
-      comparisonSentence = ` Dibandingkan antar studi, skor SUS berubah dari ${fmtComma(first.sus.avgSusScore, 1)} (${first.descriptor.alias}) menjadi ${fmtComma(last.sus.avgSusScore, 1)} (${last.descriptor.alias}, ${sign}${fmtComma(delta, 1)} poin).`;
+      comparisonSentence =
+        delta === 0
+          ? ` Dibandingkan antar studi, skor SUS tetap stabil pada ${fmtComma(first.sus.avgSusScore, 1)} dari ${first.descriptor.alias} hingga ${last.descriptor.alias}.`
+          : ` Dibandingkan antar studi, skor SUS berubah dari ${fmtComma(first.sus.avgSusScore, 1)} (${first.descriptor.alias}) menjadi ${fmtComma(last.sus.avgSusScore, 1)} (${last.descriptor.alias}, ${sign}${fmtComma(delta, 1)} poin).`;
     }
   }
 
@@ -561,7 +569,7 @@ function buildCombinedNarrativeDefaults(input: {
 
   const issueParagraph =
     totalIssueCount > 0 && topIssue
-      ? `Secara keseluruhan tercatat ${totalIssueCount} temuan masalah terstruktur, dengan prioritas utama pada "${topIssue.title}" [${topIssue.sourceStudyAlias}, S${topIssue.severity}]. Perbaikan bertahap pada isu dengan keparahan tertinggi diharapkan meningkatkan efisiensi alur dan kepuasan pengguna.`
+      ? `Secara keseluruhan tercatat ${totalIssueCount} temuan masalah terstruktur, dengan prioritas utama pada "${topIssue.title}" [${topIssue.sourceStudyAlias} · Severity S${topIssue.severity}]. Perbaikan bertahap pada isu dengan keparahan tertinggi diharapkan meningkatkan efisiensi alur dan kepuasan pengguna.`
       : 'Tidak ditemukan temuan masalah terstruktur pada papan sintesis isu hingga laporan ini dibuat.';
 
   const conclusion =

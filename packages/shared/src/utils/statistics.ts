@@ -420,16 +420,16 @@ export const APA_USABILITY_REFERENCES: ApaReferenceItem[] = [
       'Cronbach, L. J. (1951). Coefficient alpha and the internal structure of tests. Psychometrika, 16(3), 297-334. https://doi.org/10.1007/BF02310555',
   },
   {
-    id: 'iso-9241-11',
-    category: 'core',
-    citation:
-      'International Organization for Standardization. (2018). Ergonomics of human-system interaction — Part 11: Usability: Definitions and concepts (ISO Standard No. 9241-11:2018).',
-  },
-  {
     id: 'iso-25062',
     category: 'core',
     citation:
       'International Organization for Standardization. (2006). Software engineering — Software product Quality Requirements and Evaluation (SQuaRE) — Common Industry Format (CIF) for usability test reports (ISO/IEC Standard No. 25062:2006).',
+  },
+  {
+    id: 'iso-9241-11',
+    category: 'core',
+    citation:
+      'International Organization for Standardization. (2018). Ergonomics of human-system interaction — Part 11: Usability: Definitions and concepts (ISO Standard No. 9241-11:2018).',
   },
   {
     id: 'lewis-sauro-2009',
